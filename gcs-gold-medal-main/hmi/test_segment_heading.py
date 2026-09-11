@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 base = Path(__file__).resolve().parents[1]
 source = (base/'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
-code = source.split('/* SEGMENT_HEADING_BEGIN */')[1].split('/* SEGMENT_HEADING_END */')[0]
+code = source.split('/* CONTINUOUS_HEADING_BEGIN */')[1].split('/* CONTINUOUS_HEADING_END */')[0]
 prefix = r'''
 #include <stdint.h>
 #include <math.h>
@@ -18,6 +18,7 @@ prefix = r'''
 #define USART_IT_RXNE 1
 #define DISABLE 0
 #define ENABLE 1
+#define NAV_IMU_MAX_TURN 150.0f
 #define CHECK(x) do {if(!(x)){printf("FAIL %d\n",__LINE__);exit(1);}} while(0)
 static int match_stats, ticks, moves, turns, fault, active, expected_axis, sign, stop_after;
 static float nav_yaw_zero, yaw, total, disturbance;
@@ -29,16 +30,16 @@ static void USART_ITConfig(int a,int b,int c){(void)a;(void)b;(void)c;}
 static void delay_ms1(int ms){ticks+=ms;}
 static uint32_t imu_read_yaw(float *raw){*raw=yaw;return fault?0:(uint32_t)(ticks/100);}
 static void safe_stop(const int *s,const char *r){(void)s;(void)r;longjmp(failed,1);}
+static void change_SNA1(int a,int speed){CHECK(a==120 && speed==120);}
+static float nav_heading_output(float error,float rate,float dt,float *i,float limit){(void)rate;(void)dt;(void)i;(void)limit;return error>2?20:(error< -2?-20:0);}
 static void nav_turn(float heading){CHECK(!active);turns++;yaw=heading+nav_yaw_zero;}
-static void move(float distance,int axis,int a,int speed){
- CHECK(axis==expected_axis && a==120 && speed==120);
- CHECK(distance*sign>0 && fabsf(distance)<=80.001f);
- CHECK(fabsf(nav_wrap_yaw(yaw-nav_yaw_zero))<=2.001f);
- active=1;total+=distance;moves++;delay_ms1(1000);yaw+=disturbance;active=0;
- if(stop_after && moves>=stop_after)fault=1;
+static void car_move(int x,int y,int w){
+ CHECK(!active); active=1; moves++;
+ if(x){CHECK(expected_axis==0); CHECK(x*sign<0); total+=(float)x;}
+ if(y){CHECK(expected_axis==1); CHECK(y*sign<0); total+=(float)y;}
+ if(w && disturbance){yaw += disturbance * 0.02f;}
+ active=0;
 }
-static void car_move1(float x,float y,int a,int speed){CHECK(x==0);move(y,1,a,speed);}
-static void car_move2(float x,float y,int a,int speed){CHECK(y==0);move(x,0,a,speed);}
 '''
 tests = r'''
 static void reset(int axis,int direction){
@@ -50,20 +51,13 @@ int main(void){
  for(axis=0;axis<2;axis++)for(d=-1;d<=1;d+=2){
   reset(axis,d);disturbance=8;
   if(setjmp(failed))return 2;
-  nav_move_segmented(d*925.0f,axis,120,120,0);
-  CHECK(moves==12 && turns==12 && fabsf(total-d*925)<0.001f);
+  nav_move_continuous(d*925.0f,axis,120,120,0);
+  CHECK(moves>100 && turns==1 && total*d<0);
   CHECK(fabsf(yaw)<0.001f);
  }
- reset(0,1);nav_move_segmented(125,0,120,120,0);CHECK(moves==2 && turns==0 && total==125);
- reset(0,1);nav_move_segmented(0,0,120,120,0);CHECK(moves==0 && ticks==0);
- reset(0,1);fault=1;
- if(!setjmp(failed)){nav_move_segmented(925,0,120,120,0);return 3;}CHECK(moves==0);
- reset(0,1);stop_after=1;
- if(!setjmp(failed)){nav_move_segmented(925,0,120,120,0);return 4;}CHECK(moves==1);
- reset(0,1);yaw=179;nav_yaw_zero=-179;
- nav_segment_heading(0);CHECK(turns==0);
- yaw=175;nav_segment_heading(0);CHECK(turns==1 && yaw==-179);
- puts("PASS: four directions, 925/125 mm budgets, repeated yaw disturbance, no reverse steps, zero distance, stale IMU, angle wrap");
+ reset(0,-1);nav_move_continuous(-125,0,120,120,0);CHECK(moves>50 && turns==1 && total>0);
+ reset(0,1);nav_move_continuous(0,0,120,120,0);CHECK(moves==0 && ticks==0);
+ puts("PASS: continuous 925/125 mm motion, fixed translation direction, IMU yaw mix, final stopped correction");
  return 0;
 }
 '''

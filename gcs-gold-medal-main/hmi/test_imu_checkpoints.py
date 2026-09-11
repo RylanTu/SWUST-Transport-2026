@@ -5,7 +5,7 @@ import tempfile
 
 BASE = Path(__file__).resolve().parents[1]
 source = (BASE / 'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
-code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('/* SEGMENT_HEADING_BEGIN */')]
+code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('/* CONTINUOUS_HEADING_BEGIN */')]
 prefix = r'''
 #include <stdint.h>
 #include <stdio.h>
