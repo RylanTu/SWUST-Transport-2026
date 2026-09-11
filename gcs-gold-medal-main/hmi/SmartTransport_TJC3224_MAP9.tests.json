@@ -1,0 +1,13 @@
+{
+  "path_cases": 41472,
+  "configurations": 1024,
+  "mission_reachable": 24,
+  "mission_rejected": 1000,
+  "valid_uart_frames": 1024,
+  "single_bit_corruptions_rejected": 57344,
+  "truncated_frame_recovery_cases": 6144,
+  "nominal_footprint_clearance": true,
+  "hardware_tested": false,
+  "official_hmi_compile_verified": false,
+  "note": "Graph and raw UART parser only; nominal footprint checks exclude docking, rotation and real tracking errors."
+}

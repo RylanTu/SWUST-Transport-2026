@@ -1,0 +1,29 @@
+# Duplicate archive and temporary working files
+/gcs-gold-medal-main.zip
+/tmp/
+__pycache__/
+*.py[cod]
+
+# Keil generated output and per-user settings
+**/OBJ/
+**/*.uvguix.*
+**/*.bak
+**/*.dep
+**/*.d
+**/*.o
+**/*.crf
+**/*.lst
+**/*.axf
+**/*.hex
+**/*.map
+**/*.lnp
+**/*.build_log.htm
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+
+# CAD editor lock files (keep source models)
+~$*

@@ -1,0 +1,364 @@
+{
+  "source": "gcs-gold-medal-main\\hmi\\SmartTransport_TJC3224.before-yahei.HMI",
+  "source_sha256": "722c481a1c38f4bcfd4368b20d0d2d4a26c75ab2ef8d5ba09442603fb6714233",
+  "output": "gcs-gold-medal-main\\hmi\\SmartTransport_TJC3224_UTF8.HMI",
+  "output_sha256": "38322fdc4158c3dcf53ab87bc98b48bf10b1668988dd61c0e7976320377755ee",
+  "page": "page0",
+  "resolution": [
+    320,
+    240
+  ],
+  "widget_count": 13,
+  "embedded_font": {
+    "id": 0,
+    "height": 16,
+    "encoding": "utf-8",
+    "glyphs": 56338
+  },
+  "original_model_program_font_preserved": false,
+  "original_model_program_preserved": true,
+  "source_unchanged": true,
+  "replacement_font_source": "C:\\Users\\Rylan\\Desktop\\微软雅黑.zi",
+  "replacement_font_sha256": "f57b841e950c4a44ff24e1a4a6a9dffc8c230dd9082268fd3779753021fd220b",
+  "embedded_font_matches_requested_file": true,
+  "page_checksum_valid": true,
+  "native_directory_checksum_valid": true,
+  "text_encoding": "utf-8",
+  "raw_utf8_attribute_and_event_checks_passed": true,
+  "event_branches": "two mutually exclusive if blocks using the unchanged sys2 snapshot",
+  "layout_bounds_and_overlaps_valid": true,
+  "official_compile_verified": false,
+  "hardware_tested": false,
+  "event_tests": {
+    "route_combinations": 32,
+    "toggle_clear_lock_resend_passed": true,
+    "method": "restricted interpreter of saved HMI event source; not hardware verification"
+  },
+  "widgets": [
+    {
+      "name": "t4",
+      "kind": "t",
+      "rect": [
+        6,
+        2,
+        308,
+        20
+      ],
+      "text": "智能搬运控制台 2026",
+      "bco": 4228,
+      "pco": 65535
+    },
+    {
+      "name": "t0",
+      "kind": "t",
+      "rect": [
+        6,
+        24,
+        308,
+        20
+      ],
+      "text": "任务码：等待扫码",
+      "bco": 8454,
+      "pco": 65535
+    },
+    {
+      "name": "t1",
+      "kind": "t",
+      "rect": [
+        6,
+        46,
+        308,
+        20
+      ],
+      "text": "请选起点和障碍，再确认",
+      "bco": 8454,
+      "pco": 65504
+    },
+    {
+      "name": "t2",
+      "kind": "t",
+      "rect": [
+        6,
+        68,
+        308,
+        18
+      ],
+      "text": "G抓取 R粗加工 F暂存 S码垛",
+      "bco": 4228,
+      "pco": 48631
+    },
+    {
+      "name": "t3",
+      "kind": "t",
+      "rect": [
+        6,
+        88,
+        308,
+        18
+      ],
+      "text": "绿=畅通  红=障碍",
+      "bco": 4228,
+      "pco": 48631
+    },
+    {
+      "name": "b1",
+      "kind": "b",
+      "rect": [
+        6,
+        110,
+        150,
+        28
+      ],
+      "text": "起点1 [已选]",
+      "bco": 1183,
+      "pco": 65535
+    },
+    {
+      "name": "b2",
+      "kind": "b",
+      "rect": [
+        164,
+        110,
+        150,
+        28
+      ],
+      "text": "起点2",
+      "bco": 8454,
+      "pco": 65535
+    },
+    {
+      "name": "b3",
+      "kind": "b",
+      "rect": [
+        6,
+        144,
+        150,
+        28
+      ],
+      "text": "左上：畅通",
+      "bco": 9227,
+      "pco": 65535
+    },
+    {
+      "name": "b4",
+      "kind": "b",
+      "rect": [
+        164,
+        144,
+        150,
+        28
+      ],
+      "text": "右上：畅通",
+      "bco": 9227,
+      "pco": 65535
+    },
+    {
+      "name": "b5",
+      "kind": "b",
+      "rect": [
+        6,
+        176,
+        150,
+        28
+      ],
+      "text": "左下：畅通",
+      "bco": 9227,
+      "pco": 65535
+    },
+    {
+      "name": "b6",
+      "kind": "b",
+      "rect": [
+        164,
+        176,
+        150,
+        28
+      ],
+      "text": "右下：畅通",
+      "bco": 9227,
+      "pco": 65535
+    },
+    {
+      "name": "b0",
+      "kind": "b",
+      "rect": [
+        6,
+        210,
+        196,
+        26
+      ],
+      "text": "确认配置",
+      "bco": 1183,
+      "pco": 65535
+    },
+    {
+      "name": "b7",
+      "kind": "b",
+      "rect": [
+        210,
+        210,
+        104,
+        26
+      ],
+      "text": "清空障碍",
+      "bco": 8454,
+      "pco": 65535
+    }
+  ],
+  "events": {
+    "page0": [
+      "codesload-3",
+      "sys0=1",
+      "sys1=0",
+      "sys2=0",
+      "codesloadend-0",
+      "codesdown-0",
+      "codesup-0",
+      "codesunload-0"
+    ],
+    "t4": [
+      "codesdown-0",
+      "codesup-0"
+    ],
+    "t0": [
+      "codesdown-0",
+      "codesup-0"
+    ],
+    "t1": [
+      "codesdown-0",
+      "codesup-0"
+    ],
+    "t2": [
+      "codesdown-0",
+      "codesup-0"
+    ],
+    "t3": [
+      "codesdown-0",
+      "codesup-0"
+    ],
+    "b1": [
+      "codesdown-0",
+      "codesup-5",
+      "sys0=1",
+      "b1.bco=1183",
+      "b2.bco=8454",
+      "b1.txt=\"起点1 [已选]\"",
+      "b2.txt=\"起点2\""
+    ],
+    "b2": [
+      "codesdown-0",
+      "codesup-5",
+      "sys0=2",
+      "b1.bco=8454",
+      "b2.bco=1183",
+      "b1.txt=\"起点1\"",
+      "b2.txt=\"起点2 [已选]\""
+    ],
+    "b3": [
+      "codesdown-0",
+      "codesup-13",
+      "sys2=sys1&1",
+      "if(sys2==0)",
+      "{",
+      "sys1=sys1+1",
+      "b3.bco=51590",
+      "b3.txt=\"左上：障碍\"",
+      "}",
+      "if(sys2==1)",
+      "{",
+      "sys1=sys1-1",
+      "b3.bco=9227",
+      "b3.txt=\"左上：畅通\"",
+      "}"
+    ],
+    "b4": [
+      "codesdown-0",
+      "codesup-13",
+      "sys2=sys1&2",
+      "if(sys2==0)",
+      "{",
+      "sys1=sys1+2",
+      "b4.bco=51590",
+      "b4.txt=\"右上：障碍\"",
+      "}",
+      "if(sys2==2)",
+      "{",
+      "sys1=sys1-2",
+      "b4.bco=9227",
+      "b4.txt=\"右上：畅通\"",
+      "}"
+    ],
+    "b5": [
+      "codesdown-0",
+      "codesup-13",
+      "sys2=sys1&4",
+      "if(sys2==0)",
+      "{",
+      "sys1=sys1+4",
+      "b5.bco=51590",
+      "b5.txt=\"左下：障碍\"",
+      "}",
+      "if(sys2==4)",
+      "{",
+      "sys1=sys1-4",
+      "b5.bco=9227",
+      "b5.txt=\"左下：畅通\"",
+      "}"
+    ],
+    "b6": [
+      "codesdown-0",
+      "codesup-13",
+      "sys2=sys1&8",
+      "if(sys2==0)",
+      "{",
+      "sys1=sys1+8",
+      "b6.bco=51590",
+      "b6.txt=\"右下：障碍\"",
+      "}",
+      "if(sys2==8)",
+      "{",
+      "sys1=sys1-8",
+      "b6.bco=9227",
+      "b6.txt=\"右下：畅通\"",
+      "}"
+    ],
+    "b0": [
+      "codesdown-0",
+      "codesup-21",
+      "if(b0.txt==\"确认配置\")",
+      "{",
+      "t1.txt=\"WAIT ACK\"",
+      "t3.txt=\"配置已发送，等待主控确认\"",
+      "}",
+      "tsw b1,0",
+      "tsw b2,0",
+      "tsw b3,0",
+      "tsw b4,0",
+      "tsw b5,0",
+      "tsw b6,0",
+      "tsw b7,0",
+      "b0.txt=\"重发同一配置\"",
+      "sys2=165",
+      "sys2=sys2^sys0",
+      "sys2=sys2^sys1",
+      "printh A5",
+      "prints sys0,1",
+      "prints sys1,1",
+      "prints sys2,1",
+      "printh 5A"
+    ],
+    "b7": [
+      "codesdown-0",
+      "codesup-9",
+      "sys1=0",
+      "b3.bco=9227",
+      "b3.txt=\"左上：畅通\"",
+      "b4.bco=9227",
+      "b4.txt=\"右上：畅通\"",
+      "b5.bco=9227",
+      "b5.txt=\"左下：畅通\"",
+      "b6.bco=9227",
+      "b6.txt=\"右下：畅通\""
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "mission_configurations": 17826,
+  "path_pairs": 721953,
+  "mission_reachable": 1949,
+  "valid_frames": 680,
+  "single_bit_corruptions_rejected": 76160,
+  "truncation_recoveries": 8840,
+  "planner_static_bytes": 343,
+  "panel_mcu_integrated_cases": 236,
+  "event_tests": {
+    "configuration_samples": 558,
+    "all_21_bits": true,
+    "edit_after_confirm": true,
+    "stale_ack_ignored": true,
+    "freeze_resend_timeout": true,
+    "sequence_wrap": true,
+    "method": "saved-event interpreter, not official compile or hardware"
+  },
+  "execution_uses_cache_only": true,
+  "algorithm": "Floyd; shortest distance on conservative fixed-road topology",
+  "hardware_tested": false,
+  "official_hmi_compile_verified": false,
+  "note": "Samples of mixed masks, not all 2^21 combinations; no physical clearance or motion accuracy certification."
+}
