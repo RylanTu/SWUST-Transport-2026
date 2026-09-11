@@ -5,7 +5,7 @@ import tempfile
 
 BASE = Path(__file__).resolve().parents[1]
 source = (BASE / 'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
-code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('/* MOVING_CONTROL_TEST_BEGIN */')]
+code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('static void nav_camera_adjust')]
 prefix = r'''
 #include <stdint.h>
 #include <stdio.h>
@@ -20,7 +20,6 @@ prefix = r'''
 static struct {float integral,error,lastError,output;} mypid;
 static int match_stats, mode, command, peak, ticks, sequence;
 static float yaw;
-static uint32_t ChassisMillis(void) { return ticks; }
 static const char *failure;
 static jmp_buf stop;
 static void TIM_Cmd(int a,int b) {(void)a;(void)b;}

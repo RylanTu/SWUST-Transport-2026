@@ -14,78 +14,6 @@ uint8_t test4 = 0;
 
 __IO CAN_t can = {0};
 
-static volatile uint32_t chassis_ms = 0;
-static volatile ChassisFeedback chassis_feedback[4];
-
-uint32_t ChassisMillis(void) { return chassis_ms; }
-
-void ChassisFeedback_Init(void)
-{
-    TIM_TimeBaseInitTypeDef timer;
-    NVIC_InitTypeDef irq;
-    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM7, ENABLE);
-    TIM_TimeBaseStructInit(&timer);
-    timer.TIM_Prescaler = 84 - 1;
-    timer.TIM_Period = 1000 - 1;
-    TIM_TimeBaseInit(TIM7, &timer);
-    TIM_ClearITPendingBit(TIM7, TIM_IT_Update);
-    TIM_ITConfig(TIM7, TIM_IT_Update, ENABLE);
-    irq.NVIC_IRQChannel = TIM7_IRQn;
-    irq.NVIC_IRQChannelPreemptionPriority = 0;
-    irq.NVIC_IRQChannelSubPriority = 1;
-    irq.NVIC_IRQChannelCmd = ENABLE;
-    NVIC_Init(&irq);
-    TIM_Cmd(TIM7, ENABLE);
-}
-
-void TIM7_IRQHandler(void)
-{
-    if (TIM_GetITStatus(TIM7, TIM_IT_Update) != RESET)
-    {
-        ++chassis_ms;
-        TIM_ClearITPendingBit(TIM7, TIM_IT_Update);
-    }
-}
-
-void ChassisFeedback_Read(ChassisFeedback out[4])
-{
-    uint32_t primask = __get_PRIMASK();
-    uint8_t i;
-    __disable_irq();
-    for (i = 0; i < 4; ++i) out[i] = chassis_feedback[i];
-    __set_PRIMASK(primask);
-}
-
-/* CHASSIS_RX_TEST_BEGIN: Emm V5 CAN1_MAP, address in extended ID high byte.
- * 36 sign magnitudeBE32 6B; 3A flags 6B. Position: 65536 units/rev.
- * Reject other motor IDs, fragments, malformed signs and response types. */
-static void chassis_receive(const CanRxMsg *frame)
-{
-    uint32_t address = frame->ExtId >> 8;
-    uint32_t magnitude;
-    volatile ChassisFeedback *f;
-    if (frame->IDE != CAN_Id_Extended || frame->RTR != CAN_RTR_Data ||
-        (frame->ExtId & 255U) != 0 || address < 1 || address > 4) return;
-    f = &chassis_feedback[address - 1];
-    if (frame->DLC == 7 && frame->Data[0] == 0x36 &&
-        frame->Data[1] <= 1 && frame->Data[6] == 0x6B)
-    {
-        magnitude = ((uint32_t)frame->Data[2] << 24) | ((uint32_t)frame->Data[3] << 16) |
-                    ((uint32_t)frame->Data[4] << 8) | frame->Data[5];
-        f->position = frame->Data[1] ? -(int64_t)magnitude : (int64_t)magnitude;
-        f->position_ms = chassis_ms;
-        ++f->position_seq;
-    }
-    else if (frame->DLC == 3 && frame->Data[0] == 0x3A && frame->Data[2] == 0x6B)
-    {
-        f->flags = frame->Data[1];
-        f->flags_ms = chassis_ms;
-        ++f->flags_seq;
-    }
-}
-/* CHASSIS_RX_TEST_END */
-
-
 /**
 	* @brief   CAN1_RX0接收中断
 	* @param   无
@@ -93,14 +21,18 @@ static void chassis_receive(const CanRxMsg *frame)
 	*/
 void CAN1_RX0_IRQHandler (void)
 {
-    CanRxMsg frame;
-    while (CAN_MessagePending(CAN1, CAN_FIFO0))
-    {
-        CAN_Receive(CAN1, CAN_FIFO0, &frame);
-        chassis_receive(&frame);
-        can.CAN_RxMsg = frame;
-        can.rxFrameFlag = true;
-    }
+	// 接收一包数据
+	CAN_Receive(CAN1, CAN_FIFO0, (CanRxMsg *)(&can.CAN_RxMsg));
+
+//	if(can.CAN_RxMsg.Data[1] == 0x9F && can.CAN_RxMsg.ExtId == 0x00000200){
+//		can.CAN_RxMsg.Data[1] = 0x00;
+//		can_RxFlag = 1;
+//	}
+
+	// 一帧数据接收完成，置位帧标志位
+	can.rxFrameFlag = true;
+	// 清除中断挂起标志位
+	CAN_ClearITPendingBit(CAN1, CAN_IT_FMP0);
 }
 
 /**
