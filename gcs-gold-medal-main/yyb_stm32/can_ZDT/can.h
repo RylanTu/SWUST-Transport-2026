@@ -3,6 +3,16 @@
 
 #include "board.h"
 #include "fifo.h"
+#include <stdint.h>
+typedef struct {
+    int64_t position;
+    uint32_t position_ms, position_seq;
+    uint32_t flags_ms, flags_seq;
+    uint8_t flags;
+} ChassisFeedback;
+void ChassisFeedback_Init(void);
+uint32_t ChassisMillis(void);
+void ChassisFeedback_Read(ChassisFeedback out[4]);
 
 /**********************************************************
 ***	ZDT_X57步进闭环控制例程
