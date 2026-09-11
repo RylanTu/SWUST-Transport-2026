@@ -5,7 +5,7 @@ import tempfile
 
 BASE = Path(__file__).resolve().parents[1]
 source = (BASE / 'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
-code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('/* CONTINUOUS_HEADING_BEGIN */')]
+code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('static void nav_camera_adjust')]
 prefix = r'''
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +32,7 @@ static void car_move(int x,int y,int w) {
 static void delay_ms1(int ms) {
     ticks += ms;
     if(mode==1) yaw += 0.1f*ms;
-    if(mode==2 || (mode==5 && abs(command)>=6)) yaw += command*0.002f*ms;
+    if(mode==2) yaw += command*0.002f*ms;
     while(yaw>180)yaw-=360;
     while(yaw< -180)yaw+=360;
     if(mode!=3 && !(mode==4 && ticks>700))sequence=ticks/100;
@@ -60,12 +60,9 @@ int main(void) {
     reset(4,0);if(!setjmp(stop))nav_turn(90);
     CHECK(failure && !strcmp(failure,"IMU NO DATA") && command==0 && ticks<1100);
     reset(0,0);if(!setjmp(stop))nav_turn(90);
-    CHECK(failure && !strcmp(failure,"IMU ALIGN FAIL") && peak<=150);
+    CHECK(failure && !strcmp(failure,"IMU ALIGN FAIL") && peak<=40);
     reset(2,0);if(!setjmp(stop))nav_turn(90);
-    CHECK(!failure && fabsf(yaw-90)<=1 && command==0 && peak<=150);
-    CHECK(peak>40);
-    reset(5,2);if(!setjmp(stop))nav_turn(0);
-    CHECK(!failure && fabsf(yaw)<=1 && peak>=6);
+    CHECK(!failure && fabsf(yaw-90)<=1 && command==0 && peak<=40);
     reset(2,179);if(!setjmp(stop))nav_turn(-179);
     CHECK(!failure && fabsf(nav_wrap_yaw(-179-yaw))<=1 && peak<10);
     reset(0,37);nav_yaw_zero=37;if(!setjmp(stop))nav_turn(0);

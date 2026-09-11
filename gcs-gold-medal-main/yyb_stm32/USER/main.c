@@ -25,7 +25,6 @@
 #include "wit_c_sdk.h"
 #include "exti.h"
 #include <string.h>
-#include <math.h>
 
 #define VISION_TIMEOUT_MS 20000U
 #define QR_TIMEOUT_MS 25000U
@@ -621,11 +620,7 @@ static float nav_camera_x = 0, nav_camera_y = 0;
 #define NAV_IMU_ZERO_MS 1000U
 #define NAV_IMU_TOL_DEG 1.0f
 #define NAV_IMU_STILL_DEG 0.3f
-#define NAV_IMU_MAX_TURN 150.0f
-#define NAV_IMU_MIN_TURN 6.0f
-#define NAV_IMU_TURN_KP 3.0f
-#define NAV_IMU_TURN_KI 4.0f
-#define NAV_IMU_TURN_KD 0.25f
+#define NAV_IMU_MAX_TURN 40.0f
 static float nav_yaw_zero = 0.0f;
 
 static float nav_wrap_yaw(float degrees)
@@ -637,31 +632,11 @@ static float nav_wrap_yaw(float degrees)
 
 static float nav_abs(float value) { return value < 0 ? -value : value; }
 
-/* Shared turn law: faster coarse rotation, bounded integral near target,
- * measured-rate damping, and enough output to overcome small-angle stiction. */
-static float nav_heading_output(float error, float rate, float dt, float *integral, float limit)
-{
-    float output;
-    if (nav_abs(error) <= NAV_IMU_TOL_DEG) { *integral = 0; return 0; }
-    if (error * *integral < 0 || nav_abs(error) > 15) *integral = 0;
-    else *integral += error * dt * NAV_IMU_TURN_KI;
-    if (*integral > 12) *integral = 12;
-    if (*integral < -12) *integral = -12;
-    output = NAV_IMU_TURN_KP * error + *integral - NAV_IMU_TURN_KD * rate;
-    if (output > limit) output = limit;
-    if (output < -limit) output = -limit;
-    if (nav_abs(rate) < 5 && output * error >= 0 && nav_abs(output) < NAV_IMU_MIN_TURN)
-        output = error > 0 ? NAV_IMU_MIN_TURN : -NAV_IMU_MIN_TURN;
-    return output;
-}
-
 static void nav_heading_check(float target, uint8_t establish_zero)
 {
     uint32_t elapsed, stale = 0, stable = 0, samples = 0;
     uint32_t sequence, previous;
     float raw, anchor = 0, error, output;
-    float integral = 0, last_raw = 0, rate = 0;
-    uint32_t sample_ms;
     uint8_t have_anchor = 0;
     uint32_t required = establish_zero ? NAV_IMU_ZERO_MS : NAV_IMU_SETTLE_MS;
 
@@ -673,7 +648,6 @@ static void nav_heading_check(float target, uint8_t establish_zero)
     hmi_set_text("t2", establish_zero ? "IMU ZERO" : "IMU ALIGN");
     delay_ms1(300);
     previous = imu_read_yaw(&raw);
-    last_raw = raw;
     for (elapsed = 0; elapsed < NAV_IMU_TIMEOUT_MS; elapsed += NAV_IMU_POLL_MS)
     {
         delay_ms1(NAV_IMU_POLL_MS);
@@ -689,10 +663,6 @@ static void nav_heading_check(float target, uint8_t establish_zero)
             continue;
         }
         previous = sequence;
-        sample_ms = stale;
-        if (!sample_ms) sample_ms = NAV_IMU_POLL_MS;
-        rate = nav_wrap_yaw(raw - last_raw) * 1000.0f / sample_ms;
-        last_raw = raw;
         error = nav_wrap_yaw(target - nav_wrap_yaw(raw - nav_yaw_zero));
         if ((establish_zero || nav_abs(error) <= NAV_IMU_TOL_DEG) &&
             (!have_anchor || nav_abs(nav_wrap_yaw(raw - anchor)) <= NAV_IMU_STILL_DEG))
@@ -715,8 +685,9 @@ static void nav_heading_check(float target, uint8_t establish_zero)
             output = 0;
             if (!establish_zero && nav_abs(error) > NAV_IMU_TOL_DEG)
             {
-                output = nav_heading_output(error, rate, sample_ms / 1000.0f,
-                                            &integral, NAV_IMU_MAX_TURN);
+                output = 2.0f * error;
+                if (output > NAV_IMU_MAX_TURN) output = NAV_IMU_MAX_TURN;
+                if (output < -NAV_IMU_MAX_TURN) output = -NAV_IMU_MAX_TURN;
             }
             car_move(0, 0, (int)output);
         }
@@ -729,76 +700,6 @@ static void nav_turn(float yaw)
 {
     nav_heading_check(yaw, 0);
 }
-
-/* CONTINUOUS_HEADING_BEGIN */
-/* Keep translation continuous. IMU contributes only a bounded yaw component;
- * no encoder polling and no reverse distance-error correction are used. */
-#define NAV_MOTION_STALE_MS 300U
-#define NAV_MOTION_TICK_MS 20U
-#define NAV_MOTION_MARGIN_MS 100U
-
-static uint32_t nav_motion_time_ms(float distance, uint8_t axis, int acceleration, int speed)
-{
-    float pulses = nav_abs(distance) * (axis == 0 ? 10.94f : 10.73f);
-    float split, cruise, time;
-    if (acceleration <= 0) acceleration = 256;
-    if (speed <= 0) speed = 1;
-    split = 320.0f * speed * speed / (acceleration * 6.0f);
-    cruise = 2000.0f * speed / acceleration;
-    if (split >= pulses) time = cruise * sqrtf(pulses / split);
-    else time = 1000.0f * (pulses - split) / (320.0f * speed / 6.0f) + cruise;
-    if (nav_abs(distance) <= 2.0f) time = 200.0f;
-    return (uint32_t)time + NAV_MOTION_MARGIN_MS;
-}
-
-static void nav_move_continuous(float distance, uint8_t axis, int acceleration, int speed, float heading)
-{
-    uint32_t elapsed = 0, stale = 0, previous, sequence;
-    uint32_t total_ms;
-    float raw, last_raw, error, rate = 0, integral = 0;
-    int translation;
-    if (nav_abs(distance) < 0.01f) return;
-    total_ms = nav_motion_time_ms(distance, axis, acceleration, speed);
-    translation = (distance < 0 ? 1 : -1) * speed;
-    change_SNA1(acceleration, speed);
-    TIM_Cmd(TIM4, DISABLE);
-    USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
-    previous = imu_read_yaw(&raw);
-    last_raw = raw;
-    while (elapsed < total_ms)
-    {
-        sequence = imu_read_yaw(&raw);
-        if (sequence != previous)
-        {
-            previous = sequence;
-            rate = nav_wrap_yaw(raw - last_raw) * 1000.0f / NAV_MOTION_TICK_MS;
-            last_raw = raw;
-            stale = 0;
-        }
-        else
-        {
-            stale += NAV_MOTION_TICK_MS;
-            if (stale >= NAV_MOTION_STALE_MS)
-            {
-                car_move(0, 0, 0);
-                safe_stop(&match_stats, "IMU NO DATA");
-                return;
-            }
-        }
-        error = nav_wrap_yaw(heading - nav_wrap_yaw(raw - nav_yaw_zero));
-        if (axis == 0) car_move(translation, 0,
-            (int)nav_heading_output(error, rate, NAV_MOTION_TICK_MS / 1000.0f,
-                                     &integral, NAV_IMU_MAX_TURN));
-        else car_move(0, translation,
-            (int)nav_heading_output(error, rate, NAV_MOTION_TICK_MS / 1000.0f,
-                                     &integral, NAV_IMU_MAX_TURN));
-        delay_ms1(NAV_MOTION_TICK_MS - 4U); /* car_move spends ~4 ms on CAN writes. */
-        elapsed += NAV_MOTION_TICK_MS;
-    }
-    car_move(0, 0, 0);
-    nav_turn(heading);
-}
-/* CONTINUOUS_HEADING_END */
 
 static void nav_camera_adjust(float x, float y, int acceleration, int speed)
 {
@@ -815,7 +716,7 @@ static void nav_leave_station(void)
     car_move_distance(0, -nav_camera_y, 100, 80);
     car_move_distance(-nav_camera_x, 0, 100, 80);
     nav_camera_x = nav_camera_y = 0;
-    nav_move_continuous(-nav_dock_mm[current_station], 1, 100, 80, nav_station_yaw[current_station]);
+    car_move1(0, -nav_dock_mm[current_station], 100, 80);
     nav_turn(0);
 }
 
@@ -838,8 +739,8 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
         snprintf(tjcstr,sizeof(tjcstr),"N%u>N%u",(unsigned)leg->nodes[i-1]+1,(unsigned)leg->nodes[i]+1);
         hmi_set_text("t3",tjcstr);
         snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=1183",(unsigned)edge+12);hmi_command(tjcstr);
-        if (dx != 0) nav_move_continuous(NAV_WORLD_X_SIGN * dx, 0, 120, 120, 0);
-        if (dy != 0) nav_move_continuous(NAV_WORLD_Y_SIGN * dy, 1, 120, 120, 0);
+        if (dx != 0) car_move2(NAV_WORLD_X_SIGN * dx, 0, 120, 120);
+        if (dy != 0) car_move1(0, NAV_WORLD_Y_SIGN * dy, 120, 120);
         /* Position-mode legs do not hold yaw continuously. Bound accumulated
          * heading error at each road node without changing pulse distances. */
         nav_turn(0);
@@ -851,7 +752,7 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     nav_turn(nav_station_yaw[target]);
     if (target != ST_START)
     {
-        nav_move_continuous(nav_dock_mm[target], 1, 100, 80, nav_station_yaw[target]);
+        car_move1(0, nav_dock_mm[target], 100, 80);
         nav_turn(nav_station_yaw[target]);
     }
 }
@@ -863,8 +764,8 @@ static void navigate_start_to_qr(const RouteConfig *config)
     nav_current_node = config->start_zone == 1 ? 2 : 8;
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     nav_turn(0);
-    nav_move_continuous(NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? 125 : -125), 1, 100, 80, 0);
-    nav_move_continuous(NAV_WORLD_X_SIGN * -125, 0, 100, 80, 0);
+    car_move1(0, NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? 125 : -125), 100, 80);
+    car_move2(NAV_WORLD_X_SIGN * -125, 0, 100, 80);
     nav_go(config, ST_QR, 5);
 }
 static void navigate_qr_to_raw(const RouteConfig *config) { nav_go(config, ST_RAW, 1); }
@@ -874,8 +775,8 @@ static void navigate_temp_to_raw(const RouteConfig *config) { nav_go(config, ST_
 static void navigate_temp_to_start(const RouteConfig *config)
 {
     nav_go(config, ST_START, config->start_zone == 1 ? 2 : 8);
-    nav_move_continuous(NAV_WORLD_X_SIGN * 125, 0, 100, 80, 0);
-    nav_move_continuous(NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? -125 : 125), 1, 100, 80, 0);
+    car_move2(NAV_WORLD_X_SIGN * 125, 0, 100, 80);
+    car_move1(0, NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? -125 : 125), 100, 80);
 }
 
 static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
