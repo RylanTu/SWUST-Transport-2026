@@ -7,7 +7,12 @@ import time
 import threading
 import re
 from collections import defaultdict
-from pyzbar.pyzbar import decode
+try:
+    from pyzbar.pyzbar import decode
+except (ImportError, OSError):
+    decode = None  # New QR recognizer can use OpenCV without ZBar.
+from pathlib import Path
+from recognition import KINDS, RecognitionError, scan_camera, archive_result, make_frame
 # 启用优化（默认通常是True，但建议显式设置）
 #cv2.setUseOptimized(True)
 
@@ -150,7 +155,7 @@ def classify_hsv_roi(bgr_roi, shape_mask=None, min_coverage=0.04):
     code, score = max(scores.items(), key=lambda item: item[1])
     return code if score / valid_pixels >= min_coverage else "0"
     
-def run_erweima():
+def legacy_run_erweima():
     global A
     #if not ser.is_open:
         #ser.open()
@@ -1877,6 +1882,39 @@ def run_station_center(precision="coarse"):
     return False
 
 
+def run_recognition(command, task_only=False):
+    """Bounded recognition request; never commands arm/chassis motion."""
+    global A, cap, cap2
+    for camera in (cap, cap2):
+        if camera is not None and camera.isOpened():
+            camera.release()
+    try:
+        roi_text = os.getenv("SWUST_RECOGNITION_ROI", "")
+        roi = tuple(int(v) for v in roi_text.split(",")) if roi_text else None
+        if roi is not None and len(roi) != 4:
+            raise RecognitionError("ROI ERROR")
+        camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video_xia0")
+        found, frame = scan_camera(
+            command, int(camera) if camera.isdigit() else camera, roi,
+            model_config=os.getenv("SWUST_3D_MODEL_CONFIG"),
+            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only)
+        archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
+                       str(Path(__file__).resolve().parent / "recognition_runs")))
+        if task_only:
+            A = list(found["value"])
+        ser.write(make_frame('Q' if task_only else command, found['value']))
+        return True
+    except (RecognitionError, OSError, ValueError, KeyError, cv2.error) as exc:
+        print("Recognition error:", exc)
+        message = str(exc) if isinstance(exc, RecognitionError) else "RECOG ERROR"
+        ser.write(make_frame('E', message))
+        return False
+
+
+def run_erweima():
+    return run_recognition('K', task_only=True)
+
+
 class SerialInterruptHandler:
     def __init__(self):
         self.running = True
@@ -1891,6 +1929,8 @@ class SerialInterruptHandler:
         if data == "h":
             print("收到STM32视觉健康查询")
             send_data("ready", MSG_STATUS)
+        elif data in KINDS:
+            run_recognition(data)
         elif data == "1":
             print(f"检测到任务1: 执行二维码检测")
             run_erweima()    

@@ -27,3 +27,8 @@ Thumbs.db
 
 # CAD editor lock files (keep source models)
 ~$*
+
+# Local vision captures and material training data/models
+**/recognition_runs/
+**/material_dataset/
+**/material_model/

@@ -8,6 +8,10 @@
  * QR recognition, station alignment, pickup or placement. Set to 0 to restore
  * the complete competition workflow. */
 #define BASIC_MOTION_ONLY 1
+/* Stationary recognition commissioning: 0 disables; choose 'K' QR, 'B' barcode,
+ * 'G' planar shape, 'D' digits, 'T' text, 'C' color, 'O' 3D model.
+ * Nonzero takes precedence over motion mode and never starts the route. */
+#define VISION_RECOGNITION_TEST 0
 #include "uart6_ckp.h"
 #include "Serial.h"
 #include "yyb_move.h"
@@ -985,6 +989,25 @@ int main(void)
 	robot_init_2026();
 	memset(&task_plan, 0, sizeof(task_plan));
 	memset(&match_stats, 0, sizeof(match_stats));
+#if VISION_RECOGNITION_TEST
+    {
+        uint8_t i;
+        char recognized[SERIAL_PAYLOAD_SIZE + 1];
+        hmi_show_stats(&match_stats, "VISION TEST");
+        if (!wait_serial_message(VISION_RECOGNITION_TEST, VISION_RECOGNITION_TEST, 25000U))
+            safe_stop(&match_stats, "RECOG FAILED");
+        for (i = 0; i < SERIAL_PAYLOAD_SIZE; ++i)
+        {
+            uint8_t value = Serial_RxPacket[i];
+            /* HMI command text must not contain quotes or control characters. */
+            recognized[i] = (value == '"' || value == '\\' || (value && value < 32)) ? ' ' : value;
+        }
+        recognized[SERIAL_PAYLOAD_SIZE] = 0;
+        hmi_set_text("t3", recognized);
+        safe_stop(&match_stats, "RECOG DONE");
+    }
+#endif
+
 
 	if (wait_route_config(&route_config) == 0)
 	{
