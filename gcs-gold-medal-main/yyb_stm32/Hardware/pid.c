@@ -17,8 +17,7 @@ float feedbackValue = 0; //这里获取到被控对象的反馈值
 float feedbackValue_pre = 0;
 float targetValue = 0; //这里获取到目标值
 float fAcc[3], fGyro[3], fAngle[3];
-int vx,vy,omiga;
-volatile int flag;
+int vx,vy,omiga,flag;
 uint32_t delay_time = 0;
 uint32_t real_time = 0;
 uint8_t dianji_move_flag = 0;
@@ -138,7 +137,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	while(flag == 0){};flag = 0;
 	mypid.maxOutput = 230;
 	TIM_Cmd(TIM4, DISABLE);
-	/* Keep receiving IMU frames during position moves and station work. */
+	USART_ITConfig(USART2, USART_IT_RXNE, DISABLE);
 	delay_ms1(100);//等待定时器完全关闭
 	return 1;
 }
@@ -214,12 +213,23 @@ void PID_car_move_distance(float x,float y,float angel,float speed)
 	double distance = pow((x*x+y*y),0.5);
 	double fenliang;
 	double time = 0;
-	if (distance < 0.01f)
+	if (distance < 0.01f || speed <= 0.0f)
 	{
 		return;
 	}
 	fenliang = speed/distance;
-	time = distance*4;
+	/* 分轴系数由80 RPM实测得到；乘80/speed后保持不同速度下的名义距离。
+	 * 加减速和50ms控制周期仍会带来误差，改变速度后需实车复核。 */
+	if (x != 0)
+	{
+		/* 第1参数对应底层Y（前后）。 */
+		time = distance * 2.319f * 80.0f / speed;
+	}
+	else
+	{
+		/* 第2参数对应底层X（横移）。 */
+		time = distance * 2.500f * 80.0f / speed;
+	}
 	change_A(0);
 	PID_move(y*fenliang,x*fenliang,0,time,angel,1);
 }

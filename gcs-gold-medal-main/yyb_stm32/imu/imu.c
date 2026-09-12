@@ -2,21 +2,6 @@
 #include "wit_c_sdk.h"
 #include "delay.h"
 #include "timer.h"
-#include "imu.h"
-
-static volatile uint32_t imu_yaw_sequence = 0;
-static volatile float imu_raw_yaw = 0;
-
-uint32_t imu_read_yaw(float *yaw)
-{
-    uint32_t sequence;
-    uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    *yaw = imu_raw_yaw;
-    sequence = imu_yaw_sequence;
-    __set_PRIMASK(primask);
-    return sequence;
-}
 
 #define ACC_UPDATE		0x01
 #define GYRO_UPDATE		0x02
@@ -256,8 +241,6 @@ static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum)
 //            case Roll:
 //            case Pitch:
             case Yaw:
-                imu_raw_yaw = sReg[Yaw] / 32768.0f * 180.0f;
-                ++imu_yaw_sequence;
 				s_cDataUpdate |= ANGLE_UPDATE;
             break;
             default:
@@ -316,4 +299,3 @@ void imu_scan(float* fAcc,float* fGyro,float* fAngle)
 			}
 		}
 }
-

@@ -5,6 +5,15 @@
 #include "OLED.h"
 #include "math.h"
 
+/* 底盘距离标定参数，单位：电机位置脉冲/mm。
+ * X：car_move2使用的横移方向；Y：car_move1使用的前进/后退方向。
+ * 新系数 = 旧系数 × 命令距离 ÷ 实测距离。
+ * 修改这里即可，实际位置命令和等待时间计算会同时使用新值。 */
+/* 1000 mm实测：左右约930/940 mm，平均935 mm。 */
+#define CAR_X_PULSES_PER_MM 11.230f
+/* 1000 mm实测：前后约960/970 mm，平均965 mm。 */
+#define CAR_Y_PULSES_PER_MM 10.674f
+
 int  car_move_speed = 50;
 int  a1 = 70;
 int  a  = 230;
@@ -61,7 +70,7 @@ void car_move_distance_x(float x)
 	int speed[5];
 	int dt=5;
 	int v_x;
-	int quanshu = ABS(x)*10.94; //实际的转动圈数
+	int quanshu = (int)(ABS(x) * CAR_X_PULSES_PER_MM); //横移距离换算为位置脉冲
 	if (ABS(x) < 0.01f)
 	{
 		return;
@@ -108,7 +117,7 @@ void car_move_distance_y(float y)
 	int speed[5];
 	int dt=5;
 	int v_y;
-	int quanshu = ABS(y)*10.73; //实际的转动圈数
+	int quanshu = (int)(ABS(y) * CAR_Y_PULSES_PER_MM); //前后距离换算为位置脉冲
 	if (ABS(y) < 0.01f)
 	{
 		return;
@@ -262,9 +271,9 @@ double car_move_delay(float distance,uint16_t a_of_car,uint16_t speed_of_car,uin
 	if(a_of_car == 0){a_of_car = 256;}
 	double quanshu = 0;
 	if(direct == 0){
-		quanshu = ABS(distance) * 10.94;
+		quanshu = ABS(distance) * CAR_X_PULSES_PER_MM;
 	}else{
-		quanshu = ABS(distance) * 10.73;
+		quanshu = ABS(distance) * CAR_Y_PULSES_PER_MM;
 	}
 	double quanshu_fenjie = 320 * pow(speed_of_car,2)/(a_of_car * 6);
 	double time_fenjie = 2000*speed_of_car/a_of_car;
