@@ -7,7 +7,7 @@
 
   <Targets>
     <Target>
-      <TargetName>Template</TargetName>
+      <TargetName>SmartTransport</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
       <pCCUsed>5060528::V5.06 update 5 (build 528)::ARMCC</pCCUsed>
@@ -48,14 +48,14 @@
             <NotGenerated>0</NotGenerated>
             <InvalidFlash>1</InvalidFlash>
           </TargetStatus>
-          <OutputDirectory>..\OBJ\</OutputDirectory>
-          <OutputName>Template</OutputName>
+          <OutputDirectory>..\build\</OutputDirectory>
+          <OutputName>SmartTransport</OutputName>
           <CreateExecutable>1</CreateExecutable>
           <CreateLib>0</CreateLib>
           <CreateHexFile>1</CreateHexFile>
           <DebugInformation>1</DebugInformation>
           <BrowseInformation>1</BrowseInformation>
-          <ListingPath>..\OBJ\</ListingPath>
+          <ListingPath>..\build\</ListingPath>
           <HexFormatSelection>1</HexFormatSelection>
           <Merge32K>0</Merge32K>
           <CreateBatchFile>0</CreateBatchFile>
@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F40_41xxx,USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\CORE;..\SYSTEM\delay;..\SYSTEM\sys;..\SYSTEM\usart;..\USER;..\FWLIB\inc;..\can_ZDT;..\Hardware;..\ckp;..\SYSTEM;..\imu;..\LED;..\OLED;..\lanya</IncludePath>
+              <IncludePath>..\core;..\system\delay;..\system\sys;..\system\usart;..\app;..\libraries\stm32f4_stdperiph\inc;..\drivers\motor;..\drivers\board;..\drivers\vision_uart;..\system;..\drivers\imu;..\drivers\led;..\drivers\oled;..\drivers\hmi_uart</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -382,332 +382,332 @@
       </TargetOption>
       <Groups>
         <Group>
-          <GroupName>CORE</GroupName>
+          <GroupName>Core</GroupName>
           <Files>
             <File>
               <FileName>startup_stm32f40_41xxx.s</FileName>
               <FileType>2</FileType>
-              <FilePath>..\CORE\startup_stm32f40_41xxx.s</FilePath>
+              <FilePath>..\core\startup_stm32f40_41xxx.s</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>FWLIB</GroupName>
+          <GroupName>STM32 Standard Peripheral Library</GroupName>
           <Files>
             <File>
               <FileName>misc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\misc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\misc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_adc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_adc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_adc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_can.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_can.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_can.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_crc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_crc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_crc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_cryp.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_cryp.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_cryp.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_cryp_aes.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_cryp_aes.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_cryp_aes.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_cryp_des.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_cryp_des.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_cryp_des.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_cryp_tdes.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_cryp_tdes.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_cryp_tdes.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_dac.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_dac.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_dac.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_dbgmcu.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_dbgmcu.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_dbgmcu.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_dcmi.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_dcmi.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_dcmi.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_dma2d.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_dma2d.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_dma2d.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_dma.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_dma.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_dma.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_exti.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_exti.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_exti.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_flash.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_flash.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_flash.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_flash_ramfunc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_flash_ramfunc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_flash_ramfunc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_fsmc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_fsmc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_fsmc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_gpio.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_gpio.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_gpio.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_hash.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_hash.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_hash.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_hash_md5.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_hash_md5.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_hash_md5.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_hash_sha1.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_hash_sha1.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_hash_sha1.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_i2c.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_i2c.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_i2c.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_iwdg.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_iwdg.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_iwdg.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_ltdc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_ltdc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_ltdc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_pwr.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_pwr.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_pwr.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_rcc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_rcc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_rcc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_rng.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_rng.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_rng.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_rtc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_rtc.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_rtc.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_sai.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_sai.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_sai.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_sdio.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_sdio.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_sdio.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_spi.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_spi.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_spi.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_syscfg.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_syscfg.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_syscfg.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_tim.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_tim.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_tim.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_usart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_usart.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_usart.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_wwdg.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\FWLIB\src\stm32f4xx_wwdg.c</FilePath>
+              <FilePath>..\libraries\stm32f4_stdperiph\src\stm32f4xx_wwdg.c</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>SYSTEM</GroupName>
+          <GroupName>System</GroupName>
           <Files>
             <File>
               <FileName>delay.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\SYSTEM\delay\delay.c</FilePath>
+              <FilePath>..\system\delay\delay.c</FilePath>
             </File>
             <File>
               <FileName>sys.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\SYSTEM\sys\sys.c</FilePath>
+              <FilePath>..\system\sys\sys.c</FilePath>
             </File>
             <File>
               <FileName>usart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\SYSTEM\usart\usart.c</FilePath>
+              <FilePath>..\system\usart\usart.c</FilePath>
             </File>
             <File>
               <FileName>Serial.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\SYSTEM\Serial.c</FilePath>
+              <FilePath>..\system\Serial.c</FilePath>
             </File>
             <File>
               <FileName>Serial.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\SYSTEM\Serial.h</FilePath>
+              <FilePath>..\system\Serial.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>can_ZDT</GroupName>
+          <GroupName>Motor Control</GroupName>
           <Files>
             <File>
               <FileName>board.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\can_ZDT\board.c</FilePath>
+              <FilePath>..\drivers\motor\board.c</FilePath>
             </File>
             <File>
               <FileName>board.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\can_ZDT\board.h</FilePath>
+              <FilePath>..\drivers\motor\board.h</FilePath>
             </File>
             <File>
               <FileName>can.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\can_ZDT\can.c</FilePath>
+              <FilePath>..\drivers\motor\can.c</FilePath>
             </File>
             <File>
               <FileName>can.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\can_ZDT\can.h</FilePath>
+              <FilePath>..\drivers\motor\can.h</FilePath>
             </File>
             <File>
               <FileName>Emm_V5.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\can_ZDT\Emm_V5.c</FilePath>
+              <FilePath>..\drivers\motor\Emm_V5.c</FilePath>
             </File>
             <File>
               <FileName>Emm_V5.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\can_ZDT\Emm_V5.h</FilePath>
+              <FilePath>..\drivers\motor\Emm_V5.h</FilePath>
             </File>
             <File>
               <FileName>fifo.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\can_ZDT\fifo.c</FilePath>
+              <FilePath>..\drivers\motor\fifo.c</FilePath>
             </File>
             <File>
               <FileName>fifo.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\can_ZDT\fifo.h</FilePath>
+              <FilePath>..\drivers\motor\fifo.h</FilePath>
             </File>
             <File>
               <FileName>yyb_move.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\can_ZDT\yyb_move.c</FilePath>
+              <FilePath>..\drivers\motor\yyb_move.c</FilePath>
             </File>
             <File>
               <FileName>yyb_move.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\can_ZDT\yyb_move.h</FilePath>
+              <FilePath>..\drivers\motor\yyb_move.h</FilePath>
             </File>
             <File>
               <FileName>pid.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Hardware\pid.c</FilePath>
+              <FilePath>..\drivers\board\pid.c</FilePath>
             </File>
             <File>
               <FileName>pid.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\Hardware\pid.h</FilePath>
+              <FilePath>..\drivers\board\pid.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>Hardware</GroupName>
+          <GroupName>Board Peripherals</GroupName>
           <Files>
             <File>
               <FileName>PWM.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Hardware\PWM.c</FilePath>
+              <FilePath>..\drivers\board\PWM.c</FilePath>
             </File>
             <File>
               <FileName>PWM.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\Hardware\PWM.h</FilePath>
+              <FilePath>..\drivers\board\PWM.h</FilePath>
             </File>
             <File>
               <FileName>servo.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Hardware\servo.c</FilePath>
+              <FilePath>..\drivers\board\servo.c</FilePath>
             </File>
             <File>
               <FileName>servo.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\Hardware\servo.h</FilePath>
+              <FilePath>..\drivers\board\servo.h</FilePath>
             </File>
             <File>
               <FileName>swith.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Hardware\swith.c</FilePath>
+              <FilePath>..\drivers\board\swith.c</FilePath>
             </File>
             <File>
               <FileName>swith.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\Hardware\swith.h</FilePath>
+              <FilePath>..\drivers\board\swith.h</FilePath>
             </File>
             <File>
               <FileName>exti.c</FileName>
               <FileType>1</FileType>
-              <FilePath>.\exti.c</FilePath>
+              <FilePath>..\app\exti.c</FilePath>
             </File>
             <File>
               <FileName>exti.h</FileName>
               <FileType>5</FileType>
-              <FilePath>.\exti.h</FilePath>
+              <FilePath>..\app\exti.h</FilePath>
             </File>
           </Files>
         </Group>
@@ -717,67 +717,67 @@
             <File>
               <FileName>LED.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\LED\LED.c</FilePath>
+              <FilePath>..\drivers\led\LED.c</FilePath>
             </File>
             <File>
               <FileName>LED.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\LED\LED.h</FilePath>
+              <FilePath>..\drivers\led\LED.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>ckp</GroupName>
+          <GroupName>Vision UART</GroupName>
           <Files>
             <File>
               <FileName>uart6_ckp.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\ckp\uart6_ckp.c</FilePath>
+              <FilePath>..\drivers\vision_uart\uart6_ckp.c</FilePath>
             </File>
             <File>
               <FileName>uart6_ckp.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\ckp\uart6_ckp.h</FilePath>
+              <FilePath>..\drivers\vision_uart\uart6_ckp.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>imu</GroupName>
+          <GroupName>IMU</GroupName>
           <Files>
             <File>
               <FileName>imu.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\imu\imu.c</FilePath>
+              <FilePath>..\drivers\imu\imu.c</FilePath>
             </File>
             <File>
               <FileName>imu.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\imu\imu.h</FilePath>
+              <FilePath>..\drivers\imu\imu.h</FilePath>
             </File>
             <File>
               <FileName>REG.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\imu\REG.h</FilePath>
+              <FilePath>..\drivers\imu\REG.h</FilePath>
             </File>
             <File>
               <FileName>wit_c_sdk.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\imu\wit_c_sdk.c</FilePath>
+              <FilePath>..\drivers\imu\wit_c_sdk.c</FilePath>
             </File>
             <File>
               <FileName>wit_c_sdk.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\imu\wit_c_sdk.h</FilePath>
+              <FilePath>..\drivers\imu\wit_c_sdk.h</FilePath>
             </File>
             <File>
               <FileName>timer.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\imu\timer.c</FilePath>
+              <FilePath>..\drivers\imu\timer.c</FilePath>
             </File>
             <File>
               <FileName>timer.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\imu\timer.h</FilePath>
+              <FilePath>..\drivers\imu\timer.h</FilePath>
             </File>
           </Files>
         </Group>
@@ -787,62 +787,62 @@
             <File>
               <FileName>OLED.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\OLED\OLED.c</FilePath>
+              <FilePath>..\drivers\oled\OLED.c</FilePath>
             </File>
             <File>
               <FileName>OLED.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\OLED\OLED.h</FilePath>
+              <FilePath>..\drivers\oled\OLED.h</FilePath>
             </File>
             <File>
               <FileName>OLED_Font.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\OLED\OLED_Font.h</FilePath>
+              <FilePath>..\drivers\oled\OLED_Font.h</FilePath>
             </File>
             <File>
               <FileName>time_OLED.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\OLED\time_OLED.c</FilePath>
+              <FilePath>..\drivers\oled\time_OLED.c</FilePath>
             </File>
             <File>
               <FileName>time_OLED.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\OLED\time_OLED.h</FilePath>
+              <FilePath>..\drivers\oled\time_OLED.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>lanya</GroupName>
+          <GroupName>HMI UART</GroupName>
           <Files>
             <File>
               <FileName>usart5.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\lanya\usart5.c</FilePath>
+              <FilePath>..\drivers\hmi_uart\usart5.c</FilePath>
             </File>
             <File>
               <FileName>usart5.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\lanya\usart5.h</FilePath>
+              <FilePath>..\drivers\hmi_uart\usart5.h</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>USER</GroupName>
+          <GroupName>Application</GroupName>
           <Files>
             <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
-              <FilePath>.\main.c</FilePath>
+              <FilePath>..\app\main.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_it.c</FileName>
               <FileType>1</FileType>
-              <FilePath>.\stm32f4xx_it.c</FilePath>
+              <FilePath>..\app\stm32f4xx_it.c</FilePath>
             </File>
             <File>
               <FileName>system_stm32f4xx.c</FileName>
               <FileType>1</FileType>
-              <FilePath>.\system_stm32f4xx.c</FilePath>
+              <FilePath>..\app\system_stm32f4xx.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -22,7 +22,7 @@
 
 当前屏幕工程为 `hmi/SmartTransport_TJC3224_MAP21.HMI`。V4协议为 `A7 04 kind seqLE16 nonceLE16 zone maskLE32 xor 7A`，21个选择位存储在32位掩码中，校验前12字节异或；不兼容旧V1/V2/V3。屏幕和主控必须同时更新，已确认配置修改后需要重新确认。
 
-导航与标定参数集中在 `yyb_stm32/USER/main.c`；协议接收仍在原 `ckp/uart6_ckp.c/.h`。没有将固件拆成多个小文件。
+导航与标定参数集中在 `firmware/app/main.c`；协议接收仍在原 `firmware/drivers/vision_uart/uart6_ckp.c/.h`。没有将固件拆成多个小文件。
 
 **已按用户要求将 `NAV_FIELD_CALIBRATED` 设为 1：不再显示 CAL NEEDED，可达配置由实体按钮发车。** 名义坐标、运动方向、工位朝向、进退距离和视觉修正恢复仍需实车标定；开关开放及图搜索通过不代表实车已验证。
 
@@ -30,10 +30,10 @@
 
 ## IMU 航向检查（2026-09-11）
 
-加入启动静止建零、道路节点及操作区进出站航向检查、IMU 断流/不收敛停车。流程、限制及实车验证步骤见 [IMU_CHECKPOINTS.md](hmi/IMU_CHECKPOINTS.md)。当前仍为 BASIC_MOTION_ONLY=1 纯移动测试模式，尚未实车验证。
+加入启动静止建零、道路节点及操作区进出站航向检查、IMU 断流/不收敛停车。流程、限制及实车验证步骤见 [IMU_CHECKPOINTS.md](../hmi/IMU_CHECKPOINTS.md)。当前仍为 BASIC_MOTION_ONLY=1 纯移动测试模式，尚未实车验证。
 
 ## 多类型视觉识别（2026-09-12）
 
-新增二维码、条码、平面图形、印刷数字/中英文字符、六色识别及立体物料 ONNX 分类接口，提供静止串口测试入口。成功识别会保存原图和完整 JSON 结果。立体识别尚无样本和已训练模型，已提供采集、训练和导出流程；缺少模型时明确拒绝识别。部署、指令和验证范围见 [RECOGNITION.md](cv2_python/RECOGNITION.md)。
+新增二维码、条码、平面图形、印刷数字/中英文字符、六色识别及立体物料 ONNX 分类接口，提供静止串口测试入口。成功识别会保存原图和完整 JSON 结果。立体识别尚无样本和已训练模型，已提供采集、训练和导出流程；缺少模型时明确拒绝识别。部署、指令和验证范围见 [RECOGNITION.md](../vision/RECOGNITION.md)。
 
 修改前存档标签：`archive/before-multimodal-vision-20260911`。默认保持纯移动测试，不自动启动抓取。

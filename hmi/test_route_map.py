@@ -172,9 +172,9 @@ uint32_t metric(unsigned i)
 """
 
 def main():
-    code=(BASE/'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
-    uart=(BASE/'yyb_stm32/ckp/uart6_ckp.c').read_text(encoding='utf-8')
-    header=(BASE/'yyb_stm32/ckp/uart6_ckp.h').read_text(encoding='utf-8')
+    code=(BASE/'firmware/app/main.c').read_text(encoding='utf-8')
+    uart=(BASE/'firmware/drivers/vision_uart/uart6_ckp.c').read_text(encoding='utf-8')
+    header=(BASE/'firmware/drivers/vision_uart/uart6_ckp.h').read_text(encoding='utf-8')
     packet=header[header.index('typedef struct'):header.index('} HMI_RoutePacket;')+len('} HMI_RoutePacket;')]
     graph=code[code.index('#define NAV_NODE_COUNT'):code.index('/* ROUTE_GRAPH_TEST_END */')]
     state=code[code.index('typedef struct',code.index('/* PRESTART_TEST_BEGIN')):code.index('/* PRESTART_TEST_END */')]

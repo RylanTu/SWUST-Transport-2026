@@ -1,6 +1,9 @@
 # Duplicate archive and temporary working files
 /gcs-gold-medal-main.zip
+/archive/gcs-gold-medal-main.zip
 /tmp/
+/firmware/build/
+/firmware/keil/JLinkLog.txt
 __pycache__/
 *.py[cod]
 

@@ -45,7 +45,7 @@ python3 recognition.py --mode color --image material.png --roi 160 120 200 200
 
 主服务可用环境变量：`SWUST_RECOGNITION_CAMERA`、`SWUST_RECOGNITION_ROI`（x,y,w,h）、`SWUST_OCR_LANGUAGE`、`SWUST_3D_MODEL_CONFIG`、`SWUST_RECOGNITION_ARCHIVE`。使用 systemd 自启时在服务环境里设置，交互 shell 的变量不会自动传入服务。
 
-STM32 的 `USER/main.c` 中 `VISION_RECOGNITION_TEST` 默认0。改成 `'K'` 等上述字符并编译，会在启动后执行一次静止识别，显示结果并停留，不进入道路流程。上电舵机 PWM 初始化仍按原程序执行。测试完成恢复0。常规模式目前仍 `BASIC_MOTION_ONLY=1`，不会自动依次执行七种识别；恢复完整任务模式后原扫码步骤使用新的稳定识别器。
+STM32 的 `firmware/app/main.c` 中 `VISION_RECOGNITION_TEST` 默认0。改成 `'K'` 等上述字符并编译，会在启动后执行一次静止识别，显示结果并停留，不进入道路流程。上电舵机 PWM 初始化仍按原程序执行。测试完成恢复0。常规模式目前仍 `BASIC_MOTION_ONLY=1`，不会自动依次执行七种识别；恢复完整任务模式后原扫码步骤使用新的稳定识别器。
 
 ## 立体物料采集与训练
 

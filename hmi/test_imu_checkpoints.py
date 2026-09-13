@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 BASE = Path(__file__).resolve().parents[1]
-source = (BASE / 'yyb_stm32/USER/main.c').read_text(encoding='utf-8')
+source = (BASE / 'firmware/app/main.c').read_text(encoding='utf-8')
 code = source[source.index('#define NAV_IMU_POLL_MS'):source.index('static void nav_camera_adjust')]
 prefix = r'''
 #include <stdint.h>

@@ -2,7 +2,7 @@
 
 尺寸修正版请打开 `SmartTransport_TJC3224_MAP21_SIZEFIX.HMI`。原MAP21中的隐藏回调按钮b25～b28误设为1×1，已改为编辑器要求的最小2×2，解决“宽度/高度最小值为2”提示。原文件保留；可见布局、字库、事件及V4协议不变，无需更新STM32。修正版未运行功能测试或官方编译。
 
-使用 `SmartTransport_TJC3224_MAP21.HMI`，配套 STM32 工程为 `../yyb_stm32/USER/Template.uvprojx`。两端必须一起更新；本版不兼容旧 MAP9、UTF8、普通版屏幕及旧 V1/V2/V3 协议。以下 MAP21 说明优先，文末旧9点文档仅保留作历史记录。
+使用 `SmartTransport_TJC3224_MAP21.HMI`，配套 STM32 工程为 `../firmware/keil/SmartTransport.uvprojx`。两端必须一起更新；本版不兼容旧 MAP9、UTF8、普通版屏幕及旧 V1/V2/V3 协议。以下 MAP21 说明优先，文末旧9点文档仅保留作历史记录。
 
 保留桌面的微软雅黑字库0，中文属性和事件均为UTF-8。未加回标题、“请选起点和障碍”及颜色图例。地图是赛道结构的简化图，不是实测定位图。
 
@@ -52,7 +52,7 @@ A7 | 04 | kind | seqLE16 | nonceLE16 | zone | maskLE32 | xor | 7A
 
 共14字节，xor为前12字节异或。kind为0修改、1确认计算、2冻结快照；zone仅1/2，mask仅低21位有效。修改和确认时nonce为0，冻结时回送主控本次nonce。序号、nonce及掩码低字节在前。旧协议故意拒绝，防止不同点位含义错配。
 
-规划及缓存仍集中在 `../yyb_stm32/USER/main.c`，串口接收仍在原 `ckp/uart6_ckp.c/.h`，没有拆成多个固件小文件。主循环取得原子配置快照；回复携带配置身份，屏幕忽略旧回复；执行检查缓存起点、掩码、路段起终点及游标。
+规划及缓存仍集中在 `../firmware/app/main.c`，串口接收仍在原 `firmware/drivers/vision_uart/uart6_ckp.c/.h`，没有拆成多个固件小文件。主循环取得原子配置快照；回复携带配置身份，屏幕忽略旧回复；执行检查缓存起点、掩码、路段起终点及游标。
 
 控件b0确认、b1/b2起点、b3～b23障碍1～21、b24清空；隐藏b25～b28用于回复处理、发送、编辑和重绘。所需全局整数加在Program.s可执行语句之前。
 
@@ -60,7 +60,7 @@ A7 | 04 | kind | seqLE16 | nonceLE16 | zone | maskLE32 | xor | 7A
 
 无需增加新页面，现有状态区会显示 `CAM READY` / `CAM OFFLINE`、`QR SEARCH` / `QR OK`、原料坐标 `R x,y`、工位粗定位 `C x,y`、精定位 `F x,y`、`ORDER 123`、`TARGET STABLE` 及失败/超时信息。发车前STM32会发送健康查询 `h`，Jetson回送 `ready`；未回复会在起步前停在 `VISION OFFLINE`。视觉坐标随后可能被导航路段状态覆盖，这是阶段状态而非永久日志。
 
-Jetson中进入 `cv2_python` 目录，执行：
+Jetson中进入 `vision` 目录，执行：
 
 ```bash
 sudo bash install_jetson_autostart.sh
@@ -85,7 +85,7 @@ sudo systemctl disable --now swust-vision
 
 ## 视觉辅助定位：已有，但只限局部
 
-本轮只检查 `../cv2_python/SWUST2026.py`，没有修改或启用新视觉控制。
+本轮只检查 `../vision/SWUST2026.py`，没有修改或启用新视觉控制。
 
 - 命令1：`run_erweima()`读取任务码，不输出车辆世界坐标。
 - 命令2/a：`run_wukuaiyuanxin_1()`检测原料物块位置，STM32将像素偏差转换成局部移动量。
@@ -101,7 +101,7 @@ sudo systemctl disable --now swust-vision
 
 按用户要求暂不处理：到位反馈、精定位失败分支、机械臂收回互锁、轴零位、夹取成功确认、转盘连续稳定、码垛复核和完整异常停止。这些问题并未因导航修改而解决。
 
-可编辑屏幕工程为MAP21.HMI，离线预览为同名 `.preview.png`；本轮已生成 `../yyb_stm32/OBJ/Template.hex`，未烧录。HMI未经过官方编辑器编译，没有生成TFT：需在USART HMI核对型号TJC3224T124_011C_A01、320×240、UTF-8，编译成功后下载。不要把HMI当作TFT下载。
+可编辑屏幕工程为MAP21.HMI，离线预览为同名 `.preview.png`；本轮已生成 `../firmware/build/SmartTransport.hex`，未烧录。HMI未经过官方编辑器编译，没有生成TFT：需在USART HMI核对型号TJC3224T124_011C_A01、320×240、UTF-8，编译成功后下载。不要把HMI当作TFT下载。
 
 用户提出“不用测试”之前完成过一次Keil编译链接（0错误、13条声明/换行/浮点转换警告）及离线检查，记录在同名 `.tests.json` 和 `.check.json`。之后未继续测试或编译，未做实车或屏幕联调。生成器会自动做离线检查，因此停止要求之后也未再运行生成器。
 
@@ -156,7 +156,7 @@ checksum = A6 XOR 02 XOR zone XOR mask_low XOR mask_high
 
 ## 实车标定与比赛显示
 
-相关参数集中在 `yyb_stm32/USER/main.c`，未将导航拆成多个小模块：
+相关参数集中在 `firmware/app/main.c`，未将导航拆成多个小模块：
 
 1. `nav_points`：名义道路中心坐标，图像左上为原点，向右为 X 正、向下为 Y 正。当前横纵三个中心位置均为 275、1200、2125 mm；实场位置有偏差，必须测量。
 2. `NAV_WORLD_X_SIGN` / `NAV_WORLD_Y_SIGN`：验证世界坐标与电机指令方向；同时验证开机车头姿态和陀螺仪归零。
@@ -170,8 +170,8 @@ checksum = A6 XOR 02 XOR zone XOR mask_low XOR mask_high
 ## 自动验证与再生成
 
 ```powershell
-python -X utf8 gcs-gold-medal-main/hmi/build_panel.py --source gcs-gold-medal-main/hmi/SmartTransport_TJC3224.before-yahei.HMI --output gcs-gold-medal-main/hmi/SmartTransport_TJC3224_MAP9.HMI --toolchain tmp/tjc-usart-hmi-toolchain --font C:/Users/Rylan/Desktop/微软雅黑.zi
-python -X utf8 gcs-gold-medal-main/hmi/test_route_map.py
+python -X utf8 hmi/build_panel.py --source hmi/SmartTransport_TJC3224.before-yahei.HMI --output hmi/SmartTransport_TJC3224_MAP9.HMI --toolchain tmp/tjc-usart-hmi-toolchain --font C:/Users/Rylan/Desktop/微软雅黑.zi
+python -X utf8 hmi/test_route_map.py
 ```
 
 生成器依赖 Python、Pillow 和 MIT 许可的 [tjc-usart-hmi-toolchain](https://github.com/YXerer668/tjc-usart-hmi-toolchain)，版本 `7aa9fb690a5de024b6caaabd44d0a1db1d649001`。测试脚本需要 GCC，不连接串口、不烧录设备。原工程备份及桌面字库不修改。
