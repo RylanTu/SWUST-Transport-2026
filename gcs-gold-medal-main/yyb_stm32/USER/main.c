@@ -15,7 +15,7 @@
 #define WHEEL_CALIBRATION_DISTANCE_MM 1000.0f
 #define WHEEL_CALIBRATION_DIRECTION (-1.0f)
 #define WHEEL_CALIBRATION_ACCELERATION 120
-#define WHEEL_CALIBRATION_SPEED 120
+#define WHEEL_CALIBRATION_SPEED 60
 
 #include "uart6_ckp.h"
 #include "Serial.h"
@@ -603,7 +603,7 @@ static uint8_t wait_route_config(RouteConfig *config)
 #define NAV_FIELD_CALIBRATED 1
 #define NAV_WORLD_X_SIGN (-1.0f)
 #define NAV_WORLD_Y_SIGN (1.0f)
-static const float nav_station_yaw[5] = {0, -90, 0, -180, 90};
+static const float nav_station_yaw[5] = {0, 0, 0, -180, 90};
 static const float nav_dock_mm[5] = {0, 0, 0, 0, 0}; /* Measure for this robot. */
 static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;
@@ -613,8 +613,9 @@ static void nav_turn(float yaw)
 {
     nav_heading_target = yaw;
     mypid.integral = 0;
-    PID_move(0, 0, 0, 1000, yaw, 0);
-    PID_move(0, 0, 0, 1000, yaw, 3);
+    /* 旋转输出和加速度减半后，将两阶段时间加倍，保证有时间到达目标角。 */
+    PID_move(0, 0, 0, 2000, yaw, 0);
+    PID_move(0, 0, 0, 2000, yaw, 3);
 }
 
 static void nav_camera_adjust(float x, float y, int speed)
@@ -629,10 +630,10 @@ static void nav_camera_adjust(float x, float y, int speed)
 static void nav_leave_station(void)
 {
     /* Reverse visual translations before returning from dock to road centre. */
-    PID_car_move_distance(0, -nav_camera_y, nav_heading_target, 80);
-    PID_car_move_distance(-nav_camera_x, 0, nav_heading_target, 80);
+    PID_car_move_distance(0, -nav_camera_y, nav_heading_target, 40);
+    PID_car_move_distance(-nav_camera_x, 0, nav_heading_target, 40);
     nav_camera_x = nav_camera_y = 0;
-    PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, 80);
+    PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, 40);
     nav_turn(0);
 }
 
@@ -655,16 +656,16 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
         snprintf(tjcstr,sizeof(tjcstr),"N%u>N%u",(unsigned)leg->nodes[i-1]+1,(unsigned)leg->nodes[i]+1);
         hmi_set_text("t3",tjcstr);
         snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=1183",(unsigned)edge+12);hmi_command(tjcstr);
-        /* 主路段恢复原来的120 RPM；PID计时会根据speed自动缩放。 */
-        if (dx != 0) PID_car_move_distance(0, -NAV_WORLD_X_SIGN * dx, nav_heading_target, 120);
-        if (dy != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy, 0, nav_heading_target, 120);
+        /* 主路段降为原速度的一半；PID计时会根据speed自动延长。 */
+        if (dx != 0) PID_car_move_distance(0, -NAV_WORLD_X_SIGN * dx, nav_heading_target, 60);
+        if (dy != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy, 0, nav_heading_target, 60);
         nav_current_node = leg->nodes[i];
         snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=9227",(unsigned)edge+12);hmi_command(tjcstr);
     }
     ++nav_mission.cursor;
     current_station = target;
     nav_turn(nav_station_yaw[target]);
-    if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, 80);
+    if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, 40);
 }
 
 static void navigate_start_to_qr(const RouteConfig *config)
@@ -674,8 +675,8 @@ static void navigate_start_to_qr(const RouteConfig *config)
     nav_current_node = config->start_zone == 1 ? 2 : 8;
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     nav_turn(0);
-    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? 125 : -125), 0, nav_heading_target, 80);
-    PID_car_move_distance(0, NAV_WORLD_X_SIGN * 125, nav_heading_target, 80);
+    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? 125 : -125), 0, nav_heading_target, 40);
+    PID_car_move_distance(0, NAV_WORLD_X_SIGN * 125, nav_heading_target, 40);
     nav_go(config, ST_QR, 5);
 }
 static void navigate_qr_to_raw(const RouteConfig *config) { nav_go(config, ST_RAW, 1); }
@@ -685,8 +686,8 @@ static void navigate_temp_to_raw(const RouteConfig *config) { nav_go(config, ST_
 static void navigate_temp_to_start(const RouteConfig *config)
 {
     nav_go(config, ST_START, config->start_zone == 1 ? 2 : 8);
-    PID_car_move_distance(0, -NAV_WORLD_X_SIGN * 125, nav_heading_target, 80);
-    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? -125 : 125), 0, nav_heading_target, 80);
+    PID_car_move_distance(0, -NAV_WORLD_X_SIGN * 125, nav_heading_target, 40);
+    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? -125 : 125), 0, nav_heading_target, 40);
 }
 
 static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
@@ -705,7 +706,7 @@ static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
 		}
 		hmi_show_vision_point("C");
 		transfer_position_sehuan(0x01, 0x02);
-		nav_camera_adjust(direct_x, direct_y, 120);
+		nav_camera_adjust(direct_x, direct_y, 60);
 		break;
 	}
 	if (retry >= 2)
@@ -723,7 +724,7 @@ static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
 	}
 	hmi_show_vision_point("F");
 	transfer_position_sehuan(0x02, 0x02);
-	nav_camera_adjust(direct_x, direct_y, 80);
+	nav_camera_adjust(direct_x, direct_y, 40);
 	return 1;
 }
 
@@ -749,7 +750,7 @@ static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	}
 	hmi_show_vision_point("R");
 	transfer_position_wukuai(0x01, 70.0f, 0x00);
-	nav_camera_adjust(direct_x, direct_y, 80);
+	nav_camera_adjust(direct_x, direct_y, 40);
 	if (wait_serial_message(command_order, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
 	{
 		return 0;

@@ -105,7 +105,9 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	TIM_Cmd(TIM4, ENABLE); // 使能TIM4，定时器开始运行
 	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
 	flag = 0; //运动标志位归零
-	change_A(230);//设置PID move 的加速度为 230rpm
+	/* 原地旋转时将电机加速度减半，平移时保持原来的加速度。 */
+	if(v_x == 0 && v_y == 0) change_A(115);
+	else change_A(230);
 	if(pid_choose == 0){
 		mypid.kp = 2;
 		mypid.ki = 0.00;
@@ -128,6 +130,8 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		mypid.ki = 0.07;
 		mypid.kd = 0.4;
 	}
+	/* 旋转速度由PID输出决定；原地旋转统一限幅为原230的一半。 */
+	if(v_x == 0 && v_y == 0) mypid.maxOutput = 115;
 	if(target > 180){
 		target = target -360;
 	}else if(target < -180){
@@ -223,7 +227,7 @@ void PID_car_move_distance(float x,float y,float angel,float speed)
 	if (x != 0)
 	{
 		/* 第1参数对应底层Y（前后）。 */
-		time = distance * 2.319f * 80.0f / speed;
+		time = distance * 2.500f * 80.0f / speed;
 	}
 	else
 	{
