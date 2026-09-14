@@ -607,6 +607,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #define NAV_FIELD_CALIBRATED 1
 #define NAV_WORLD_X_SIGN (-1.0f)
 #define NAV_WORLD_Y_SIGN (1.0f)
+#define NAV_ROUTE_SPEED 80
 static const float nav_station_yaw[5] = {0, 0, 90, -90, -180};
 static const float nav_dock_mm[5] = {0, 0, 0, 0, 0}; /* Measure for this robot. */
 static uint8_t nav_current_node = 2;
@@ -660,7 +661,7 @@ static void nav_leave_station(void)
 static void nav_go(const RouteConfig *config, Station target, uint8_t target_node)
 {
     const NavLeg *leg;
-    uint8_t i;
+    uint8_t i,j,k;
     const char *stages[5]={"RETURN","TO QR","TO RAW","TO ROUGH","TO TEMP"};
     hmi_show_stats(&match_stats,stages[target]);
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
@@ -668,19 +669,42 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     if (!config->locked || !leg) safe_stop(&match_stats, "PLAN INVALID");
     if (current_station != ST_START) nav_leave_station();
     nav_turn(0);
-    for (i = 1; i < leg->count; ++i)
+    i = 1;
+    while (i < leg->count)
     {
         float dx = nav_points[leg->nodes[i]].x - nav_points[leg->nodes[i-1]].x;
         float dy = nav_points[leg->nodes[i]].y - nav_points[leg->nodes[i-1]].y;
-        uint8_t edge=nav_edge_index(leg->nodes[i-1],leg->nodes[i]);
-        snprintf(tjcstr,sizeof(tjcstr),"N%u>N%u",(unsigned)leg->nodes[i-1]+1,(unsigned)leg->nodes[i]+1);
-        hmi_set_text("t3",tjcstr);
-        snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=1183",(unsigned)edge+12);hmi_command(tjcstr);
-        /* 主路段降为原速度的一半；PID计时会根据speed自动延长。 */
-        if (dx != 0) PID_car_move_distance(0, -NAV_WORLD_X_SIGN * dx, nav_heading_target, 60);
-        if (dy != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy, 0, nav_heading_target, 60);
-        nav_current_node = leg->nodes[i];
-        snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=9227",(unsigned)edge+12);hmi_command(tjcstr);
+        /* 连续同方向的前后直行或横向平移合并为一次运动。 */
+        j = i;
+        while (j + 1 < leg->count)
+        {
+            float next_dx = nav_points[leg->nodes[j+1]].x - nav_points[leg->nodes[j]].x;
+            float next_dy = nav_points[leg->nodes[j+1]].y - nav_points[leg->nodes[j]].y;
+            if ((dx != 0 && next_dx != 0 && ((dx > 0) == (next_dx > 0))) ||
+                (dy != 0 && next_dy != 0 && ((dy > 0) == (next_dy > 0))))
+            {
+                dx += next_dx;
+                dy += next_dy;
+                ++j;
+            }
+            else break;
+        }
+        for (k = i; k <= j; ++k)
+        {
+            uint8_t edge=nav_edge_index(leg->nodes[k-1],leg->nodes[k]);
+            snprintf(tjcstr,sizeof(tjcstr),"N%u>N%u",(unsigned)leg->nodes[k-1]+1,(unsigned)leg->nodes[k]+1);
+            hmi_set_text("t3",tjcstr);
+            snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=1183",(unsigned)edge+12);hmi_command(tjcstr);
+        }
+        if (dx != 0) PID_car_move_distance(0, -NAV_WORLD_X_SIGN * dx, nav_heading_target, NAV_ROUTE_SPEED);
+        if (dy != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy, 0, nav_heading_target, NAV_ROUTE_SPEED);
+        for (k = i; k <= j; ++k)
+        {
+            uint8_t edge=nav_edge_index(leg->nodes[k-1],leg->nodes[k]);
+            snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=9227",(unsigned)edge+12);hmi_command(tjcstr);
+        }
+        nav_current_node = leg->nodes[j];
+        i = j + 1;
     }
     ++nav_mission.cursor;
     current_station = target;
