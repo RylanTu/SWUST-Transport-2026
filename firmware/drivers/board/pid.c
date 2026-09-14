@@ -112,7 +112,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	if(pid_choose == 0){
 		mypid.kp = 2;
 		mypid.ki = 0.00;
-		mypid.kd = 0.8;
+		mypid.kd = 15.0;
 	}else if(pid_choose == 1){
 		mypid.kp = 3.3;
 		mypid.ki = 0.00;
@@ -124,15 +124,30 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		mypid.kd = 5;
 	}else if(pid_choose == 3){
 		mypid.kp = 2;
-		mypid.ki = 0.05;
-		mypid.kd = 0.4;
+		mypid.ki = 0.08;
+		mypid.kd = 1.0;
 	}else if(pid_choose == 4){
 		mypid.kp = 2;
 		mypid.ki = 0.07;
 		mypid.kd = 0.4;
+	}else if(pid_choose == 5){
+		/* 180度粗调：限制冲量，使用较强微分提前制动。 */
+		mypid.kp = 1.8;
+		mypid.ki = 0.00;
+		mypid.kd = 10.0;
+	}else if(pid_choose == 6){
+		/* 180度精调：小积分消除稳态误差。 */
+		mypid.kp = 3.0;
+		mypid.ki = 0.08;
+		mypid.kd = 1.0;
 	}
-	/* 旋转速度由PID输出决定；原地旋转统一限幅为原230的一半。 */
-	if(v_x == 0 && v_y == 0) mypid.maxOutput = 115;
+	/* 180度旋转使用独立输出限幅；其他角度保持原来的115。 */
+	if(v_x == 0 && v_y == 0)
+	{
+		if(pid_choose == 5) mypid.maxOutput = 70;
+		else if(pid_choose == 6) mypid.maxOutput = 35;
+		else mypid.maxOutput = 115;
+	}
 	if(target > 180){
 		target = target -360;
 	}else if(target < -180){

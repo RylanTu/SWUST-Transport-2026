@@ -8,6 +8,10 @@
  * 0=恢复完整比赛流程。 */
 #define BASIC_MOTION_ONLY 1
 
+/* IMU一次性静态校准模式：1=只执行校准并保存，0=正常运行。
+ * 校准成功并断电后务必改回0重新编译。 */
+#define IMU_CALIBRATION_MODE 0
+
 /* 轮子位置标定模式：1=初始化后只走一段；0=正常选路跑图。
  * AXIS：1为前后(car_move1)，2为横移(car_move2)。 */
 #define WHEEL_CALIBRATION_MODE 0
@@ -113,7 +117,7 @@ static void hmi_show_task(const TaskPlan *plan);
 static void hmi_show_stats(const MatchStats *stats, const char *stage);
 static void hmi_show_vision_point(const char *tag);
 static void hmi_show_vision_state(const char *state);
-static uint8_t wait_route_config(RouteConfig *config);
+static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start);
 static void navigate_start_to_qr(const RouteConfig *config);
 static void navigate_qr_to_raw(const RouteConfig *config);
 static void navigate_raw_to_rough(const RouteConfig *config);
@@ -535,7 +539,7 @@ static void hmi_prestart_reply(const PrestartState *s)
     hmi_number("ackstate",s->reply);
     hmi_command("click b25,1");
 }
-static uint8_t wait_route_config(RouteConfig *config)
+static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 {
     PrestartState state;
     HMI_RoutePacket packet;
@@ -573,7 +577,7 @@ static uint8_t wait_route_config(RouteConfig *config)
             heartbeat=0;
         }
         if(state.started) break;
-        reply=prestart_tick(&state,swith_out()==0);
+        reply=prestart_tick(&state,allow_physical_start && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50) {hmi_prestart_reply(&state);heartbeat=0;}
 #if !BASIC_MOTION_ONLY
@@ -611,11 +615,27 @@ static float nav_heading_target = 0; /* 平移时保持最近一次nav_turn的�
 
 static void nav_turn(float yaw)
 {
+    float turn_delta = yaw - nav_heading_target;
+    if (turn_delta > 180.0f) turn_delta -= 360.0f;
+    else if (turn_delta < -180.0f) turn_delta += 360.0f;
     nav_heading_target = yaw;
     mypid.integral = 0;
-    /* 旋转输出和加速度减半后，将两阶段时间加倍，保证有时间到达目标角。 */
-    PID_move(0, 0, 0, 2000, yaw, 0);
-    PID_move(0, 0, 0, 2000, yaw, 3);
+    if (turn_delta >= 179.5f || turn_delta <= -179.5f)
+    {
+        /* 按本次角度差识别180度旋转，同时覆盖0到180和180回到0。 */
+        mypid.error = 0;
+        mypid.lastError = 0;
+        PID_move(0, 0, 0, 2000, yaw, 5);
+        mypid.integral = 0;
+        mypid.error = 0;
+        mypid.lastError = 0;
+        PID_move(0, 0, 0, 2000, yaw, 6);
+    }
+    else
+    {
+        PID_move(0, 0, 0, 2000, yaw, 0);
+        PID_move(0, 0, 0, 2000, yaw, 3);
+    }
 }
 
 static void nav_camera_adjust(float x, float y, int speed)
@@ -900,6 +920,30 @@ int main(void)
 	memset(&task_plan, 0, sizeof(task_plan));
 	memset(&match_stats, 0, sizeof(match_stats));
 
+#if IMU_CALIBRATION_MODE
+	/* 将车辆水平放置并保持静止，按下启动开关后开始一次性校准。 */
+	dianji_move_flag = 0;
+	car_move(0, 0, 0);
+	hmi_show_stats(&match_stats, "IMU CAL READY");
+	if (wait_route_config(&route_config, 0) == 0)
+	{
+		safe_stop(&match_stats, "IMU START ERR");
+	}
+	hmi_show_stats(&match_stats, "KEEP STILL 3S");
+	delay_ms1(3000);
+	if (WitStartAccCali() != WIT_HAL_OK)
+	{
+		safe_stop(&match_stats, "IMU CAL START ERR");
+	}
+	hmi_show_stats(&match_stats, "IMU CAL 8S");
+	delay_ms1(8000);
+	if (WitStopAccCali() != WIT_HAL_OK)
+	{
+		safe_stop(&match_stats, "IMU CAL SAVE ERR");
+	}
+	delay_ms1(1000);
+	safe_stop(&match_stats, "IMU CAL DONE");
+#else
 #if WHEEL_CALIBRATION_MODE
 	/* 原位置控制标定，不经过按时间运行的PID平移。 */
 #if WHEEL_CALIBRATION_AXIS == 1
@@ -920,7 +964,7 @@ int main(void)
 #error "WHEEL_CALIBRATION_AXIS must be 1 or 2"
 #endif
 #else
-	if (wait_route_config(&route_config) == 0)
+	if (wait_route_config(&route_config, 1) == 0)
 	{
 		safe_stop(&match_stats, "CONFIG ERR");
 	}
@@ -996,6 +1040,8 @@ int main(void)
 	navigate_temp_to_start(&route_config);
 	safe_stop(&match_stats, "FINISHED");
 #endif
+#endif
+
 #endif
 	return 0;
 }
