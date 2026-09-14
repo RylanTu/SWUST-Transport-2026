@@ -15,13 +15,13 @@
 
 float feedbackValue = 0; //这里获取到被控对象的反馈值
 float feedbackValue_pre = 0;
-float targetValue = 0; //这里获取到目标值
+volatile float targetValue = 0; //这里获取到目标值
 float fAcc[3], fGyro[3], fAngle[3];
-int vx,vy,omiga,flag;
-uint32_t delay_time = 0;
-uint32_t real_time = 0;
-uint8_t dianji_move_flag = 0;
-uint8_t PID_control_flag = 0;
+volatile int vx,vy,omiga,flag;
+volatile uint32_t delay_time = 0;
+volatile uint32_t real_time = 0;
+volatile uint8_t dianji_move_flag = 0;
+volatile uint8_t PID_control_flag = 0;
 uint8_t circle = 0;
 float same_time = 0;   //测量PID计算中角度坐标的信息是否重复，也即PID计算的内容是否有效
 
@@ -102,8 +102,9 @@ void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target)
 
 uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose)
 {
-	TIM_Cmd(TIM4, ENABLE); // 使能TIM4，定时器开始运行
-	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+	/* 先停止上一段运动，全部参数就绪后再启动TIM4，防止残留的
+	 * 计数/更新中断把新动作误判为已经完成。 */
+	TIM_Cmd(TIM4, DISABLE);
 	flag = 0; //运动标志位归零
 	/* 原地旋转时将电机加速度减半，平移时保持原来的加速度。 */
 	if(v_x == 0 && v_y == 0) change_A(115);
@@ -138,9 +139,14 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		target = target + 360;
 	}
 	PID_DIL(v_x,v_y,w,time,target);
-	while(flag == 0){};flag = 0;
-	mypid.maxOutput = 230;
+	TIM_SetCounter(TIM4, 0);
+	TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
+	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+	TIM_Cmd(TIM4, ENABLE); // 参数和完成标志就绪后再开始本次动作
+	while(flag == 0){}
 	TIM_Cmd(TIM4, DISABLE);
+	flag = 0;
+	mypid.maxOutput = 230;
 	USART_ITConfig(USART2, USART_IT_RXNE, DISABLE);
 	delay_ms1(100);//等待定时器完全关闭
 	return 1;
@@ -148,8 +154,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 
 void PID_move1(int v_x,int v_y,int w,uint32_t time,int target,int pid_choose)
 {
-	TIM_Cmd(TIM4, ENABLE); // 使能TIM4，定时器开始运行
-	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+	TIM_Cmd(TIM4, DISABLE);
 	flag = 0; //运动标志位归零
 	if(pid_choose == 0){
 		mypid.kp = 1.5;
@@ -161,6 +166,10 @@ void PID_move1(int v_x,int v_y,int w,uint32_t time,int target,int pid_choose)
 		mypid.kd = 2.5;
 	}
 	PID_DIL(v_x,v_y,w,time,target);
+	TIM_SetCounter(TIM4, 0);
+	TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
+	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+	TIM_Cmd(TIM4, ENABLE); // 参数和完成标志就绪后再开始本次动作
 }
 
 //定时读取陀螺仪角度数据进行PID计算

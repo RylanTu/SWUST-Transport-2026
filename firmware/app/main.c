@@ -603,7 +603,7 @@ static uint8_t wait_route_config(RouteConfig *config)
 #define NAV_FIELD_CALIBRATED 1
 #define NAV_WORLD_X_SIGN (-1.0f)
 #define NAV_WORLD_Y_SIGN (1.0f)
-static const float nav_station_yaw[5] = {0, 0, 0, -180, 90};
+static const float nav_station_yaw[5] = {0, 0, 90, -90, -180};
 static const float nav_dock_mm[5] = {0, 0, 0, 0, 0}; /* Measure for this robot. */
 static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;

@@ -14,10 +14,10 @@ typedef struct
     float output, maxOutput; //Êä³ö¡¢Êä³öÏÞ·ù
 }PID;
 
-extern int flag;
+extern volatile int flag;
 extern PID mypid;
-extern uint8_t dianji_move_flag;
-extern uint8_t PID_control_flag;
+extern volatile uint8_t dianji_move_flag;
+extern volatile uint8_t PID_control_flag;
 extern float fAcc[3], fGyro[3], fAngle[3];
 void PID_DIL(int v_x,int v_y,int w,uint32_t time,int target);
 
