@@ -6,7 +6,7 @@
 
 /* 跑图测试模式：1=按规划跑完整地图，不进行识别、抓取和放置；
  * 0=恢复完整比赛流程。 */
-#define BASIC_MOTION_ONLY 1
+#define BASIC_MOTION_ONLY 0
 
 /* IMU一次性静态校准模式：1=只执行校准并保存，0=正常运行。
  * 校准成功并断电后务必改回0重新编译。 */
@@ -20,6 +20,15 @@
 #define WHEEL_CALIBRATION_DIRECTION (-1.0f)
 #define WHEEL_CALIBRATION_ACCELERATION 120
 #define WHEEL_CALIBRATION_SPEED 60
+
+/* set_yuantai_Angle内部会减7.9°；传入62.8°时实际输出54.9°，
+ * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
+#define YAW_HOME_ANGLE_DEG 62.8f
+#define YAW_GROUND_CENTER_ANGLE_DEG (YAW_HOME_ANGLE_DEG + 120.0f)
+#define PUSH_VEHICLE_PLATFORM_MM 65.0f
+#define PUSH_GROUND_CENTER_MM 55.0f
+#define GRIP_CLOSE_COMMAND_ANGLE 1.0f
+#define GRIP_CLOSE_SETTLE_MS 500
 
 #include "uart6_ckp.h"
 #include "Serial.h"
@@ -117,6 +126,9 @@ static void hmi_show_task(const TaskPlan *plan);
 static void hmi_show_stats(const MatchStats *stats, const char *stage);
 static void hmi_show_vision_point(const char *tag);
 static void hmi_show_vision_state(const char *state);
+static void grip_close_and_wait(void);
+/* 正常流程中所有夹取统一使用PWM=500并等待夹紧。 */
+#define set_zhuashou_he() grip_close_and_wait()
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start);
 static void navigate_start_to_qr(const RouteConfig *config);
 static void navigate_qr_to_raw(const RouteConfig *config);
@@ -846,8 +858,8 @@ static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stack)
 {
 	set_wukuaipingtai_weizhi(platform);
 	delay_ms1((int)shengjiang_control(33, 2000, 240));
-	move_all(-48.0f, 1000, 200, 33, 1000, 200, 135, 13);
-	set_zhuashou_he();
+	move_all(PUSH_VEHICLE_PLATFORM_MM, 1000, 200, 33, 1000, 200, YAW_HOME_ANGLE_DEG, 13);
+	grip_close_and_wait();
 	if (stack != 0)
 	{
 		fangzhi_maduo(slot);
@@ -936,6 +948,13 @@ static void safe_stop(const MatchStats *stats, const char *reason)
 		LED_Toggle2();
 		delay_ms1(500);
 	}
+}
+
+static void grip_close_and_wait(void)
+{
+	/* set_zhuashou_Angle内部减1°：传入1°得到原始0°，即PWM=500。 */
+	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, 300);
+	delay_ms1(GRIP_CLOSE_SETTLE_MS);
 }
 
 int main(void)
@@ -1543,17 +1562,17 @@ static int legacy_main(void)
 
 void fangzhi_green(void)
 {
-	move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(-20.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(-20.0f,1000,200   ,25,1000,200   ,278,13);
-	move_all(-50.0f,1000,200   ,132,1000,200   ,278,13);
+	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,25,1000,200   ,YAW_HOME_ANGLE_DEG,13);
+	move_all(20.0f,1000,200   ,25,1000,200   ,YAW_HOME_ANGLE_DEG,13);
+	move_all(20.0f,1000,200   ,10,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
+	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,120,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
 	set_zhuashou_kai();
 }
 
 void fangzhi_red(void)
 {
 	move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(3.0f+1.0f,1000,200   ,25,1000,200   ,236.0f,13);
+	move_all(3.0f+1.0f,1000,200   ,10,1000,200   ,236.0f,13);
 	move_all(3.0f+1.0f,1000,200   ,132,1000,200   ,236.0f,13);
 
 	set_zhuashou_kai();
@@ -1561,7 +1580,7 @@ void fangzhi_red(void)
 void fangzhi_blue(void)
 {
 	move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(3.0f+5.8f,1000,200   ,25,1000,200   ,317.0f+1.4f,13);
+	move_all(3.0f+5.8f,1000,200   ,10,1000,200   ,317.0f+1.4f,13);
 	move_all(3.0f+5.8f,1000,200   ,132,1000,200   ,317.0f+1.4f,13);
 	set_zhuashou_kai();
 }
@@ -1581,19 +1600,19 @@ void fangzhi_maduo(uint8_t task)
 {
 	if(task == 0x01){
 		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(3.0f,1000,200   ,25,1000,200   ,236,13);
+		move_all(3.0f,1000,200   ,10,1000,200   ,236,13);
 		move_all(3.0f,1000,200   ,130-70,1000,200   ,236,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
 		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(-48.0f,1000,200   ,25,1000,200   ,180,13);
-		move_all(-120.0f,1000,200   ,25,1000,200   ,278,13);
-		move_all(-50.0f,1000,200   ,130-70,1000,200   ,278,13);
+		move_all(-48.0f,1000,200   ,10,1000,200   ,180,13);
+		move_all(-120.0f,1000,200   ,10,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
+		move_all(-50.0f,1000,200   ,130-70,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
 		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(-48.0f,1000,200   ,25,1000,200   ,180,13);
-		move_all(-120.0f,1000,200   ,25,1000,200   ,317,13);
+		move_all(-48.0f,1000,200   ,10,1000,200   ,180,13);
+		move_all(-120.0f,1000,200   ,10,1000,200   ,317,13);
 		move_all(3.0f,1000,200   ,130-70,1000,200   ,317,13);
 		set_zhuashou_kai();
 	}
@@ -1601,12 +1620,12 @@ void fangzhi_maduo(uint8_t task)
 
 void na_green(void)
 {
-	move_all(-10.0f,1000,200   ,130,1000,200   ,278,13);
-	move_all(-50.0f,1000,200   ,130,1000,200   ,278,13);
-	set_zhuashou_he();
-	move_all(-50.0f,1000,200   ,50,1000,220   ,278,13);
-	move_all(-48.0f,1000,200   ,25,1000,220   ,135,13);
-	move_all(-48.0f,1000,200   ,33,1000,220   ,135,13);
+	move_all(10.0f,1000,200   ,118,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
+	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,130,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
+	grip_close_and_wait();
+	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,50,1000,220   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
+	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,10,1000,220   ,YAW_HOME_ANGLE_DEG,13);
+	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,33,1000,220   ,YAW_HOME_ANGLE_DEG,13);
 	set_zhuashou_kai();
 }
 
@@ -1616,8 +1635,8 @@ void na_blue(void)
 	move_all(3.0f,1000,200   ,130,1000,200   ,317,13);
 	set_zhuashou_he();
 	move_all(8.0f,1000,200   ,25,1000,220   ,317,13);
-	move_all(-48.0f,1000,200   ,25,1000,220   ,135,13);
-	move_all(-48.0f,1000,200   ,33,1000,220   ,135,13);
+	move_all(-48.0f,1000,200   ,10,1000,220   ,135,13);
+	move_all(-48.0f,1000,200   ,21,1000,220   ,135,13);
 	set_zhuashou_kai();
 }
 
@@ -1626,7 +1645,7 @@ void na_red(void)
 	move_all(3.0f,1000,200   ,130,1000,200   ,236,13);
 	set_zhuashou_he();
 	move_all(-50.0f,1000,200   ,50,1000,220   ,236,13);
-	move_all(-48.0f,1000,200   ,25,1000,220   ,135,13);
+	move_all(-48.0f,1000,200   ,10,1000,220   ,135,13);
 	move_all(-48.0f,1000,200   ,33,1000,220   ,135,13);
 	set_zhuashou_kai();
 }
@@ -1648,7 +1667,7 @@ void yuantai_na(uint8_t task)
 		set_zhuashou_kai();
 		move_all(-100.0f,1000,220   ,50,2000,220   ,278,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
@@ -1656,7 +1675,7 @@ void yuantai_na(uint8_t task)
 		move_all(63.0f,1000,200   ,48,2000,220   ,295,13);
 		set_zhuashou_he();
 		move_all(20.0f,1000,200   ,25,2000,220   ,295,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-20.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
@@ -1664,7 +1683,7 @@ void yuantai_na(uint8_t task)
 		set_zhuashou_kai();
 		move_all(63.0f,1000,200   ,48,2000,220   ,261,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
 	}
@@ -1689,21 +1708,21 @@ void yuantai_na2(uint8_t task)
 	if(task == 0x01){
 		move_all(-100.0f,1000,220   ,50,2000,220   ,278,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
 		move_all(63.0f,1000,200   ,48,2000,220   ,295,13);
 		set_zhuashou_he();
 		move_all(20.0f,1000,200   ,25,2000,220   ,295,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-20.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
 		move_all(63.0f,1000,200   ,48,2000,220   ,261,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
 		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
 		set_zhuashou_kai();
 	}
