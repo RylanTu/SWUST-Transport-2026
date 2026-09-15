@@ -9,11 +9,11 @@ void HMISends(char *buf1);
 void HMISendb(uint8_t k);	
 typedef struct
 {
-    uint8_t kind; /* 0 edit, 1 confirm, 2 frozen start snapshot */
+    uint8_t kind; /* 0 edit, 1 confirm, 2 frozen start, 3 start request, 4 color calibration */
     uint16_t sequence;
-    uint16_t token;
-    uint8_t start_zone;
-    uint32_t obstacle_mask; /* bits 0..8 junctions, 9..20 road midpoints */
+    uint16_t token; /* kind 4: action 1..9 */
+    uint8_t start_zone; /* kind 4: group 1 material, 2 ring */
+    uint32_t obstacle_mask; /* route mask; kind 4: selected color 0..6 */
 } HMI_RoutePacket;
 uint8_t HMI_TakeRoutePacket(HMI_RoutePacket *packet);
 void HMI_ProcessRxByte(uint8_t data);

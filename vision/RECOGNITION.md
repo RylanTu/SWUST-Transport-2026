@@ -1,8 +1,12 @@
 # 识别功能与存档
 
+屏幕颜色标定已接入正式单文件服务，支持独立物料/色环参数组、采样、试识别和保存重载；需要配套更新STM32及COLORCAL屏幕工程。详见 [颜色标定说明](COLOR_CALIBRATION.md)。
+
 修改前版本：Git 标签 `archive/before-multimodal-vision-20260911`，已上传 GitHub。新功能不自动改变当前底盘运动模式。
 
 ## 功能和串口
+
+当前正式脚本直接使用设备路径：USB 扫码摄像头 `/dev/video1`，物料与放置识别摄像头 `/dev/video0`，不需要 `video_xia0/video_shang0` 别名。`SWUST_RECOGNITION_CAMERA` 如已设置，仍会覆盖通用识别/任务扫码的默认路径。
 
 Jetson 运行 `SWUST2026.py`。STM32 每次发送一个大写 ASCII 命令，等待回复后再发送下一个。
 
@@ -18,7 +22,9 @@ Jetson 运行 `SWUST2026.py`。STM32 每次发送一个大写 ASCII 命令，等
 
 帧格式仍为 `FF TYPE DATA[15] XOR FE`，UTF-8 按字节计算长度，短数据补零。超过15字节返回 `E / RESULT TOO LONG`，完整内容保存在本地 JSON；不静默截断。错误返回 E 类型。原命令 `1` 继续专用于15字符比赛任务二维码，回复 Q，并校验颜色不重复、两批颜色集合相同、位置为123排列。
 
-每个实时请求要求连续3帧一致。默认12秒采集窗口，OCR 单次最多3秒；阻塞摄像头驱动读取可能超过窗口，硬件联调需验证驱动超时。多种不同码同时出现时不任意选择，请缩小 ROI。
+比赛任务二维码（命令1）首帧通过格式及任务规则校验就立即回复 Q，不再等待连续3帧；先发送任务码再保存原图及 JSON，存档失败只打印日志，不撤销已发送任务。主控收到有效任务并解析成功后直接前往原料区，无额外扫码停车延时。本次即时回复修改只需更新 Jetson 的 SWUST2026.py。七类通用实时识别 K/B/G/D/T/C/O 仍要求连续3帧一致。未检测到有效结果时继续采样，不因12秒到期而失败。OCR 单次最多3秒；缺依赖、字库、模型或摄像头故障仍明确返回错误。STM32 对命令1及 K/B/G/D/T/C/O 配套持续等待，健康查询与站点定标保留原超时；旧版主控的持续等待行为仍需更新固件。多种不同码同时出现时不任意选择，请缩小 ROI。
+
+条码识别保留原始灰度线条，并尝试最大2倍放大及旋转90度的图像，不做腐蚀、模糊或硬二值化。放大不能恢复拍摄时已丢失的细节，仍需清晰对焦并保留条码两侧空白。识别实现与独立测试库同步，实际条码需在 USB 摄像头上验证。
 
 识别结果及完整原图保存到脚本目录 `recognition_runs/`，文件名含时间及随机ID，避免覆盖。失败不输出虚假的识别值。历史存档和采集数据默认不进入 Git。
 
@@ -26,7 +32,12 @@ Jetson 运行 `SWUST2026.py`。STM32 每次发送一个大写 ASCII 命令，等
 
 外接显示器实时画面、ROI 与逐项测试：运行 `python3 visual_debug.py`，具体操作见 [VISUAL_DEBUG.md](VISUAL_DEBUG.md)。
 
-正式脚本 `SWUST2026.py` 也可显示识别过程中读取的原始摄像头画面：需要同时部署 `SWUST2026.py`、`recognition.py` 和 `camera_preview.py`，在 Jetson 外接显示器的桌面终端照常运行 `python3 SWUST2026.py`。摄像头打开方式、串口路径、STM32 指令和识别算法沿用原流程。窗口内按 Q/Esc 退出。等待 STM32 指令时保留最后一帧，不额外打开或读取另一台摄像头；OCR 等同步处理期间帧率仍取决于处理耗时。无桌面的原部署可用 `SWUST_CAMERA_PREVIEW=0 python3 SWUST2026.py` 关闭显示。
+正式部署只需复制 `SWUST2026.py` 到 `/home/rylantu/vision/`。识别实现已合并进主脚本，预览模块及窗口调用已移除，不需要 `recognition.py`、`camera_preview.py` 或外接屏幕。系统仍需安装下述第三方库及 OCR/条码系统依赖；立体识别仍需额外部署已训练模型。独立测试程序继续使用 `recognition.py`，不属于正式部署文件。
+
+```bash
+cd /home/rylantu/vision
+sudo env -u SWUST_RECOGNITION_CAMERA python3 SWUST2026.py
+```
 
 Jetson 优先保留现有系统 OpenCV，不要盲目用 pip 覆盖其定制版本。需 Python 3、OpenCV 4、NumPy、pyserial、pyzbar、pytesseract。Ubuntu 系统库安装示例：
 

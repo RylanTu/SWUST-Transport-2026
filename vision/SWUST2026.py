@@ -1,3 +1,4 @@
+"""Single-file Jetson production vision service; no preview or GUI dependency."""
 import os
 import sys
 import serial
@@ -12,8 +13,532 @@ try:
 except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
-from recognition import KINDS, RecognitionError, scan_camera, archive_result, make_frame
-from camera_preview import read_camera, show_frame
+
+# Recognition implementation is embedded for single-file deployment.
+import json
+
+KINDS = {'K': 'qr', 'B': 'barcode', 'G': 'shape', 'D': 'digits',
+         'T': 'text', 'C': 'color', 'O': 'object3d'}
+
+
+COLORS = {
+    '1': [((0, 80, 50), (10, 255, 255)), ((170, 80, 50), (180, 255, 255))],
+    '2': [((15, 70, 70), (35, 255, 255))],
+    '3': [((109, 80, 45), (135, 255, 255))],
+    '4': [((36, 55, 40), (85, 255, 255))],
+    '5': [((0, 0, 0), (180, 255, 65))],
+    '6': [((86, 35, 105), (108, 255, 255))],
+}
+
+
+class RecognitionError(RuntimeError):
+    pass
+
+
+class ColorCalibration:
+    """Parked, transactional HSV calibration shared by every color recognizer."""
+    def __init__(self, path=None):
+        self.path = Path(path or os.getenv('SWUST_COLOR_CONFIG',
+                         str(Path(__file__).resolve().parent / 'color_calibration.json')))
+        self.saved = self.defaults()
+        self.load_error = None
+        if self.path.exists():
+            try:
+                data = json.loads(self.path.read_text(encoding='utf-8'))
+                self.validate(data)
+                self.saved = data
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self.load_error = str(exc)
+                print('Color config error; using defaults:', exc)
+        self.draft = None
+        self.samples = {}
+        self.verified = set()
+        self.dirty = False
+        self.margins = [3, 15, 20]
+
+    @staticmethod
+    def defaults():
+        return json.loads(json.dumps({'version': 1, 'groups': {
+            group: {'ranges': COLORS, 'controls': {}} for group in ('material', 'ring')}}))
+
+    @staticmethod
+    def validate(data):
+        if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('groups'), dict) or set(data['groups']) != {'material', 'ring'}:
+            raise ValueError('CONFIG VERSION')
+        for group in data['groups'].values():
+            if not isinstance(group, dict) or not isinstance(group.get('ranges'), dict) or set(group['ranges']) != set('123456'):
+                raise ValueError('CONFIG COLORS')
+            for bands in group['ranges'].values():
+                if not isinstance(bands, list) or not 1 <= len(bands) <= 2:
+                    raise ValueError('CONFIG BANDS')
+                for low, high in bands:
+                    if len(low) != 3 or len(high) != 3:
+                        raise ValueError('CONFIG HSV')
+                    for a, b, limit in zip(low, high, (180, 255, 255)):
+                        if type(a) is not int or type(b) is not int or not 0 <= a <= b <= limit:
+                            raise ValueError('CONFIG LIMIT')
+            controls = group.get('controls', {})
+            if not isinstance(controls, dict) or set(controls) - {'exposure', 'white_balance'}:
+                raise ValueError('CONFIG CONTROLS')
+            for value in controls.values():
+                if not isinstance(value, (int, float)) or not np.isfinite(value):
+                    raise ValueError('CONFIG CONTROLS')
+
+    @property
+    def active(self):
+        return self.draft is not None
+
+    def begin(self):
+        if self.active:
+            raise RecognitionError('CAL BUSY')
+        self.draft = json.loads(json.dumps(self.saved))
+        self.samples = {}
+        self.verified = set()
+        self.dirty = False
+        self.margins = [3, 15, 20]
+
+    def cancel(self):
+        self.draft = None
+        self.samples = {}
+        self.verified = set()
+        self.dirty = False
+
+    def ranges(self, group='material', draft=False):
+        config = self.draft if draft and self.active else self.saved
+        return config['groups'][group]['ranges']
+
+    def reset(self, group):
+        self.require_active()
+        self.draft['groups'][group] = self.defaults()['groups'][group]
+        self.samples = {k: v for k, v in self.samples.items() if k[0] != group}
+        self.verified = {k for k in self.verified if k[0] != group}
+        self.dirty = True
+
+    def require_active(self):
+        if not self.active:
+            raise RecognitionError('CAL NOT ACTIVE')
+
+    def sample(self, group, code, hsv_points):
+        self.require_active()
+        points = np.asarray(hsv_points, dtype=np.float32).reshape(-1, 3)
+        if len(points) < 100 or not np.isfinite(points).all():
+            raise RecognitionError('CAL QUALITY')
+        if code == '5':
+            valid = points[:, 2] <= 100
+        else:
+            valid = (points[:, 1] >= 35) & (points[:, 2] >= 35) & (points[:, 2] <= 250)
+        coverage = float(np.mean(valid))
+        if coverage < 0.65:
+            raise RecognitionError('CAL QUALITY')
+        colored = points[valid]
+        lo = np.percentile(colored, 5, axis=0)
+        hi = np.percentile(colored, 95, axis=0)
+        if code == '5':
+            if np.median(colored[:, 2]) > 75:
+                raise RecognitionError('CAL QUALITY')
+            bands = [[[0, 0, 0], [180, 255, min(100, int(hi[2])+self.margins[2])]]]
+            spread = hi[2]-lo[2]
+        else:
+            # Hue is circular (179 and 0 are adjacent), including red across zero.
+            hist = np.bincount(colored[:, 0].astype(int), minlength=180)
+            center = int(np.argmax(hist))
+            hue = (colored[:, 0]-center+90) % 180-90
+            hlow, hhigh = np.percentile(hue, (5, 95))
+            if hhigh-hlow > 24 or hi[1]-lo[1] > 140 or hi[2]-lo[2] > 150:
+                raise RecognitionError('CAL QUALITY')
+            start, end = int(np.floor(center+hlow))-self.margins[0], int(np.ceil(center+hhigh))+self.margins[0]
+            slow, vlow = max(35, int(lo[1])-self.margins[1]), max(25, int(lo[2])-self.margins[2])
+            shigh, vhigh = min(255, int(hi[1])+self.margins[1]), min(255, int(hi[2])+self.margins[2])
+            if start < 0:
+                intervals = [(0, end), (start+180, 179)]
+            elif end >= 180:
+                intervals = [(start, 179), (0, end-180)]
+            else:
+                intervals = [(start, end)]
+            bands = [[[a, slow, vlow], [b, shigh, vhigh]] for a, b in intervals]
+            spread = (hhigh-hlow)*2
+        quality = int(round(100*coverage*max(0.5, 1-float(spread)/150)))
+        self.draft['groups'][group]['ranges'][code] = bands
+        self.samples[(group, code)] = points.copy()
+        self.verified.discard((group, code))
+        self.dirty = True
+        return quality, int(round(100*coverage))
+
+    def tune(self, group, code, axis):
+        self.require_active()
+        if (group, code) not in self.samples:
+            raise RecognitionError('CAL NO SAMPLE')
+        choices = ((3, 6, 10), (15, 30, 45), (20, 40, 60))[axis]
+        self.margins[axis] = choices[(choices.index(self.margins[axis])+1) % 3]
+        return self.sample(group, code, self.samples[(group, code)])
+
+    def preview(self, group, code, hsv_points):
+        self.require_active()
+        if (group, code) not in self.samples:
+            raise RecognitionError('CAL NO SAMPLE')
+        scores = color_point_scores(hsv_points, self.ranges(group, draft=True))
+        ranked = sorted(scores, key=scores.get, reverse=True)
+        best, second = ranked[:2]
+        coverage = int(round(100*scores[best]))
+        quality = int(round(100*max(0, scores[best]-scores[second])))
+        if best != code or scores[best] < 0.65 or scores[best]-scores[second] < 0.15:
+            self.verified.discard((group, code))
+            raise RecognitionError('CAL CONFLICT')
+        self.verified.add((group, code))
+        return quality, coverage, best
+
+    def save(self):
+        self.require_active()
+        if not self.dirty:
+            raise RecognitionError('CAL NO SAMPLE')
+        if set(self.samples) - self.verified:
+            raise RecognitionError('CAL VERIFY')
+        # Recheck earlier samples after later edits before committing all groups.
+        for (group, code), points in self.samples.items():
+            self.preview(group, code, points)
+        self.validate(self.draft)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        import tempfile
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=str(self.path.parent),
+                                             prefix=self.path.name+'.', suffix='.tmp', delete=False) as stream:
+                temporary = stream.name
+                json.dump(self.draft, stream, ensure_ascii=False, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, str(self.path))
+        finally:
+            if temporary is not None and os.path.exists(temporary):
+                os.unlink(temporary)
+        self.saved = self.draft
+        self.load_error = None
+        self.cancel()
+
+
+def color_point_scores(hsv_points, ranges):
+    points = np.asarray(hsv_points).reshape(-1, 3)
+    if not len(points):
+        raise RecognitionError('CAL QUALITY')
+    scores = {}
+    for code, bands in ranges.items():
+        selected = np.zeros(len(points), dtype=bool)
+        for low, high in bands:
+            selected |= np.all((points >= np.array(low)) & (points <= np.array(high)), axis=1)
+        scores[code] = float(np.mean(selected))
+    return scores
+
+
+COLOR_CALIBRATION = ColorCalibration()
+
+
+def color_mask(hsv, code, group='material', draft=False):
+    mask = np.zeros(hsv.shape[:2], np.uint8)
+    for low, high in COLOR_CALIBRATION.ranges(group, draft).get(code, []):
+        mask |= cv2.inRange(hsv, np.array(low, dtype=np.uint8), np.array(high, dtype=np.uint8))
+    return mask
+
+
+def apply_camera_controls(capture, group='material', draft=False):
+    if group is None:
+        return
+    config = COLOR_CALIBRATION.draft if draft and COLOR_CALIBRATION.active else COLOR_CALIBRATION.saved
+    controls = config['groups'][group].get('controls', {})
+    if 'exposure' in controls:
+        if not capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25) or not capture.set(cv2.CAP_PROP_EXPOSURE, controls['exposure']):
+            raise RecognitionError('CONTROL ERROR')
+    if 'white_balance' in controls:
+        if not capture.set(cv2.CAP_PROP_AUTO_WB, 0) or not capture.set(cv2.CAP_PROP_WB_TEMPERATURE, controls['white_balance']):
+            raise RecognitionError('CONTROL ERROR')
+
+
+def open_camera(camera, backend=None, group='material', draft=False):
+    if group is not None:
+        camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
+        camera = int(camera) if str(camera).isdigit() else camera
+    capture = cv2.VideoCapture(camera) if backend is None else cv2.VideoCapture(camera, backend)
+    try:
+        apply_camera_controls(capture, group, draft)
+        return capture
+    except Exception:
+        capture.release()
+        raise
+
+
+def task_valid(text):
+    if not re.fullmatch(r'[1-6]{3}\+[1-3]{3}\+[1-6]{3}\+[1-3]{3}', text):
+        return False
+    a, b, c, d = text.split('+')
+    return len(set(a)) == 3 and set(a) == set(c) and set(b) == set(d) == set('123')
+
+
+def make_frame(kind, text):
+    """Same 19-byte transport as STM32; reject oversize rather than truncate."""
+    data = text.encode('utf-8')
+    if len(data) > 15 or b'\0' in data:
+        raise RecognitionError('RESULT TOO LONG')
+    payload = data.ljust(15, b'\0')
+    checksum = ord(kind)
+    for value in payload:
+        checksum ^= value
+    return bytes([255, ord(kind)]) + payload + bytes([checksum, 254])
+
+
+def crop_roi(frame, roi):
+    if frame is None or frame.size == 0:
+        raise RecognitionError('FRAME ERROR')
+    if roi is None:
+        return frame
+    x, y, w, h = roi
+    if min(x, y) < 0 or min(w, h) <= 0 or x+w > frame.shape[1] or y+h > frame.shape[0]:
+        raise RecognitionError('ROI ERROR')
+    return frame[y:y+h, x:x+w]
+
+
+class StableResult:
+    def __init__(self, count=3):
+        self.required = count
+        self.last = None
+        self.count = 0
+
+    def update(self, text):
+        self.count = self.count + 1 if text and text == self.last else (1 if text else 0)
+        self.last = text
+        return text if self.count >= self.required else None
+
+
+def result(kind, value, confidence=None):
+    return {'kind': kind, 'value': value, 'confidence': confidence}
+
+
+def barcode_views(gray):
+    """Preserve narrow bars: no erosion, blur or hard binary threshold."""
+    views = [gray]
+    scale = min(2.0, 2048.0 / max(gray.shape))
+    if scale > 1:
+        views.append(cv2.resize(gray, None, fx=scale, fy=scale,
+                                interpolation=cv2.INTER_CUBIC))
+    views.append(cv2.rotate(views[-1], cv2.ROTATE_90_CLOCKWISE))
+    return views
+
+
+def read_codes(frame, kind):
+    values = set()
+    if kind == 'qr':
+        detector = cv2.QRCodeDetector()
+        value, _, _ = detector.detectAndDecode(frame)
+        if value:
+            values.add(value.strip())
+        if hasattr(detector, 'detectAndDecodeMulti'):
+            ok, decoded, _, _ = detector.detectAndDecodeMulti(frame)
+            if ok:
+                values.update(v.strip() for v in decoded if v.strip())
+    try:
+        from pyzbar.pyzbar import decode
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        views = barcode_views(gray) if kind == 'barcode' else [gray]
+        for view in views:
+            for obj in decode(view):
+                if (obj.type == 'QRCODE') == (kind == 'qr'):
+                    try:
+                        value = obj.data.decode('utf-8').strip()
+                        if value:
+                            values.add(value)
+                    except UnicodeDecodeError:
+                        continue
+    except (ImportError, OSError):
+        if kind == 'barcode':
+            raise RecognitionError('ZBAR MISSING')
+    # Multiple different codes need a tighter ROI, not an arbitrary first result.
+    return result(kind, next(iter(values))) if len(values) == 1 else None
+
+
+def read_shape(frame):
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    valid = []
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        x, y, w, h = cv2.boundingRect(contour)
+        if area < max(100, frame.shape[0]*frame.shape[1]*0.01):
+            continue
+        if x <= 1 or y <= 1 or x+w >= frame.shape[1]-1 or y+h >= frame.shape[0]-1:
+            continue
+        valid.append(contour)
+    if len(valid) != 1:
+        return None
+    contour = valid[0]
+    perimeter = cv2.arcLength(contour, True)
+    polygon = cv2.approxPolyDP(contour, 0.025*perimeter, True)
+    if not cv2.isContourConvex(polygon):
+        return None
+    n = len(polygon)
+    value = None
+    if n == 3:
+        value = 'TRIANGLE'
+    elif n == 4:
+        _, (w, h), _ = cv2.minAreaRect(contour)
+        fill = cv2.contourArea(contour) / max(w*h, 1)
+        if fill > 0.9:
+            value = 'SQUARE' if min(w, h)/max(w, h) > 0.9 else 'RECTANGLE'
+        else:
+            value = 'QUADRILATERAL'
+    elif n == 5:
+        value = 'PENTAGON'
+    elif n == 6:
+        value = 'HEXAGON'
+    elif n >= 7 and 4*np.pi*cv2.contourArea(contour)/max(perimeter*perimeter, 1) > 0.82:
+        value = 'CIRCLE'
+    return result('shape', value) if value else None
+
+
+def read_color(frame):
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    scores = {}
+    for code in COLOR_CALIBRATION.ranges():
+        mask = color_mask(hsv, code)
+        scores[code] = cv2.countNonZero(mask)/mask.size
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    best, second = ranked[:2]
+    # The selected ROI must predominantly contain the intended material.
+    if scores[best] < 0.55 or scores[best]-scores[second] < 0.15:
+        return None
+    return result('color', best, scores[best])
+
+
+def read_text(frame, kind, language='eng+chi_sim'):
+    try:
+        import pytesseract
+        config = '--psm 7'
+        if kind == 'digits':
+            config += ' -c tessedit_char_whitelist=0123456789'
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        data = pytesseract.image_to_data(gray, lang='eng' if kind == 'digits' else language,
+                                       config=config, output_type=pytesseract.Output.DICT, timeout=3)
+    except (ImportError, OSError, RuntimeError) as exc:
+        raise RecognitionError('OCR UNAVAILABLE') from exc
+    words, scores = [], []
+    for text, confidence in zip(data['text'], data['conf']):
+        if text.strip():
+            score = float(confidence)
+            if score < 65:
+                return None
+            words.append(text.strip())
+            scores.append(score/100)
+    value = ''.join(words) if kind == 'digits' else ' '.join(words)
+    if not value or (kind == 'digits' and not re.fullmatch(r'[0-9]+', value)):
+        return None
+    return result(kind, value, min(scores))
+
+
+class ObjectModel:
+    """ONNX image classifier for actual 3-D material categories, not silhouettes.
+
+    Config must describe the trained model's preprocessing and ordered labels.
+    No model is bundled: predictions require a locally validated classifier.
+    """
+    def __init__(self, config_path):
+        if not config_path or not Path(config_path).is_file():
+            raise RecognitionError('3D MODEL NEEDED')
+        path = Path(config_path)
+        self.config = json.loads(path.read_text(encoding='utf-8'))
+        self.labels = self.config['labels']
+        if len(self.labels) < 2 or len(set(self.labels)) != len(self.labels):
+            raise RecognitionError('3D CONFIG ERROR')
+        if any(not re.fullmatch(r'[A-Z0-9_]{1,15}', label) for label in self.labels):
+            raise RecognitionError('3D CONFIG ERROR')
+        self.net = cv2.dnn.readNetFromONNX(str(path.parent/self.config['model']))
+
+    def recognize(self, frame):
+        c = self.config
+        image = cv2.resize(frame, tuple(c['size'])).astype(np.float32)
+        if c['rgb']:
+            image = image[:, :, ::-1]
+        image = (image*c['scale'] - np.asarray(c['mean'], np.float32)) / np.asarray(c['std'], np.float32)
+        self.net.setInput(np.transpose(image, (2, 0, 1))[None].copy())
+        scores = np.asarray(self.net.forward()).reshape(-1)
+        if len(scores) != len(self.labels) or not np.isfinite(scores).all():
+            raise RecognitionError('3D OUTPUT ERROR')
+        if c['output'] == 'logits':
+            scores = np.exp(scores-scores.max())
+            scores /= scores.sum()
+        elif c['output'] != 'probabilities' or np.any(scores < 0) or abs(scores.sum()-1) > 0.02:
+            raise RecognitionError('3D OUTPUT ERROR')
+        order = np.argsort(scores)
+        index = order[-1]
+        if scores[index] < c['threshold'] or scores[index]-scores[order[-2]] < c['margin']:
+            return None
+        return result('object3d', self.labels[index], float(scores[index]))
+
+
+class Recognizer:
+    def __init__(self, model_config=None, language='eng+chi_sim'):
+        self.model_config = model_config
+        self.language = language
+        self.model = None
+
+    def recognize(self, frame, kind):
+        if kind in ('qr', 'barcode'):
+            return read_codes(frame, kind)
+        if kind == 'shape':
+            return read_shape(frame)
+        if kind == 'color':
+            return read_color(frame)
+        if kind in ('digits', 'text'):
+            return read_text(frame, kind, self.language)
+        if kind == 'object3d':
+            if self.model is None:
+                self.model = ObjectModel(self.model_config)
+            return self.model.recognize(frame)
+        raise RecognitionError('UNKNOWN MODE')
+
+
+def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
+                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None):
+    kind = 'qr' if task_only else KINDS[command]
+    capture = open_camera(camera, group='material' if kind == 'color' else None)
+    if not capture.isOpened():
+        capture.release()
+        raise RecognitionError('CAMERA ERROR')
+    recognizer = Recognizer(model_config, language)
+    # A valid competition task QR can be acted on immediately.
+    stable = StableResult(1 if task_only else 3)
+    deadline = time.monotonic()+timeout if timeout is not None else float('inf')
+    try:
+        while time.monotonic() < deadline:
+            ok, frame = capture.read()
+            if not ok:
+                raise RecognitionError('FRAME ERROR')
+            if on_frame is not None:
+                on_frame(frame)
+            found = recognizer.recognize(crop_roi(frame, roi), kind)
+            if task_only and found and not task_valid(found['value']):
+                found = None
+            if stable.update(found['value'] if found else None):
+                return found, frame
+        raise RecognitionError('NO STABLE RESULT')
+    finally:
+        capture.release()
+
+
+def archive_result(found, frame, folder):
+    """Save complete text and evidence locally before any limited-size UART reply."""
+    import uuid
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]
+    image_path = folder/(stem+'.png')
+    ok, encoded = cv2.imencode('.png', frame)
+    if not ok:
+        raise RecognitionError('ARCHIVE ERROR')
+    image_path.write_bytes(encoded.tobytes())
+    record = dict(found, captured_at=time.strftime('%Y-%m-%dT%H:%M:%S%z'), image=image_path.name)
+    (folder/(stem+'.json')).write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
+    return record
+
+
 # 启用优化（默认通常是True，但建议显式设置）
 #cv2.setUseOptimized(True)
 
@@ -59,14 +584,6 @@ MSG_ERROR = ord('E')
 
 # 颜色编号：红1、黄2、蓝3、绿4、黑5、浅蓝6。
 # 这些是保守初值，比赛现场应使用采样图调整。
-COLOR_RANGES = {
-    "1": [((0, 80, 50), (10, 255, 255)), ((170, 80, 50), (180, 255, 255))],
-    "2": [((15, 70, 70), (35, 255, 255))],
-    "3": [((102, 100, 45), (135, 255, 220))],
-    "4": [((36, 55, 40), (89, 255, 255))],
-    "5": [((0, 0, 0), (180, 255, 65))],
-    "6": [((86, 35, 105), (108, 190, 255))],
-}
 
 def restart_program():
     """
@@ -77,6 +594,8 @@ def restart_program():
     python = sys.executable
     os.execl(python, python, *sys.argv)
 
+
+
 def _infer_message_type(data):
     if re.fullmatch(r"[1-6]{3}\+[1-3]{3}\+[1-6]{3}\+[1-3]{3}", data):
         return MSG_TASK
@@ -85,6 +604,8 @@ def _infer_message_type(data):
     if re.fullmatch(r"\d{9,}", data):
         return MSG_POSITION
     return MSG_ERROR
+
+
 
 
 def send_data(data, message_type=None):
@@ -102,12 +623,33 @@ def send_data(data, message_type=None):
     ser.write(data_packet)
     print(f"发送: {data_packet}") 
 
+
+
+_serial_pending = ''
+
+
 def receive_data():
     """非阻塞式接收数据"""
+    global _serial_pending
     if ser.in_waiting > 0:
-        data = ser.readline().decode('utf-8').strip()
+        _serial_pending += ser.readline().decode('ascii', errors='ignore')
+    _serial_pending = _serial_pending.lstrip('\r\n ')
+    if _serial_pending.startswith('~'):
+        if '\n' not in _serial_pending:
+            if len(_serial_pending) > 32:
+                _serial_pending = ''
+            return None
+        data, _serial_pending = _serial_pending.split('\n', 1)
+        return data.strip()
+    if _serial_pending:
+        if _serial_pending.startswith('e') and len(_serial_pending) < 3:
+            return None
+        count = 3 if _serial_pending.startswith('end') else 1
+        data, _serial_pending = _serial_pending[:count], _serial_pending[count:]
         return data
     return None
+
+
 
 def wait_and_receive_data():
     """等待1秒钟接收15字符任务码"""
@@ -122,6 +664,8 @@ def wait_and_receive_data():
             return
     print("等待1秒钟未接收到数据，重新开始...")
 
+
+
 # 获取颜色名称（共享函数）
 def get_color_name(bgr_val):
     """
@@ -135,7 +679,9 @@ def get_color_name(bgr_val):
     return names.get(code, "Unknown"), code
 
 
-def classify_hsv_roi(bgr_roi, shape_mask=None, min_coverage=0.04):
+
+
+def classify_hsv_roi(bgr_roi, shape_mask=None, min_coverage=0.04, group='material'):
     """在指定ROI内进行六色分类，shape_mask可用于排除背景。"""
     if bgr_roi is None or bgr_roi.size == 0:
         return "0"
@@ -144,17 +690,14 @@ def classify_hsv_roi(bgr_roi, shape_mask=None, min_coverage=0.04):
         shape_mask = np.full(hsv.shape[:2], 255, dtype=np.uint8)
     valid_pixels = max(1, cv2.countNonZero(shape_mask))
     scores = {}
-    for code, ranges in COLOR_RANGES.items():
-        combined = np.zeros(hsv.shape[:2], dtype=np.uint8)
-        for lower, upper in ranges:
-            combined = cv2.bitwise_or(
-                combined,
-                cv2.inRange(hsv, np.array(lower, dtype=np.uint8),
-                            np.array(upper, dtype=np.uint8))
-            )
+    for code in COLOR_CALIBRATION.ranges(group):
+        combined = color_mask(hsv, code, group)
         scores[code] = cv2.countNonZero(cv2.bitwise_and(combined, shape_mask))
-    code, score = max(scores.items(), key=lambda item: item[1])
-    return code if score / valid_pixels >= min_coverage else "0"
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    code, second = ranked[:2]
+    return code if scores[code]/valid_pixels >= min_coverage and (scores[code]-scores[second])/valid_pixels >= 0.02 else "0"
+
+
     
 def legacy_run_erweima():
     global A
@@ -162,7 +705,7 @@ def legacy_run_erweima():
         #ser.open()
     print(f"串口已打开，执行二维码检测任务...")
     
-    cap0 = cv2.VideoCapture("/dev/video_xia0",cv2.CAP_V4L2)
+    cap0 = open_camera("/dev/video1",cv2.CAP_V4L2, group=None)
     if not cap0.isOpened():
         print("无法打开摄像头")
         send_data("摄像头打开失败")
@@ -175,7 +718,7 @@ def legacy_run_erweima():
 
     try:
         while True:
-            ret, frame = read_camera(cap0)
+            ret, frame = cap0.read()
             if not ret:
                 print("无法接收帧，退出...")
                 send_data("帧读取错误")
@@ -222,17 +765,15 @@ def legacy_run_erweima():
                     break
 
             # 显示检测画面（原代码注释掉了，这里保持相同处理）
-            # cv2.imshow('QR Code Scanner', frame)
-            if cv2.waitKey(1) == ord('q'):
-                print("用户手动终止识别")
-                break
 
     finally:
         # 确保资源释放
         cap0.release()
-        cv2.destroyAllWindows()
+        pass  # Production runs without GUI.
         if last_valid_data is None:
             send_data("二维码数据错误")
+
+
     
 def run_wukuaiyuanxin_1():
     """第一圈物块定标（普通圆形）- 单检测区域版"""
@@ -242,14 +783,9 @@ def run_wukuaiyuanxin_1():
         return
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap, "material")
     
     # 用户配置参数
-    color_thresholds = {
-        'red': {'lower1': [0, 100, 100], 'upper1': [10, 255, 255],
-                'lower2': [160, 100, 100], 'upper2': [180, 255, 255]},
-        'green': {'lower': [35, 40, 40], 'upper': [89, 255, 255]},
-        'blue': {'lower': [90, 60, 60], 'upper': [140, 255, 255]}
-    }
     
     detection_area = [120, 80, 400, 217]
     circle_params = {'min_radius': 35, 'max_radius': 45, 'param1': 25, 'param2': 25}
@@ -300,20 +836,9 @@ def run_wukuaiyuanxin_1():
                 hsv_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
                 
                 # 颜色识别逻辑
-                lower_red1 = np.array(color_thresholds['red']['lower1'])
-                upper_red1 = np.array(color_thresholds['red']['upper1'])
-                lower_red2 = np.array(color_thresholds['red']['lower2'])
-                upper_red2 = np.array(color_thresholds['red']['upper2'])
-                lower_green = np.array(color_thresholds['green']['lower'])
-                upper_green = np.array(color_thresholds['green']['upper'])
-                lower_blue = np.array(color_thresholds['blue']['lower'])
-                upper_blue = np.array(color_thresholds['blue']['upper'])
-                
-                red_mask1 = cv2.inRange(hsv_img, lower_red1, upper_red1)
-                red_mask2 = cv2.inRange(hsv_img, lower_red2, upper_red2)
-                red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-                green_mask = cv2.inRange(hsv_img, lower_green, upper_green)
-                blue_mask = cv2.inRange(hsv_img, lower_blue, upper_blue)
+                red_mask = color_mask(hsv_img, '1', 'material')
+                green_mask = color_mask(hsv_img, '4', 'material')
+                blue_mask = color_mask(hsv_img, '3', 'material')
                 
                 # 形态学操作
                 red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -339,7 +864,7 @@ def run_wukuaiyuanxin_1():
         return None, None, None
     
     while True:
-        ret, frame = read_camera(cap)
+        ret, frame = cap.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -395,11 +920,11 @@ def run_wukuaiyuanxin_1():
                     print("检测超时，跳过本次识别")
                     continue
         
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
     
-    cv2.destroyAllWindows()
+    pass  # Production runs without GUI.
     return C_1
+
+
 
 def run_wukuaiyuanxin_2():
     """第一圈物块定标（普通圆形）- 单检测区域版"""
@@ -409,14 +934,9 @@ def run_wukuaiyuanxin_2():
         return
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap, "material")
     
     # 用户配置参数
-    color_thresholds = {
-        'red': {'lower1': [0, 100, 100], 'upper1': [10, 255, 255],
-                'lower2': [160, 100, 100], 'upper2': [180, 255, 255]},
-        'green': {'lower': [35, 40, 40], 'upper': [89, 255, 255]},
-        'blue': {'lower': [90, 60, 60], 'upper': [140, 255, 255]}
-    }
     
     detection_area = [220,80,200,200]
     circle_params = {'min_radius': 35, 'max_radius': 45, 'param1': 25, 'param2': 25}
@@ -467,20 +987,9 @@ def run_wukuaiyuanxin_2():
                 hsv_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
                 
                 # 颜色识别逻辑
-                lower_red1 = np.array(color_thresholds['red']['lower1'])
-                upper_red1 = np.array(color_thresholds['red']['upper1'])
-                lower_red2 = np.array(color_thresholds['red']['lower2'])
-                upper_red2 = np.array(color_thresholds['red']['upper2'])
-                lower_green = np.array(color_thresholds['green']['lower'])
-                upper_green = np.array(color_thresholds['green']['upper'])
-                lower_blue = np.array(color_thresholds['blue']['lower'])
-                upper_blue = np.array(color_thresholds['blue']['upper'])
-                
-                red_mask1 = cv2.inRange(hsv_img, lower_red1, upper_red1)
-                red_mask2 = cv2.inRange(hsv_img, lower_red2, upper_red2)
-                red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-                green_mask = cv2.inRange(hsv_img, lower_green, upper_green)
-                blue_mask = cv2.inRange(hsv_img, lower_blue, upper_blue)
+                red_mask = color_mask(hsv_img, '1', 'material')
+                green_mask = color_mask(hsv_img, '4', 'material')
+                blue_mask = color_mask(hsv_img, '3', 'material')
                 
                 # 形态学操作
                 red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -505,7 +1014,7 @@ def run_wukuaiyuanxin_2():
         return None, None, None
     
     while True:
-        ret, frame = read_camera(cap)
+        ret, frame = cap.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -561,24 +1070,15 @@ def run_wukuaiyuanxin_2():
                     print("检测超时，跳过本次识别")
                     continue
         
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
     
-    cv2.destroyAllWindows()
+    pass  # Production runs without GUI.
     return C_2
+
+
 
 
 def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆形）
     # 新增颜色阈值定义（来自ceshi022001.py），增加红色阈值并合并
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([160, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([30, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 50, 50])
-    upper_blue = np.array([140, 255, 255])
-    
     kernel = np.ones((3, 3), np.uint8)
     
     if i == 1:
@@ -618,11 +1118,9 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
                 hsv_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
                 
                 # 创建颜色掩膜，合并红色阈值
-                red_mask1 = cv2.inRange(hsv_img, lower_red1, upper_red1)
-                red_mask2 = cv2.inRange(hsv_img, lower_red2, upper_red2)
-                red_mask = red_mask1 + red_mask2
-                green_mask = cv2.inRange(hsv_img, lower_green, upper_green)
-                blue_mask = cv2.inRange(hsv_img, lower_blue, upper_blue)
+                red_mask = color_mask(hsv_img, '1', 'material')
+                green_mask = color_mask(hsv_img, '4', 'material')
+                blue_mask = color_mask(hsv_img, '3', 'material')
 
                 # 形态学操作
                 red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -646,13 +1144,14 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
         return None, None
 
     # 显式初始化摄像头
-    cap = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+    cap = open_camera("/dev/video0", cv2.CAP_V4L2, group="material")
     if not cap.isOpened():
         print("摄像头初始化失败")
         return
         
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap, "material")
     stability_threshold = 20
     stable_count = 0
     last_center = None
@@ -660,7 +1159,7 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
     timeout_ms = 300  # 超时时间100毫秒
 
     while True:
-        ret, frame = read_camera(cap)
+        ret, frame = cap.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -698,27 +1197,18 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
             # 如果没有超时或者从未检测到过，保持stable_count不变
             # 注意：这里不重置stable_count = 0
         # 显示图像（可选）
-        # cv2.imshow("物块检测", frame)
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
 
     # 释放摄像头资源
     cap.release()
-    cv2.destroyAllWindows()
+    pass  # Production runs without GUI.
+
+
 
 def run_wukuaiyuanxin_A(expected_colors):
     global A1, A2, A3
     global cap
     
     # 颜色阈值定义
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([170, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([35, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 60, 60])
-    upper_blue = np.array([130, 255, 255])
     kernel = np.ones((3, 3), np.uint8)
 
     def detect_color_only(frame, roi):
@@ -728,11 +1218,9 @@ def run_wukuaiyuanxin_A(expected_colors):
             hsv_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
             
             # 颜色检测
-            red_mask1 = cv2.inRange(hsv_img, lower_red1, upper_red1)
-            red_mask2 = cv2.inRange(hsv_img, lower_red2, upper_red2)
-            red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-            green_mask = cv2.inRange(hsv_img, lower_green, upper_green)
-            blue_mask = cv2.inRange(hsv_img, lower_blue, upper_blue)
+            red_mask = color_mask(hsv_img, '1', 'material')
+            green_mask = color_mask(hsv_img, '4', 'material')
+            blue_mask = color_mask(hsv_img, '3', 'material')
 
             # 形态学操作
             red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -768,7 +1256,7 @@ def run_wukuaiyuanxin_A(expected_colors):
                     print(f"单次检测超时 ({single_timeout_ms}ms)，重新开始检测")
                     break
                     
-                ret, frame = read_camera(cap)
+                ret, frame = cap.read()
                 if not ret:
                     print("无法读取摄像头帧")
                     time.sleep(0.01)  # 防止CPU占用过高
@@ -782,8 +1270,6 @@ def run_wukuaiyuanxin_A(expected_colors):
                     elapsed_time=0
                     return data[8]  # 返回颜色代码
                     
-                if cv2.waitKey(1) & 0xFF == ord('q'):
-                    raise KeyboardInterrupt("用户主动终止检测")
                 
                 time.sleep(0.01)  # 适当的延迟防止CPU占用过高
 
@@ -795,6 +1281,7 @@ def run_wukuaiyuanxin_A(expected_colors):
     try:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        apply_camera_controls(cap, "material")
 
         # 检测A1和A2，直到成功为止
         A1 = stable_detect(roi_params1)
@@ -824,7 +1311,9 @@ def run_wukuaiyuanxin_A(expected_colors):
         print(f"主流程发生错误: {e}")
         return None, None, None
     finally:
-        cv2.destroyAllWindows()
+        pass  # Production runs without GUI.
+
+
         
 def main_logic_loop1():
     global C_1, C_2
@@ -859,6 +1348,8 @@ def main_logic_loop1():
     send_data(data)
     print(f"已发送数据{INDEX}{INDEX1}{INDEX2}456789")
 
+
+
 def LOOP1():
     global C_1,C_2
     C_2=run_wukuaiyuanxin_2()
@@ -875,6 +1366,8 @@ def LOOP1():
                 main_logic_loop1()
                 break
             time.sleep(0.1)  # 降低CPU占用
+
+
 
 def main_logic_loop2():
     global C_1_loop2, C_2_loop2
@@ -909,6 +1402,8 @@ def main_logic_loop2():
     send_data(data)
     print(f"已发送数据{INDEX_loop2}{INDEX1_loop2}{INDEX2_loop2}456789")
 
+
+
 def LOOP2():
     global C_1_loop2,C_2_loop2
     C_2_loop2=run_wukuaiyuanxin_2()
@@ -926,6 +1421,8 @@ def LOOP2():
                 break
             time.sleep(0.1)  # 降低CPU占用
 
+
+
 def detect_boundary_line():
     global cap2
     if not cap2.isOpened():
@@ -935,6 +1432,7 @@ def detect_boundary_line():
     # 设置摄像头分辨率
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    apply_camera_controls(cap2, "ring")
     
     # 参数配置
     canny_threshold1 = 50
@@ -955,7 +1453,7 @@ def detect_boundary_line():
         
         # 收集三次有效检测
         while len(angle_results) < 3:
-            ret, frame = read_camera(cap2)
+            ret, frame = cap2.read()
             if not ret:
                 print("无法读取帧")
                 continue
@@ -1022,17 +1520,11 @@ def detect_boundary_line():
     send_data("000000004")  # 发送全零数据表示检测失败
     print("达到最大尝试次数仍未获得稳定角度，发送默认数据")
 
+
+
 def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的程序（地上的圆形）
     global cap2
     # 红色双阈值范围
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([160, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([30, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 50, 90])
-    upper_blue = np.array([140, 255, 255])
     kernel = np.ones((3, 3), np.uint8)
 
     # 检测区域参数
@@ -1050,6 +1542,7 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
         return
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap2, "ring")
 
     # 稳定性检测参数（调整为更宽松的条件）
     POSITION_STABLE_THRESHOLD = 10   # 位置稳定阈值(像素)
@@ -1065,11 +1558,7 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
     frame_count = 0
     
     # 颜色检测相关变量
-    color_stats = {
-        "1": {"count": 0, "positions": []},
-        "2": {"count": 0, "positions": []}, 
-        "3": {"count": 0, "positions": []}
-    }
+    color_stats = {code: {"count": 0, "positions": []} for code in COLOR_CALIBRATION.ranges("ring")}
     confirmed_color = None
     confirmed_position = None
     
@@ -1078,7 +1567,7 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
     position_stable_count = 0
 
     while True:
-        ret, frame = read_camera(cap2)
+        ret, frame = cap2.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1095,11 +1584,9 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
                                 minRadius=35, maxRadius=38)
 
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        red_mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
-        red_mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
-        red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-        green_mask = cv2.inRange(hsv, lower_green, upper_green)
-        blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
+        red_mask = color_mask(hsv, '1', 'ring')
+        green_mask = color_mask(hsv, '4', 'ring')
+        blue_mask = color_mask(hsv, '3', 'ring')
 
         # 形态学操作
         red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -1129,17 +1616,15 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
                 green_area = cv2.countNonZero(cv2.bitwise_and(green_mask, mask))
                 blue_area = cv2.countNonZero(cv2.bitwise_and(blue_mask, mask))
 
-                max_area = max(red_area, green_area, blue_area)
+                current_color = classify_hsv_roi(frame, mask, group="ring")
+                if current_color == "0":
+                    continue
+                selected_mask = cv2.bitwise_and(color_mask(hsv, current_color, "ring"), mask)
+                max_area = cv2.countNonZero(selected_mask)
                 if max_area == 0:
                     continue
                 
                 # 确定当前颜色
-                if max_area == red_area:
-                    current_color = "1"
-                elif max_area == green_area:
-                    current_color = "2"
-                else:
-                    current_color = "3"
                 
                 # 更新检测时间
                 last_detection_time = current_time
@@ -1152,11 +1637,11 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
                 
                 # 打印调试信息
                 masked = cv2.bitwise_and(hsv, hsv, mask=mask)
-                avg_hsv = cv2.mean(masked, mask=mask)[:3]
+                avg_hsv = cv2.mean(hsv, mask=selected_mask)[:3]
                 print(f"帧 {frame_count}: 检测到颜色 {current_color}，坐标 ({x}, {y})，HSV: H={avg_hsv[0]:.1f}, S={avg_hsv[1]:.1f}, V={avg_hsv[2]:.1f}")
                 
                 # 检查是否有颜色达到稳定条件
-                for color in ["1", "2", "3"]:
+                for color in COLOR_CALIBRATION.ranges("ring"):
                     if (color_stats[color]["count"] >= COLOR_STABLE_THRESHOLD and
                         len(color_stats[color]["positions"]) >= 3 and
                         color_stats[color]["count"]/frame_count >= COLOR_CONFIDENCE):
@@ -1237,17 +1722,11 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
         
         time.sleep(0.02)
 
+
+
 def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次定标的程序（地上的圆形）
     global cap2
     # 红色双阈值范围
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([160, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([30, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 50, 90])
-    upper_blue = np.array([140, 255, 255])
     kernel = np.ones((3, 3), np.uint8)
 
     center_x, center_y = 960, 540
@@ -1264,6 +1743,7 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
 
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    apply_camera_controls(cap2, "ring")
 
     start_time = time.time()
     last_detection_time = None  # 记录上次成功检测的时间
@@ -1285,7 +1765,7 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
     MAX_PIXEL_MOVE = 10  # 最大允许移动像素(因分辨率更高)
 
     while True:
-        ret, frame = read_camera(cap2)
+        ret, frame = cap2.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1299,11 +1779,9 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
                                 minRadius=160, maxRadius=165)
 
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        red_mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
-        red_mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
-        red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-        green_mask = cv2.inRange(hsv, lower_green, upper_green)
-        blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
+        red_mask = color_mask(hsv, '1', 'ring')
+        green_mask = color_mask(hsv, '4', 'ring')
+        blue_mask = color_mask(hsv, '3', 'ring')
 
         red_mask = cv2.erode(red_mask, kernel, iterations=1)
         red_mask = cv2.dilate(red_mask, kernel, iterations=2)
@@ -1329,7 +1807,11 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
                 green_area = cv2.countNonZero(cv2.bitwise_and(green_mask, mask))
                 blue_area = cv2.countNonZero(cv2.bitwise_and(blue_mask, mask))
 
-                max_area = max(red_area, green_area, blue_area)
+                current_color = classify_hsv_roi(frame, mask, group="ring")
+                if current_color == "0":
+                    continue
+                selected_mask = cv2.bitwise_and(color_mask(hsv, current_color, "ring"), mask)
+                max_area = cv2.countNonZero(selected_mask)
                 if max_area == 0:
                     print("检测到无效颜色区域（HSV全为0），跳过...")
                     continue
@@ -1340,17 +1822,8 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
                 last_radius = r  # 记录半径
                 
                 # 确定当前颜色
-                if max_area == red_area:
-                    current_color = "1"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(red_mask, mask))
-                elif max_area == green_area:
-                    current_color = "2"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(green_mask, mask))
-                else:
-                    current_color = "3"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(blue_mask, mask))
                 
-                avg_hsv = cv2.mean(masked, mask=cv2.bitwise_and(red_mask if current_color == "1" else (green_mask if current_color == "2" else blue_mask), mask))[:3]
+                avg_hsv = cv2.mean(hsv, mask=selected_mask)[:3]
                 
                 if avg_hsv[0] == 0 and avg_hsv[1] == 0 and avg_hsv[2] == 0:
                     print(f"检测到无效{current_color}区域（HSV全为0），跳过...")
@@ -1415,17 +1888,11 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
             
         time.sleep(0.05)
 
+
+
 def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的程序（地上的圆形）
     global cap2
     # 红色双阈值范围
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([160, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([30, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 50, 90])
-    upper_blue = np.array([140, 255, 255])
     kernel = np.ones((3, 3), np.uint8)
 
     # 检测区域参数
@@ -1443,6 +1910,7 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
         return
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap2, "ring")
 
     # 稳定性检测参数（调整为更宽松的条件）
     POSITION_STABLE_THRESHOLD = 10   # 位置稳定阈值(像素)
@@ -1458,11 +1926,7 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
     frame_count = 0
     
     # 颜色检测相关变量
-    color_stats = {
-        "1": {"count": 0, "positions": []},
-        "2": {"count": 0, "positions": []}, 
-        "3": {"count": 0, "positions": []}
-    }
+    color_stats = {code: {"count": 0, "positions": []} for code in COLOR_CALIBRATION.ranges("ring")}
     confirmed_color = None
     confirmed_position = None
     
@@ -1471,7 +1935,7 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
     position_stable_count = 0
 
     while True:
-        ret, frame = read_camera(cap2)
+        ret, frame = cap2.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1488,11 +1952,9 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
                                 minRadius=20, maxRadius=27)
 
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        red_mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
-        red_mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
-        red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-        green_mask = cv2.inRange(hsv, lower_green, upper_green)
-        blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
+        red_mask = color_mask(hsv, '1', 'ring')
+        green_mask = color_mask(hsv, '4', 'ring')
+        blue_mask = color_mask(hsv, '3', 'ring')
 
         # 形态学操作
         red_mask = cv2.erode(red_mask, kernel, iterations=1)
@@ -1522,17 +1984,15 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
                 green_area = cv2.countNonZero(cv2.bitwise_and(green_mask, mask))
                 blue_area = cv2.countNonZero(cv2.bitwise_and(blue_mask, mask))
 
-                max_area = max(red_area, green_area, blue_area)
+                current_color = classify_hsv_roi(frame, mask, group="ring")
+                if current_color == "0":
+                    continue
+                selected_mask = cv2.bitwise_and(color_mask(hsv, current_color, "ring"), mask)
+                max_area = cv2.countNonZero(selected_mask)
                 if max_area == 0:
                     continue
                 
                 # 确定当前颜色
-                if max_area == red_area:
-                    current_color = "1"
-                elif max_area == green_area:
-                    current_color = "2"
-                else:
-                    current_color = "3"
                 
                 # 更新检测时间
                 last_detection_time = current_time
@@ -1545,11 +2005,11 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
                 
                 # 打印调试信息
                 masked = cv2.bitwise_and(hsv, hsv, mask=mask)
-                avg_hsv = cv2.mean(masked, mask=mask)[:3]
+                avg_hsv = cv2.mean(hsv, mask=selected_mask)[:3]
                 print(f"帧 {frame_count}: 检测到颜色 {current_color}，坐标 ({x}, {y})，HSV: H={avg_hsv[0]:.1f}, S={avg_hsv[1]:.1f}, V={avg_hsv[2]:.1f}")
                 
                 # 检查是否有颜色达到稳定条件
-                for color in ["1", "2", "3"]:
+                for color in COLOR_CALIBRATION.ranges("ring"):
                     if (color_stats[color]["count"] >= COLOR_STABLE_THRESHOLD and
                         len(color_stats[color]["positions"]) >= 3 and
                         color_stats[color]["count"]/frame_count >= COLOR_CONFIDENCE):
@@ -1630,17 +2090,11 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
         
         time.sleep(0.02)
 
+
+
 def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次定标的程序（地上的圆形）
     global cap2
     # 红色双阈值范围
-    lower_red1 = np.array([0, 50, 50])
-    upper_red1 = np.array([10, 255, 255])
-    lower_red2 = np.array([160, 50, 50])
-    upper_red2 = np.array([180, 255, 255])
-    lower_green = np.array([30, 40, 40])
-    upper_green = np.array([89, 255, 255])
-    lower_blue = np.array([90, 50, 90])
-    upper_blue = np.array([140, 255, 255])
     kernel = np.ones((3, 3), np.uint8)
 
     center_x, center_y = 320, 240
@@ -1657,6 +2111,7 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
 
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap2, "ring")
 
     start_time = time.time()
     last_detection_time = None  # 记录上次成功检测的时间
@@ -1678,7 +2133,7 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
     MAX_PIXEL_MOVE = 10  # 最大允许移动像素(因分辨率更高)
 
     while True:
-        ret, frame = read_camera(cap2)
+        ret, frame = cap2.read()
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1692,11 +2147,9 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
                                 minRadius=20, maxRadius=27)
 
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        red_mask1 = cv2.inRange(hsv, lower_red1, upper_red1)
-        red_mask2 = cv2.inRange(hsv, lower_red2, upper_red2)
-        red_mask = cv2.bitwise_or(red_mask1, red_mask2)
-        green_mask = cv2.inRange(hsv, lower_green, upper_green)
-        blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
+        red_mask = color_mask(hsv, '1', 'ring')
+        green_mask = color_mask(hsv, '4', 'ring')
+        blue_mask = color_mask(hsv, '3', 'ring')
 
         red_mask = cv2.erode(red_mask, kernel, iterations=1)
         red_mask = cv2.dilate(red_mask, kernel, iterations=2)
@@ -1722,7 +2175,11 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
                 green_area = cv2.countNonZero(cv2.bitwise_and(green_mask, mask))
                 blue_area = cv2.countNonZero(cv2.bitwise_and(blue_mask, mask))
 
-                max_area = max(red_area, green_area, blue_area)
+                current_color = classify_hsv_roi(frame, mask, group="ring")
+                if current_color == "0":
+                    continue
+                selected_mask = cv2.bitwise_and(color_mask(hsv, current_color, "ring"), mask)
+                max_area = cv2.countNonZero(selected_mask)
                 if max_area == 0:
                     print("检测到无效颜色区域（HSV全为0），跳过...")
                     continue
@@ -1733,17 +2190,8 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
                 last_radius = r  # 记录半径
                 
                 # 确定当前颜色
-                if max_area == red_area:
-                    current_color = "1"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(red_mask, mask))
-                elif max_area == green_area:
-                    current_color = "2"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(green_mask, mask))
-                else:
-                    current_color = "3"
-                    masked = cv2.bitwise_and(hsv, hsv, mask=cv2.bitwise_and(blue_mask, mask))
                 
-                avg_hsv = cv2.mean(masked, mask=cv2.bitwise_and(red_mask if current_color == "1" else (green_mask if current_color == "2" else blue_mask), mask))[:3]
+                avg_hsv = cv2.mean(hsv, mask=selected_mask)[:3]
                 
                 if avg_hsv[0] == 0 and avg_hsv[1] == 0 and avg_hsv[2] == 0:
                     print(f"检测到无效{current_color}区域（HSV全为0），跳过...")
@@ -1808,6 +2256,8 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
             
         time.sleep(0.05)
 
+
+
 def run_station_center(precision="coarse"):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
@@ -1815,7 +2265,7 @@ def run_station_center(precision="coarse"):
     """
     global cap2
     if cap2 is None or not cap2.isOpened():
-        cap2 = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+        cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
     if not cap2.isOpened():
         send_data("camera_error", MSG_ERROR)
         return False
@@ -1825,6 +2275,7 @@ def run_station_center(precision="coarse"):
     expected = np.array((955.0, 519.0) if fine else (316.0, 238.0))
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    apply_camera_controls(cap2, "ring")
     min_radius, max_radius = ((45, 210) if fine else (14, 75))
     cluster_tolerance = 35.0 if fine else 14.0
     stable_required = 5
@@ -1833,7 +2284,7 @@ def run_station_center(precision="coarse"):
     started = time.time()
 
     while time.time() - started < 8.0:
-        ok, frame = read_camera(cap2)
+        ok, frame = cap2.read()
         if not ok:
             time.sleep(0.03)
             continue
@@ -1883,6 +2334,8 @@ def run_station_center(precision="coarse"):
     return False
 
 
+
+
 def run_recognition(command, task_only=False):
     """Bounded recognition request; never commands arm/chassis motion."""
     global A, cap, cap2
@@ -1894,16 +2347,23 @@ def run_recognition(command, task_only=False):
         roi = tuple(int(v) for v in roi_text.split(",")) if roi_text else None
         if roi is not None and len(roi) != 4:
             raise RecognitionError("ROI ERROR")
-        camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video_xia0")
+        camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video1")
         found, frame = scan_camera(
             command, int(camera) if camera.isdigit() else camera, roi,
             model_config=os.getenv("SWUST_3D_MODEL_CONFIG"),
-            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only,
-            on_frame=show_frame)
-        archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
-                       str(Path(__file__).resolve().parent / "recognition_runs")))
+            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only)
         if task_only:
             A = list(found["value"])
+            ser.write(make_frame('Q', found['value']))
+            # Evidence storage must not delay motion or invalidate a sent task.
+            try:
+                archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
+                               str(Path(__file__).resolve().parent / "recognition_runs")))
+            except (RecognitionError, OSError, ValueError, cv2.error) as exc:
+                print("Task archive error:", exc)
+            return True
+        archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
+                       str(Path(__file__).resolve().parent / "recognition_runs")))
         ser.write(make_frame('Q' if task_only else command, found['value']))
         return True
     except (RecognitionError, OSError, ValueError, KeyError, cv2.error) as exc:
@@ -1913,14 +2373,131 @@ def run_recognition(command, task_only=False):
         return False
 
 
+
+
 def run_erweima():
     return run_recognition('K', task_only=True)
+
+
+
+
+def capture_calibration_points(group):
+    """Sample the central color patch; screen displays results rather than video."""
+    global cap, cap2
+    for previous in (cap, cap2):
+        if previous is not None and previous.isOpened():
+            previous.release()
+    source = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), '/dev/video0')
+    capture = open_camera(int(source) if source.isdigit() else source, group=group, draft=True)
+    if not capture.isOpened():
+        capture.release()
+        raise RecognitionError('CAMERA ERROR')
+    points = []
+    try:
+        for _ in range(5):
+            ok, frame = capture.read()
+            if not ok:
+                raise RecognitionError('FRAME ERROR')
+        controls = COLOR_CALIBRATION.draft['groups'][group]['controls']
+        if not controls:
+            exposure = capture.get(cv2.CAP_PROP_EXPOSURE)
+            balance = capture.get(cv2.CAP_PROP_WB_TEMPERATURE)
+            auto_exposure = capture.get(cv2.CAP_PROP_AUTO_EXPOSURE)
+            auto_balance = capture.get(cv2.CAP_PROP_AUTO_WB)
+            if np.isfinite(exposure) and exposure != 0:
+                if capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25):
+                    if capture.set(cv2.CAP_PROP_EXPOSURE, exposure):
+                        controls['exposure'] = exposure
+                    else:
+                        capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto_exposure)
+            if np.isfinite(balance) and balance > 0:
+                if capture.set(cv2.CAP_PROP_AUTO_WB, 0):
+                    if capture.set(cv2.CAP_PROP_WB_TEMPERATURE, balance):
+                        controls['white_balance'] = balance
+                    else:
+                        capture.set(cv2.CAP_PROP_AUTO_WB, auto_balance)
+        deadline = time.monotonic()+5
+        while len(points) < 12 and time.monotonic() < deadline:
+            ok, frame = capture.read()
+            if not ok:
+                raise RecognitionError('FRAME ERROR')
+            roi_text = os.getenv('SWUST_COLOR_ROI_'+group.upper(), '')
+            if roi_text:
+                roi = tuple(int(v) for v in roi_text.split(','))
+                if len(roi) != 4:
+                    raise RecognitionError('ROI ERROR')
+            else:
+                height, width = frame.shape[:2]
+                w, h = max(10, width//5), max(10, height//5)
+                roi = ((width-w)//2, (height-h)//2, w, h)
+            patch = cv2.cvtColor(crop_roi(frame, roi), cv2.COLOR_BGR2HSV).reshape(-1, 3)
+            points.append(patch[::max(1, len(patch)//200)].copy())
+        if len(points) < 12:
+            raise RecognitionError('CAL QUALITY')
+        return np.concatenate(points)
+    finally:
+        capture.release()
+
+
+
+def calibration_reply(sequence, event, group, code, quality=0, coverage=0, recognized='0'):
+    # M payload: seqHEX4 event group color qualityDEC3 coverageDEC3 result/error.
+    return make_frame('M', '{:04X}{}{}{}{:03d}{:03d}{}'.format(
+        sequence, event, group, code, quality, coverage, recognized))
+
+
+
+def handle_color_calibration(data):
+    match = re.fullmatch(r'~([0-9A-Fa-f]{4})([1-9])([12])([0-6])', data)
+    if match is None:
+        return None
+    sequence = int(match.group(1), 16)
+    action, group_id, code = match.group(2, 3, 4)
+    group = 'material' if group_id == '1' else 'ring'
+    quality, coverage, recognized = 0, 0, '0'
+    try:
+        if action == '1':
+            COLOR_CALIBRATION.begin()
+            event = 'L' if COLOR_CALIBRATION.load_error else 'A'
+        elif action == '5':
+            COLOR_CALIBRATION.cancel()
+            event = 'X'
+        else:
+            COLOR_CALIBRATION.require_active()
+            if action == '4':
+                COLOR_CALIBRATION.save()
+                event = 'W'
+            elif action == '6':
+                COLOR_CALIBRATION.reset(group)
+                event = 'D'
+            elif code not in '123456':
+                raise RecognitionError('CAL NO SAMPLE')
+            elif action == '2':
+                quality, coverage = COLOR_CALIBRATION.sample(group, code, capture_calibration_points(group))
+                event = 'P'
+            elif action == '3':
+                quality, coverage, recognized = COLOR_CALIBRATION.preview(group, code, capture_calibration_points(group))
+                event = 'T'
+            else:
+                quality, coverage = COLOR_CALIBRATION.tune(group, code, int(action)-7)
+                event = action
+        return calibration_reply(sequence, event, group_id, code, quality, coverage, recognized)
+    except (RecognitionError, OSError, ValueError, KeyError, cv2.error) as exc:
+        errors = {'CAMERA ERROR': '1', 'FRAME ERROR': '1', 'CONTROL ERROR': '1',
+                  'CAL QUALITY': '2', 'CAL NOT ACTIVE': '3', 'CAL NO SAMPLE': '4',
+                  'CAL VERIFY': '4', 'CAL CONFLICT': '6', 'CAL BUSY': '8', 'ROI ERROR': '9'}
+        error = '5' if isinstance(exc, OSError) else errors.get(str(exc), '9')
+        print('Color calibration error:', exc)
+        return calibration_reply(sequence, 'E', group_id, code, recognized=error)
+
 
 
 class SerialInterruptHandler:
     def __init__(self):
         self.running = True
         self.last_data_time = time.time()
+        self.last_calibration_request = None
+        self.last_calibration_reply = None
     def handle_serial_data(self, data):
         """处理接收到的串口数据"""
         global cap, cap2, C_1, C_2, C_1_loop2, C_2_loop2
@@ -1928,21 +2505,33 @@ class SerialInterruptHandler:
         data = data.strip()
         print(f"接收到: {data}")
         self.last_data_time = time.time()
-        if data == "h":
+        if data.startswith('~'):
+            if data == self.last_calibration_request:
+                reply = self.last_calibration_reply
+            else:
+                reply = handle_color_calibration(data)
+                if reply is not None:
+                    self.last_calibration_request = data
+                    self.last_calibration_reply = reply
+            if reply is not None:
+                ser.write(reply)
+        elif data == "h":
             print("收到STM32视觉健康查询")
             send_data("ready", MSG_STATUS)
+        elif COLOR_CALIBRATION.active:
+            send_data('CAL ACTIVE', MSG_ERROR)
         elif data in KINDS:
             run_recognition(data)
         elif data == "1":
             print(f"检测到任务1: 执行二维码检测")
             run_erweima()    
-            cap = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+            cap = open_camera("/dev/video0", cv2.CAP_V4L2)
         elif data == "2":
             print(f"检测到任务2: 执行物块检测")
             C_1 = run_wukuaiyuanxin_1()
         elif data == "a":
             print(f"检测到任务2: 执行物块检测")
-            cap = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+            cap = open_camera("/dev/video0", cv2.CAP_V4L2)
             C_1_loop2 = run_wukuaiyuanxin_1()
         elif data == "3":
             print(f"检测到任务2: 执行第一圈的转盘物块检测")
@@ -1979,7 +2568,7 @@ class SerialInterruptHandler:
             else:
                 run_wukuaiyuanxin_xuanzequyu(0, A[10])
         elif data == "7":
-            cap2 = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+            cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
             print(f"进行站点同心圆粗定标")
             run_station_center("coarse")
         elif data == "d":
@@ -1992,7 +2581,7 @@ class SerialInterruptHandler:
             if cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "9":
-            cap2 = cv2.VideoCapture("/dev/video_shang0", cv2.CAP_V4L2)
+            cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
             print(f"进行码垛站点粗定标")
             run_station_center("coarse")
         elif data == "0":
@@ -2042,7 +2631,8 @@ class SerialInterruptHandler:
                 cap.release()
             if cap2 and cap2.isOpened():
                 cap2.release()
-            cv2.destroyAllWindows()
+            pass  # Production runs without GUI.
+
 
 if __name__ == "__main__":
     handler = SerialInterruptHandler()

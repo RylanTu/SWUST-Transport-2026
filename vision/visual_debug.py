@@ -12,8 +12,8 @@ import time
 import cv2
 import numpy as np
 
-from recognition import (COLORS, KINDS, RecognitionError, Recognizer,
-                         StableResult, archive_result, crop_roi, make_frame, task_valid)
+from recognition import (KINDS, RecognitionError, Recognizer, color_mask as hsv_color_mask,
+                         StableResult, archive_result, barcode_views, crop_roi, make_frame, task_valid)
 
 MODES = ['preview', 'task', *KINDS.values(), 'material_center', 'station_coarse', 'station_fine']
 WINDOW = 'SWUST visual test'
@@ -46,10 +46,7 @@ def camera_source(device, camera_type, size, sensor_id=0, fps=30, flip=0,
 
 def color_mask(image, code):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    mask = np.zeros(image.shape[:2], np.uint8)
-    for lower, upper in COLORS[code]:
-        mask |= cv2.inRange(hsv, np.array(lower), np.array(upper))
-    return mask
+    return hsv_color_mask(hsv, code)
 
 
 def inspect_frame(frame, roi, mode, recognizer, color):
@@ -58,6 +55,9 @@ def inspect_frame(frame, roi, mode, recognizer, color):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     overlay = image.copy()
+    if mode == 'barcode':
+        views = barcode_views(gray)
+        mask = views[1] if len(views) == 3 else gray
     found = None
     packet_type = None
     if mode in ('color', 'material_center'):
@@ -135,7 +135,7 @@ class TestState:
     def start(self, mode, timeout):
         self.reset()
         self.active = True
-        self.deadline = time.monotonic() + timeout
+        self.deadline = time.monotonic() + timeout if timeout > 0 else float('inf')
         self.stable = StableResult(5 if mode.endswith(('coarse', 'fine')) else 3)
         self.status = 'TESTING'
 
@@ -190,13 +190,14 @@ def main():
     parser.add_argument('--mode', choices=MODES, default='preview')
     parser.add_argument('--language', default=os.getenv('SWUST_OCR_LANGUAGE', 'eng+chi_sim'))
     parser.add_argument('--model-config', default=os.getenv('SWUST_3D_MODEL_CONFIG'))
-    parser.add_argument('--timeout', type=float, default=12)
+    parser.add_argument('--timeout', type=float, default=0,
+                        help='0: keep trying until stable; positive seconds: bounded test')
     parser.add_argument('--window-pos', type=int, nargs=2, default=(0, 0))
     parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parent/'recognition_runs'/'visual_debug')
     args = parser.parse_args()
-    if min(args.size) <= 0 or args.timeout <= 0 or not np.isfinite(args.timeout):
-        parser.error('size and timeout must be positive')
+    if min(args.size) <= 0 or args.timeout < 0 or not np.isfinite(args.timeout):
+        parser.error('size must be positive and timeout nonnegative')
     if args.csi_sensor_id < 0 or args.fps <= 0:
         parser.error('sensor-id must be nonnegative and fps positive')
     state = TestState()
@@ -205,6 +206,7 @@ def main():
     next_repeat = 0.
     mouse = dict(mapping=None, start=None, requested=None)
     cap = None
+    detail = False
     executor = ThreadPoolExecutor(max_workers=1)
     recognizer = Recognizer(args.model_config, args.language)
 
@@ -306,6 +308,8 @@ def main():
                     title = '4 HSV mask: selected color '+color
                 elif MODES[index].startswith('station_'):
                     title = '4 CANNY diagnostic (Hough uses blurred gray)'
+                elif MODES[index] == 'barcode':
+                    title = '4 BARCODE enlarged gray (V: large live ROI window)'
                 tile(canvas, sample['mask'], 640, 360, title)
             found = sample['found'] if sample else None
             camera_label = ('CSI sensor %d' % args.csi_sensor_id) if args.camera_type == 'csi' else 'USB '+args.camera
@@ -317,9 +321,15 @@ def main():
                      'R clear ROI | C switch camera | H color 1..6 | F fullscreen | Q/Esc quit',
                      'Modes: 0 preview, 1 task, 2 QR, 3 barcode, 4 shape, 5 digits, 6 text, 7 color, 8 3D',
                      '       9 material center, 10 station coarse (640x480), 11 station fine (1920x1080)']
+            lines[5] += ' | V enlarged live ROI'
             for row, line in enumerate(lines):
                 cv2.putText(canvas, line[:165], (12, 745+row*25), cv2.FONT_HERSHEY_SIMPLEX, .48, (220, 240, 220), 1)
             cv2.imshow(WINDOW, canvas)
+            if detail:
+                try:
+                    cv2.imshow('SWUST ROI detail', crop_roi(frame, roi))
+                except RecognitionError:
+                    pass
             key = cv2.waitKey(1) & 255
             # Old Jetson GTK HighGUI builds may return -1/0 for unsupported
             # WND_PROP_VISIBLE even while the window is open. Do not use that
@@ -351,6 +361,13 @@ def main():
                 if MODES[index] == 'preview':
                     state.active = repeat = False
                     state.status = 'PREVIEW: choose mode with N or 1..9'
+            elif key == ord('v'):
+                detail = not detail
+                if detail:
+                    cv2.namedWindow('SWUST ROI detail', cv2.WINDOW_NORMAL)
+                    cv2.resizeWindow('SWUST ROI detail', 1280, 720)
+                else:
+                    cv2.destroyWindow('SWUST ROI detail')
             elif key == ord('f'):
                 fullscreen = not fullscreen
                 cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN,

@@ -6,7 +6,7 @@
 
 /* 跑图测试模式：1=按规划跑完整地图，不进行识别、抓取和放置；
  * 0=恢复完整比赛流程。 */
-#define BASIC_MOTION_ONLY 1
+#define BASIC_MOTION_ONLY 0
 
 /* IMU一次性静态校准模式：1=只执行校准并保存，0=正常运行。
  * 校准成功并断电后务必改回0重新编译。 */
@@ -25,6 +25,10 @@
  * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
 #define YAW_HOME_ANGLE_DEG 62.8f
 #define YAW_GROUND_CENTER_ANGLE_DEG (YAW_HOME_ANGLE_DEG + 120.0f)
+/* 原料区旧278度对应182.8度（与车身垂直），保留两侧位置的角度差。 */
+#define YAW_RAW_CENTER_ANGLE_DEG YAW_GROUND_CENTER_ANGLE_DEG
+#define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
+#define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
 #define PUSH_VEHICLE_PLATFORM_MM 65.0f
 #define PUSH_GROUND_CENTER_MM 55.0f
 #define GRIP_CLOSE_COMMAND_ANGLE 1.0f
@@ -243,9 +247,12 @@ static void hmi_show_vision_point(const char *tag)
 static uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t timeout_ms)
 {
 	uint32_t waited = 0;
+	/* Sign recognition keeps waiting while Jetson retries on new frames. */
+	uint8_t keep_waiting = (command == '1' || command == 'K' || command == 'B' ||
+		command == 'G' || command == 'D' || command == 'T' || command == 'C' || command == 'O');
 	Serial_ClearRxPacket();
 	Serial_SendByte(command);
-	while (waited < timeout_ms)
+	while (keep_waiting || waited < timeout_ms)
 	{
 		if (Serial_GetRxMessage(expected_type) != 0)
 		{
@@ -258,7 +265,7 @@ static uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint3
 			return 0;
 		}
 		delay_ms1(10);
-		waited += 10;
+		if (!keep_waiting) waited += 10;
 	}
 	hmi_show_vision_state("VIS TIMEOUT");
 	return 0;
@@ -481,6 +488,7 @@ typedef struct
 static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
 {
     if(s->started) return 255;
+    if(p->kind==4) return 255; /* handled only by the parked calibration bridge */
     if(p->kind<=1)
     {
         if(p->token!=0) return 255;
@@ -551,16 +559,89 @@ static void hmi_prestart_reply(const PrestartState *s)
     hmi_number("ackstate",s->reply);
     hmi_command("click b25,1");
 }
+/* CAL_BRIDGE_TEST_BEGIN: no camera, screen, serial or motor I/O. */
+typedef struct {
+    HMI_RoutePacket request;
+    uint16_t ticks;
+    uint8_t active,pending,state,error,quality,coverage,result;
+} CalibrationBridge;
+static uint8_t cal_request(CalibrationBridge *s,const HMI_RoutePacket *p)
+{
+    if(p->kind!=4 || p->token<1 || p->token>9 || p->start_zone<1 ||
+       p->start_zone>2 || p->obstacle_mask>6 || s->pending) return 0;
+    if(s->request.kind==4 && s->state && p->sequence==s->request.sequence &&
+       p->token==s->request.token && p->start_zone==s->request.start_zone &&
+       p->obstacle_mask==s->request.obstacle_mask) return 3; /* replay completed reply */
+    s->request=*p;s->ticks=0;s->error=s->quality=s->coverage=s->result=0;
+    if(!s->active && p->token!=1 && p->token!=5)
+    {s->state=10;s->error=3;return 2;}
+    s->active=1;s->pending=1;return 1;
+}
+static int cal_hex(uint8_t c)
+{
+    if(c>='0' && c<='9') return c-'0';
+    if(c>='A' && c<='F') return c-'A'+10;
+    return -1;
+}
+static uint8_t cal_receive(CalibrationBridge *s,const uint8_t *p)
+{
+    const char events[]=" APTWXD789";
+    uint16_t sequence=0,quality,coverage;
+    uint8_t i,event;
+    int digit;
+    if(!s->pending || p[14]!=0) return 0;
+    for(i=0;i<4;++i) {digit=cal_hex(p[i]);if(digit<0) return 0;sequence=(sequence<<4)|(uint16_t)digit;}
+    if(sequence!=s->request.sequence || p[5]!='0'+s->request.start_zone ||
+       p[6]!='0'+s->request.obstacle_mask) return 0;
+    for(i=7;i<14;++i) if(p[i]<'0' || p[i]>'9') return 0;
+    quality=(p[7]-'0')*100+(p[8]-'0')*10+p[9]-'0';
+    coverage=(p[10]-'0')*100+(p[11]-'0')*10+p[12]-'0';
+    if(quality>100 || coverage>100) return 0;
+    event=p[4];
+    if(event!='E' && event!=events[s->request.token] && !(s->request.token==1 && event=='L')) return 0;
+    if(event!='E' && p[13]>'6') return 0;
+    s->pending=0;s->quality=(uint8_t)quality;s->coverage=(uint8_t)coverage;s->result=p[13]-'0';
+    s->state=event=='E'?10:(event=='L'?11:(uint8_t)s->request.token);
+    s->error=event=='E'?s->result:0;
+    if(event=='W' || event=='X') s->active=0;
+    return 1;
+}
+static uint8_t cal_tick(CalibrationBridge *s)
+{
+    if(s->pending && ++s->ticks>=400)
+    {s->pending=0;s->state=10;s->error=10;return 1;}
+    return 0;
+}
+/* CAL_BRIDGE_TEST_END */
+
+static void hmi_calibration_reply(const CalibrationBridge *s)
+{
+    hmi_number("calack",s->request.sequence);
+    hmi_number("calstate",s->state);
+    hmi_number("calerror",s->error);
+    hmi_number("calquality",s->quality);
+    hmi_number("calcover",s->coverage);
+    hmi_number("calresult",s->result);
+    snprintf(tjcstr,sizeof(tjcstr),"Q%u%% C%u%% COLOR%u",
+        (unsigned)s->quality,(unsigned)s->coverage,(unsigned)(s->state==10?0:s->result));
+    hmi_set_text("t16",tjcstr);
+    hmi_command("click b47,1");
+}
+
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 {
     PrestartState state;
     HMI_RoutePacket packet;
     uint8_t reply;
     uint16_t heartbeat=0;
+    CalibrationBridge calibration;
+    uint8_t payload[SERIAL_PAYLOAD_SIZE];
+    char calibration_command[16];
 #if !BASIC_MOTION_ONLY
 	uint16_t vision_heartbeat=0;
 #endif
     memset(&state,0,sizeof(state));
+    memset(&calibration,0,sizeof(calibration));
     state.current.start_zone=1;state.valid=1;
 #if !BASIC_MOTION_ONLY
 	Serial_ClearRxPacket();
@@ -568,11 +649,18 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
     while(!state.started)
     {
+        if(Serial_GetRxMessage(SERIAL_MSG_CALIBRATION))
+        {
+            uint8_t i;
+            for(i=0;i<SERIAL_PAYLOAD_SIZE;++i) payload[i]=Serial_RxPacket[i];
+            if(cal_receive(&calibration,payload)) hmi_calibration_reply(&calibration);
+        }
+        if(cal_tick(&calibration)) hmi_calibration_reply(&calibration);
 #if !BASIC_MOTION_ONLY
 		if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
 		{
 			vision_online = 1;
-			hmi_set_text("t2", "CAM READY");
+            if(!calibration.active) hmi_set_text("t2", "CAM READY");
 			vision_heartbeat = 0;
 		}
 		else if ((Serial_RxFlag != 0) && (Serial_RxType == SERIAL_MSG_ERROR))
@@ -584,16 +672,39 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
-            reply=prestart_receive(&state,&packet);
-            if(reply!=255) hmi_prestart_reply(&state);
+            if(packet.kind==4)
+            {
+                reply=cal_request(&calibration,&packet);
+                if(reply==1)
+                {
+                    state.confirmed=state.waiting=0;state.low_ticks=state.button_up=0;
+                    nav_mission.valid=0;
+                    snprintf(calibration_command,sizeof(calibration_command),"~%04X%u%u%u\n",
+                        (unsigned)packet.sequence,(unsigned)packet.token,
+                        (unsigned)packet.start_zone,(unsigned)packet.obstacle_mask);
+                    Serial_ClearRxPacket();Serial_SendString(calibration_command);
+                }
+                else if(reply==2 || reply==3) hmi_calibration_reply(&calibration);
+            }
+            else if(!calibration.active)
+            {
+                calibration.request.kind=0; /* route edit acknowledges leaving calibration */
+                reply=prestart_receive(&state,&packet);
+                if(reply!=255) hmi_prestart_reply(&state);
+            }
             heartbeat=0;
         }
         if(state.started) break;
-        reply=prestart_tick(&state,allow_physical_start && swith_out()==0);
+        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
-        if(++heartbeat>=50) {hmi_prestart_reply(&state);heartbeat=0;}
+        if(++heartbeat>=50)
+        {
+            if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
+            else if(!calibration.active) hmi_prestart_reply(&state);
+            heartbeat=0;
+        }
 #if !BASIC_MOTION_ONLY
-		if (++vision_heartbeat >= 250)
+        if (!calibration.active && ++vision_heartbeat >= 250)
 		{
 			Serial_ClearRxPacket();
 			Serial_SendByte('h');
@@ -794,7 +905,7 @@ static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	(void)plan;
 
 	hmi_show_stats(stats, (batch == 0) ? "RAW B1" : "RAW B2");
-	move_all1(40.0f, 1000, 200, 0, 2000, 200, 278, 13);
+	move_all1(40.0f, 1000, 200, 0, 2000, 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
 	if (wait_serial_message(command_align, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
 	{
 		return 0;
@@ -849,7 +960,7 @@ static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	stats->grasp_ok ++;
 		hmi_show_stats(stats, 0);
 	set_wukuaipingtai_weizhi(1);
-	move_all1(-120.0f, 1000, 200, 0, 1000, 200, 278, 13);
+	move_all1(-120.0f, 1000, 200, 0, 1000, 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
 	set_zhuashou_kai();
 	return 1;
 }
@@ -1665,26 +1776,26 @@ void yuantai_na(uint8_t task)
 {
 	if(task == 0x01){
 		set_zhuashou_kai();
-		move_all(-100.0f,1000,220   ,50,2000,220   ,278,13);
+		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
 		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,48,2000,220   ,295,13);
+		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(20.0f,1000,200   ,25,2000,220   ,295,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
+		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
 		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,48,2000,220   ,261,13);
+		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}
 }
@@ -1693,37 +1804,37 @@ void yuantai_na1(uint8_t task)
 {
 	if(task == 0x01){
 		set_zhuashou_kai();
-		move_all(40.0f,1000,200   ,0,2000,200   ,278,13);
+		move_all(40.0f,1000,200   ,0,2000,200   ,YAW_RAW_CENTER_ANGLE_DEG,13);
 	}else if(task == 0x02){
 		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,18,2000,220   ,295,13);
+		move_all(63.0f,1000,200   ,18,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
 	}else if(task == 0x03){
 		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,18,2000,220   ,261,13);
+		move_all(63.0f,1000,200   ,18,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
 	}
 }
 
 void yuantai_na2(uint8_t task)
 {
 	if(task == 0x01){
-		move_all(-100.0f,1000,220   ,50,2000,220   ,278,13);
+		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
-		move_all(63.0f,1000,200   ,48,2000,220   ,295,13);
+		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(20.0f,1000,200   ,25,2000,220   ,295,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
+		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
-		move_all(63.0f,1000,200   ,48,2000,220   ,261,13);
+		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,135,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,135,13);
+		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}
 }

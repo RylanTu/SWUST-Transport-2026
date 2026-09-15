@@ -10,6 +10,7 @@
 #define SERIAL_MSG_VERIFY    ((uint8_t)'V')
 #define SERIAL_MSG_STATUS    ((uint8_t)'S')
 #define SERIAL_MSG_ERROR     ((uint8_t)'E')
+#define SERIAL_MSG_CALIBRATION ((uint8_t)'M')
 
 extern uint8_t Serial_TxPacket[SERIAL_PAYLOAD_SIZE];
 extern uint8_t Serial_TxType;

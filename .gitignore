@@ -35,3 +35,4 @@ Thumbs.db
 **/recognition_runs/
 **/material_dataset/
 **/material_model/
+**/color_calibration.json

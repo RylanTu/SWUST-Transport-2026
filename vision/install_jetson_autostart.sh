@@ -4,8 +4,7 @@ set -euo pipefail
 SERVICE_NAME="swust-vision.service"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 VISION_SCRIPT="${SCRIPT_DIR}/SWUST2026.py"
-RUN_USER="${SUDO_USER:-${USER}}"
-PYTHON_BIN="${1:-$(command -v python3)}"
+PYTHON_BIN="${1:-/usr/bin/python3}"
 
 if [[ ${EUID} -ne 0 ]]; then
     echo "请使用 sudo bash install_jetson_autostart.sh [Python路径]" >&2
@@ -19,8 +18,8 @@ if [[ ! -x "${PYTHON_BIN}" ]]; then
     echo "Python不可执行: ${PYTHON_BIN}" >&2
     exit 1
 fi
-if [[ "${RUN_USER}" == "root" ]]; then
-    echo "请从实际运行视觉的普通用户执行sudo，不要直接以root登录安装。" >&2
+if [[ "${PYTHON_BIN}" != /* ]]; then
+    echo "请传入Python的绝对路径，例如 /usr/bin/python3。" >&2
     exit 1
 fi
 if [[ "${SCRIPT_DIR}" == *" "* || "${PYTHON_BIN}" == *" "* ]]; then
@@ -40,10 +39,11 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=${RUN_USER}
-SupplementaryGroups=video dialout
+User=root
+Group=root
 WorkingDirectory=${SCRIPT_DIR}
 Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/root
 ExecStart=${PYTHON_BIN} -u ${VISION_SCRIPT}
 Restart=always
 RestartSec=2
@@ -55,9 +55,13 @@ EOF
 
 install -m 0644 "${TMP_SERVICE}" "${SERVICE_PATH}"
 systemctl daemon-reload
-systemctl enable --now "${SERVICE_NAME}"
+systemctl enable "${SERVICE_NAME}"
+# Restart also starts an inactive service and applies updates to a running one.
+systemctl restart "${SERVICE_NAME}"
 
-echo "已安装并启动 ${SERVICE_NAME}"
+echo "已安装 ${SERVICE_NAME}，以root权限运行 ${VISION_SCRIPT}"
+echo "Python: ${PYTHON_BIN}"
 echo "查看状态: systemctl status ${SERVICE_NAME}"
 echo "实时日志: journalctl -u ${SERVICE_NAME} -f"
 echo "停止自启: sudo systemctl disable --now ${SERVICE_NAME}"
+systemctl status "${SERVICE_NAME}" --no-pager -l || true
