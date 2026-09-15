@@ -242,7 +242,7 @@ class Recognizer:
 
 
 def scan_camera(command, camera='/dev/video_xia0', roi=None, timeout=12,
-                model_config=None, language='eng+chi_sim', task_only=False):
+                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None):
     kind = 'qr' if task_only else KINDS[command]
     capture = cv2.VideoCapture(camera)
     if not capture.isOpened():
@@ -256,6 +256,8 @@ def scan_camera(command, camera='/dev/video_xia0', roi=None, timeout=12,
             ok, frame = capture.read()
             if not ok:
                 raise RecognitionError('FRAME ERROR')
+            if on_frame is not None:
+                on_frame(frame)
             found = recognizer.recognize(crop_roi(frame, roi), kind)
             if task_only and found and not task_valid(found['value']):
                 found = None

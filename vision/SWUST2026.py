@@ -13,6 +13,7 @@ except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
 from recognition import KINDS, RecognitionError, scan_camera, archive_result, make_frame
+from camera_preview import read_camera, show_frame
 # 启用优化（默认通常是True，但建议显式设置）
 #cv2.setUseOptimized(True)
 
@@ -174,7 +175,7 @@ def legacy_run_erweima():
 
     try:
         while True:
-            ret, frame = cap0.read()
+            ret, frame = read_camera(cap0)
             if not ret:
                 print("无法接收帧，退出...")
                 send_data("帧读取错误")
@@ -338,7 +339,7 @@ def run_wukuaiyuanxin_1():
         return None, None, None
     
     while True:
-        ret, frame = cap.read()
+        ret, frame = read_camera(cap)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -504,7 +505,7 @@ def run_wukuaiyuanxin_2():
         return None, None, None
     
     while True:
-        ret, frame = cap.read()
+        ret, frame = read_camera(cap)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -659,7 +660,7 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
     timeout_ms = 300  # 超时时间100毫秒
 
     while True:
-        ret, frame = cap.read()
+        ret, frame = read_camera(cap)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -767,7 +768,7 @@ def run_wukuaiyuanxin_A(expected_colors):
                     print(f"单次检测超时 ({single_timeout_ms}ms)，重新开始检测")
                     break
                     
-                ret, frame = cap.read()
+                ret, frame = read_camera(cap)
                 if not ret:
                     print("无法读取摄像头帧")
                     time.sleep(0.01)  # 防止CPU占用过高
@@ -954,7 +955,7 @@ def detect_boundary_line():
         
         # 收集三次有效检测
         while len(angle_results) < 3:
-            ret, frame = cap2.read()
+            ret, frame = read_camera(cap2)
             if not ret:
                 print("无法读取帧")
                 continue
@@ -1077,7 +1078,7 @@ def run_sehuanyuanxin2():  # 初赛放物块的时候，色环第一次定标的
     position_stable_count = 0
 
     while True:
-        ret, frame = cap2.read()
+        ret, frame = read_camera(cap2)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1284,7 +1285,7 @@ def run_sehuanyuanxin2_centered():  # 初赛放物块的时候，色环第二次
     MAX_PIXEL_MOVE = 10  # 最大允许移动像素(因分辨率更高)
 
     while True:
-        ret, frame = cap2.read()
+        ret, frame = read_camera(cap2)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1470,7 +1471,7 @@ def run_maduoyuanxin2():  # 初赛放物块的时候，色环第一次定标的�
     position_stable_count = 0
 
     while True:
-        ret, frame = cap2.read()
+        ret, frame = read_camera(cap2)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1677,7 +1678,7 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
     MAX_PIXEL_MOVE = 10  # 最大允许移动像素(因分辨率更高)
 
     while True:
-        ret, frame = cap2.read()
+        ret, frame = read_camera(cap2)
         if not ret:
             print("无法读取摄像头帧")
             break
@@ -1832,7 +1833,7 @@ def run_station_center(precision="coarse"):
     started = time.time()
 
     while time.time() - started < 8.0:
-        ok, frame = cap2.read()
+        ok, frame = read_camera(cap2)
         if not ok:
             time.sleep(0.03)
             continue
@@ -1897,7 +1898,8 @@ def run_recognition(command, task_only=False):
         found, frame = scan_camera(
             command, int(camera) if camera.isdigit() else camera, roi,
             model_config=os.getenv("SWUST_3D_MODEL_CONFIG"),
-            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only)
+            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only,
+            on_frame=show_frame)
         archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
                        str(Path(__file__).resolve().parent / "recognition_runs")))
         if task_only:

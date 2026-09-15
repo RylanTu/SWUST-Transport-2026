@@ -24,6 +24,10 @@ Jetson 运行 `SWUST2026.py`。STM32 每次发送一个大写 ASCII 命令，等
 
 ## 依赖与运行
 
+外接显示器实时画面、ROI 与逐项测试：运行 `python3 visual_debug.py`，具体操作见 [VISUAL_DEBUG.md](VISUAL_DEBUG.md)。
+
+正式脚本 `SWUST2026.py` 也可显示识别过程中读取的原始摄像头画面：需要同时部署 `SWUST2026.py`、`recognition.py` 和 `camera_preview.py`，在 Jetson 外接显示器的桌面终端照常运行 `python3 SWUST2026.py`。摄像头打开方式、串口路径、STM32 指令和识别算法沿用原流程。窗口内按 Q/Esc 退出。等待 STM32 指令时保留最后一帧，不额外打开或读取另一台摄像头；OCR 等同步处理期间帧率仍取决于处理耗时。无桌面的原部署可用 `SWUST_CAMERA_PREVIEW=0 python3 SWUST2026.py` 关闭显示。
+
 Jetson 优先保留现有系统 OpenCV，不要盲目用 pip 覆盖其定制版本。需 Python 3、OpenCV 4、NumPy、pyserial、pyzbar、pytesseract。Ubuntu 系统库安装示例：
 
 ```bash
