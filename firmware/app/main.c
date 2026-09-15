@@ -23,22 +23,21 @@
 
 /* set_yuantai_Angle内部会减7.9°；传入62.8°时实际输出54.9°，
  * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
-#define YAW_HOME_ANGLE_DEG 62.8f
-#define YAW_GROUND_CENTER_ANGLE_DEG (YAW_HOME_ANGLE_DEG + 120.0f)
+#define YAW_HOME_ANGLE_DEG (grasp_value(GP_HOME)/10.0f + 7.9f)
+#define YAW_GROUND_CENTER_ANGLE_DEG (62.8f + 120.0f)
 /* 原料区旧278度对应182.8度（与车身垂直），保留两侧位置的角度差。 */
-#define YAW_RAW_CENTER_ANGLE_DEG YAW_GROUND_CENTER_ANGLE_DEG
-#define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
-#define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
+#define YAW_RAW_CENTER_ANGLE_DEG grasp_raw_angle(1)
+#define YAW_RAW_POSITION2_ANGLE_DEG grasp_raw_angle(2)
+#define YAW_RAW_POSITION3_ANGLE_DEG grasp_raw_angle(3)
 #define PUSH_VEHICLE_PLATFORM_MM 65.0f
 #define PUSH_GROUND_CENTER_MM 55.0f
-#define GRIP_CLOSE_COMMAND_ANGLE 1.0f
-#define GRIP_CLOSE_SETTLE_MS 500
 
 #include "uart6_ckp.h"
 #include "Serial.h"
 #include "yyb_move.h"
 #include "imu.h"
 #include "PWM.h"
+#include "grasp_params.h"
 #include "LED.h"
 #include "OLED.h"
 #include "swith.h"
@@ -131,8 +130,9 @@ static void hmi_show_stats(const MatchStats *stats, const char *stage);
 static void hmi_show_vision_point(const char *tag);
 static void hmi_show_vision_state(const char *state);
 static void grip_close_and_wait(void);
-/* 正常流程中所有夹取统一使用PWM=500并等待夹紧。 */
+/* Saved grip angle and settle time are shared across the normal cycle. */
 #define set_zhuashou_he() grip_close_and_wait()
+#define set_zhuashou_kai() grasp_open()
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start);
 static void navigate_start_to_qr(const RouteConfig *config);
 static void navigate_qr_to_raw(const RouteConfig *config);
@@ -177,6 +177,7 @@ static void robot_init_2026(void)
 	TIM_SetCompare1(TIM3, 0);
 	HMI_UnlockRouteConfig();
 	Serial_ClearRxPacket();
+	grasp_init();
 }
 
 static void hmi_set_text(const char *component, const char *text)
@@ -488,7 +489,7 @@ typedef struct
 static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
 {
     if(s->started) return 255;
-    if(p->kind==4) return 255; /* handled only by the parked calibration bridge */
+    if(p->kind>=4) return 255; /* handled only by the parked calibration bridge */
     if(p->kind<=1)
     {
         if(p->token!=0) return 255;
@@ -628,6 +629,25 @@ static void hmi_calibration_reply(const CalibrationBridge *s)
     hmi_command("click b47,1");
 }
 
+static void hmi_grasp_reply(void)
+{
+ char value[48];int32_t v=grasp.draft.value[grasp.param],lo=gp_min[grasp.param],hi=gp_max[grasp.param];
+ const char *unit=grasp.param<=GP_OFFSET3 || grasp.param==GP_OPEN || grasp.param==GP_CLOSE?"deg":
+  (grasp.param==GP_SETTLE || grasp.param==GP_SERVO_MS?"ms":
+  (grasp.param==GP_LIFT_SPEED || grasp.param==GP_PUSH_SPEED?"rpm":"mm"));
+ static const char * const status[]={"","\xE5\x85\x88\xE6\x89\x8B\xE5\x8A\xA8\xE6\x91\x86\xE5\x88\xB0\xE9\x9B\xB6\xE4\xBD\x8D\xE5\x86\x8D\xE7\xA1\xAE\xE8\xAE\xA4","\xE8\x8D\x89\xE7\xA8\xBF\xE5\x8F\x82\xE6\x95\xB0\xEF\xBC\x8C\xE4\xBF\x9D\xE5\xAD\x98\xE5\x90\x8E\xE7\x94\x9F\xE6\x95\x88","\xE8\xBF\x90\xE5\x8A\xA8\xE4\xB8\xAD\xEF\xBC\x8C\xE5\x8F\xAF\xE7\x82\xB9\xE5\x81\x9C\xE6\xAD\xA2","\xE5\x8F\x82\xE6\x95\xB0\xE5\xB7\xB2\xE4\xBF\x9D\xE5\xAD\x98","\xE5\xB7\xB2\xE9\x80\x80\xE5\x87\xBA","\xE9\x9B\xB6\xE4\xBD\x8D\xE5\xB7\xB2\xE7\xA1\xAE\xE8\xAE\xA4","\xE9\xBB\x98\xE8\xAE\xA4\xE5\xB7\xB2\xE8\xBD\xBD\xE5\x85\xA5\xEF\xBC\x8C\xE4\xBF\x9D\xE5\xAD\x98\xE5\x90\x8E\xE7\x94\x9F\xE6\x95\x88","\xE5\xB7\xB2\xE5\x81\x9C\xE6\xAD\xA2\xEF\xBC\x8C\xE8\xAF\xB7\xE9\x87\x8D\xE6\x96\xB0\xE7\xA1\xAE\xE8\xAE\xA4\xE9\x9B\xB6\xE4\xBD\x8D","\xE7\x8A\xB6\xE6\x80\x81\xE5\x86\xB2\xE7\xAA\x81\xEF\xBC\x8C\xE8\xAF\xB7\xE9\x80\x80\xE5\x87\xBA\xE9\x87\x8D\xE8\xBF\x9B","\xE8\xB6\x85\xE8\xBF\x87\xE8\x8C\x83\xE5\x9B\xB4\xE6\x88\x96\xE5\x8F\x82\xE6\x95\xB0\xE7\xBA\xA6\xE6\x9D\x9F","\xE4\xBF\x9D\xE5\xAD\x98\xE5\xA4\xB1\xE8\xB4\xA5\xEF\xBC\x8C\xE8\xAF\xB7\xE9\x87\x8D\xE8\xAF\x95","\xE8\xAF\xB7\xE5\x85\x88\xE7\xA1\xAE\xE8\xAE\xA4\xE6\x9C\xBA\xE6\xA2\xB0\xE9\x9B\xB6\xE4\xBD\x8D","\xE6\xAD\xA4\xE9\xA1\xB9\xE6\x97\xA0\xE5\x8D\x95\xE8\xBD\xB4\xE5\x8A\xA8\xE4\xBD\x9C\xEF\xBC\x8C\xE8\xAF\xB7\xE8\xAF\x95\xE6\x8A\x93","\xE5\x8A\xA8\xE4\xBD\x9C\xE5\xAE\x8C\xE6\x88\x90"};
+ hmi_number("mack",grasp.sequence);hmi_number("mstate",grasp.state);hmi_number("mparam",grasp.param);
+ hmi_number("mbusy",grasp.busy);
+ hmi_set_text("t14",status[grasp.state<=14?grasp.state:9]);
+ hmi_set_text("t15",gp_names[grasp.param]);
+ if(gp_scale[grasp.param]==10)snprintf(value,sizeof(value),"%s%ld.%ld%s [%s%ld.%ld,%s%ld.%ld]",
+  v<0?"-":"",(long)(v<0?-v:v)/10,(long)(v<0?-v:v)%10,unit,
+  lo<0?"-":"",(long)(lo<0?-lo:lo)/10,(long)(lo<0?-lo:lo)%10,
+  hi<0?"-":"",(long)(hi<0?-hi:hi)/10,(long)(hi<0?-hi:hi)%10);
+ else snprintf(value,sizeof(value),"%ld%s [%ld,%ld]",(long)v,unit,(long)lo,(long)hi);
+ hmi_set_text("t16",value);hmi_command("click b54,1");
+}
+
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 {
     PrestartState state;
@@ -643,6 +663,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
     memset(&state,0,sizeof(state));
     memset(&calibration,0,sizeof(calibration));
     state.current.start_zone=1;state.valid=1;
+    if(!grasp.reference_valid) hmi_set_text("t3","ZERO REQUIRED");
 #if !BASIC_MOTION_ONLY
 	Serial_ClearRxPacket();
 	Serial_SendByte('h');
@@ -656,6 +677,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             if(cal_receive(&calibration,payload)) hmi_calibration_reply(&calibration);
         }
         if(cal_tick(&calibration)) hmi_calibration_reply(&calibration);
+        if(grasp_tick()) hmi_grasp_reply();
 #if !BASIC_MOTION_ONLY
 		if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
 		{
@@ -672,7 +694,18 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
-            if(packet.kind==4)
+            if(packet.kind==5)
+            {
+                if(!calibration.active) {
+                    if(packet.token==1) {
+                        state.confirmed=state.waiting=state.low_ticks=state.button_up=0;
+                        nav_mission.valid=0;calibration.request.kind=0;
+                    }
+                    grasp_request(packet.sequence,packet.token,packet.start_zone,packet.obstacle_mask);
+                    hmi_grasp_reply();
+                }
+            }
+            else if(packet.kind==4 && !grasp.active)
             {
                 reply=cal_request(&calibration,&packet);
                 if(reply==1)
@@ -686,20 +719,28 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
                 }
                 else if(reply==2 || reply==3) hmi_calibration_reply(&calibration);
             }
-            else if(!calibration.active)
+            else if(!calibration.active && !grasp.active)
             {
                 calibration.request.kind=0; /* route edit acknowledges leaving calibration */
+                if(packet.kind>=2 && !grasp.reference_valid) {
+                    state.confirmed=state.waiting=0;state.reply=6;
+                    hmi_prestart_reply(&state);hmi_set_text("t3","ZERO REQUIRED");
+                    continue;
+                }
+                grasp.token=0;
                 reply=prestart_receive(&state,&packet);
                 if(reply!=255) hmi_prestart_reply(&state);
             }
             heartbeat=0;
         }
         if(state.started) break;
-        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && swith_out()==0);
+        reply=(calibration.active || grasp.active)?255:prestart_tick(&state,
+ allow_physical_start && grasp.reference_valid && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
-            if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
+            if(grasp.token) hmi_grasp_reply();
+            else if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
             else if(!calibration.active) hmi_prestart_reply(&state);
             heartbeat=0;
         }
@@ -905,7 +946,7 @@ static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	(void)plan;
 
 	hmi_show_stats(stats, (batch == 0) ? "RAW B1" : "RAW B2");
-	move_all1(40.0f, 1000, 200, 0, 2000, 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
+	move_all1(grasp_value(GP_APPROACH_PUSH)/10.0f, (uint16_t)grasp_value(GP_PUSH_SPEED), 200, grasp_value(GP_APPROACH1), (uint16_t)grasp_value(GP_LIFT_SPEED), 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
 	if (wait_serial_message(command_align, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
 	{
 		return 0;
@@ -1063,9 +1104,7 @@ static void safe_stop(const MatchStats *stats, const char *reason)
 
 static void grip_close_and_wait(void)
 {
-	/* set_zhuashou_Angle内部减1°：传入1°得到原始0°，即PWM=500。 */
-	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, 300);
-	delay_ms1(GRIP_CLOSE_SETTLE_MS);
+	grasp_close();
 }
 
 int main(void)
@@ -1772,73 +1811,40 @@ void na(uint8_t task)
 	}
 }
 
-void yuantai_na(uint8_t task)
+/* Saved settings are shared by tuning and the actual raw-material cycle. */
+static void raw_move(float push,int height,unsigned position,int home)
 {
-	if(task == 0x01){
-		set_zhuashou_kai();
-		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}else if(task == 0x02){
-		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}else if(task == 0x03){
-		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}
+ move_all(push,(uint16_t)grasp_value(GP_PUSH_SPEED),200,(float)height,
+  (uint16_t)grasp_value(GP_LIFT_SPEED),220,home?YAW_HOME_ANGLE_DEG:grasp_raw_angle(position),13);
 }
-
-void yuantai_na1(uint8_t task)
+static void raw_finish(unsigned position)
 {
-	if(task == 0x01){
-		set_zhuashou_kai();
-		move_all(40.0f,1000,200   ,0,2000,200   ,YAW_RAW_CENTER_ANGLE_DEG,13);
-	}else if(task == 0x02){
-		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,18,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
-	}else if(task == 0x03){
-		set_zhuashou_kai();
-		move_all(63.0f,1000,200   ,18,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
-	}
+ if(position==2) {
+  raw_move(grasp_value(GP_MID_RETRACT)/10.0f,grasp_value(GP_MID_HEIGHT),position,0);
+  raw_move(grasp_value(GP_TURN_RETRACT)/10.0f,grasp_value(GP_LIFT),position,1);
+  raw_move(grasp_value(GP_RETRACT)/10.0f,grasp_value(GP_MID_HEIGHT),position,1);
+ } else raw_move(grasp_value(GP_RETRACT)/10.0f,grasp_value(GP_LIFT),position,1);
+ raw_move(grasp_value(GP_RETRACT)/10.0f,grasp_value(GP_PLATFORM),position,1);
+ set_zhuashou_kai();
 }
-
 void yuantai_na2(uint8_t task)
 {
-	if(task == 0x01){
-		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}else if(task == 0x02){
-		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}else if(task == 0x03){
-		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
-		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}
+ if(task<1 || task>3)return;
+ raw_move(grasp_value(GP_PUSH1+task-1)/10.0f,grasp_value(GP_GRAB1+task-1),task,0);
+ set_zhuashou_he();raw_finish(task);
 }
-
+void yuantai_na(uint8_t task)
+{
+ if(task<1 || task>3)return;
+ set_zhuashou_kai();yuantai_na2(task);
+}
+void yuantai_na1(uint8_t task)
+{
+ if(task<1 || task>3)return;
+ set_zhuashou_kai();
+ raw_move(grasp_value(task==1?GP_APPROACH_PUSH:GP_PUSH1+task-1)/10.0f,
+  grasp_value(GP_APPROACH1+task-1),task,0);
+}
 
 //if task_choose = 0x01,则为检测转盘处的物块圆心
 //if task_choose = 0x02,则为检测码垛处的物块圆心

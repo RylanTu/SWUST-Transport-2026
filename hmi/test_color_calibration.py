@@ -16,7 +16,7 @@ from usarthmi.page_format import parse_page_data
 
 class ScreenTests(unittest.TestCase):
     def setUp(self):
-        path = BASE/'hmi/SmartTransport_TJC3224_MAP21_COLORCAL_MEMFIX.HMI'
+        path = BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'
         raw = path.read_bytes()
         entry = next(e for e in inspect_hmi(path).entries if e.name == '0.pa')
         self.panel = panel_simulator(parse_page_data(raw[entry.data_offset:entry.data_offset+entry.length]))()
@@ -162,8 +162,8 @@ int main(void) {
             path.write_text(source)
             subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror', str(path), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
-        self.assertIn('calibration.active?255:prestart_tick', code)
-        self.assertIn('else if(!calibration.active)', code)
+        self.assertIn('(calibration.active || grasp.active)?255:prestart_tick', code)
+        self.assertIn('else if(!calibration.active && !grasp.active)', code)
 
 
 if __name__ == '__main__':

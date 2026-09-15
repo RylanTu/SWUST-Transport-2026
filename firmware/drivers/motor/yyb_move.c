@@ -20,6 +20,11 @@ int  a  = 230;
 static float pingtui_distance = 0.0f;
 static float current_pos = 0.0f;
 static float current_pos1 = 0.0f;  //升降的位置
+void grasp_axes_read(float *push,float *height) {*push=current_pos;*height=current_pos1;}
+void grasp_axes_commit(float push,float height) {current_pos=push;current_pos1=height;}
+void grasp_axes_zero(void) {Emm_V5_Reset_CurPos_To_Zero(5);delay_ms1(10);
+ Emm_V5_Reset_CurPos_To_Zero(6);current_pos=current_pos1=0;}
+
 double car_move_delay(float distance,uint16_t a_of_car,uint16_t speed_of_car,uint8_t direct);
 double shengjiang_move_delay(float quanshu,uint16_t a,uint16_t speed);
 void change_A(int a_in);

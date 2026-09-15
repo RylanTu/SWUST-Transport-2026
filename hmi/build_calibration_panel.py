@@ -1,7 +1,9 @@
 """Add a color-calibration view to the existing MAP21 page, preserving its model."""
 import argparse
+import ast
 import hashlib
 import json
+import re
 from pathlib import Path
 import struct
 import sys
@@ -176,6 +178,8 @@ def build(source, output, toolchain):
     acknowledge += branch('calstate==5', ['click b50,1', 't3.txt="已取消标定"'])
     helpers[47].set_event('codesdown-', branch('calview==1', branch('calpending==1',
                        branch('calack==calseq', acknowledge))))
+    from grasp_view import add_grasp_view
+    mech_globals=add_grasp_view(page,templates,records,widget,root,normal,overlay,controls,entry_button,helpers)
     # txt_maxl reserves runtime RAM even for invisible buttons. Size each new
     # buffer in UTF-8 bytes from initial and dynamic labels, not a blanket 96.
     new_blocks = {b.objname: b for b in page.blocks if b.objname in {r['name'] for r in records}}
@@ -188,13 +192,27 @@ def build(source, output, toolchain):
                 if name in capacities:
                     capacities[name] = max(capacities[name], len(json.loads(literal).encode('utf-8')))
     # STM32 supplies t16 as "Q100% C100% COLOR6"; retain its longer initial label.
-    capacities['t16'] = max(capacities['t16'], len('Q100% C100% COLOR6'))
+    capacities['t16'] = max(capacities['t16'], 40)
+    capacities['t14']=max(capacities['t14'],40)
+    capacities['t15']=max(capacities['t15'],24)
+    # Match actual UTF-8 firmware labels to the device font, geometry and RAM.
+    firmware=Path(__file__).resolve().parents[1]/'firmware/app'
+    runtime_labels={}
+    for name,file,array in (('t15','grasp_params.c','gp_names[GP_COUNT]'),('t14','main.c','status[]')):
+        code=(firmware/file).read_text(encoding='utf-8')
+        literals=code.split(array+'={',1)[1].split('};',1)[0]
+        labels=[ast.literal_eval(literal).encode("latin1").decode("utf-8") for literal in re.findall(r'"[^"\\]*(?:\\.[^"\\]*)*"',literals)]
+        runtime_labels[name]=labels
+        capacities[name]=max(capacities[name],max(len(label.encode('utf-8')) for label in labels))
+        for label in labels:
+            assert font.measure_text(label)[0]<=308,label
+            assert all(font._map_char_to_codepoint(c) in font.glyphs for c in label),label
     for name, capacity in capacities.items():
         new_blocks[name].set_int('txt_maxl', max(1, capacity+1))
     buffer_bytes = sum(max(1, capacity+1) for capacity in capacities.values())
-    buffer_savings = 96*len(capacities)-buffer_bytes
+    buffer_savings = 96*26-buffer_bytes
     # Relative estimate anchored to the user's official compiler report.
-    estimated_total_ram = 124+3896-buffer_savings
+    estimated_total_ram = 124+3896-buffer_savings+4*64+4*len(mech_globals)
     assert estimated_total_ram <= 3584-256, 'Insufficient screen RAM headroom'
     patched = refresh_page_safe_header(serialize_utf8(page))
     verify_utf8_payload(patched, page)
@@ -202,7 +220,7 @@ def build(source, output, toolchain):
     if font_entry.data_offset+font_entry.length != entry.data_offset:
         raise ValueError('Unexpected font/page layout')
     program = raw[program_entry.data_offset:program_entry.data_offset+program_entry.length].decode('utf-8')
-    program = (''.join('int '+name+'=0\r\n' for name in CAL_GLOBALS)+program).encode('utf-8')
+    program = (''.join('int '+name+'=0\r\n' for name in CAL_GLOBALS+mech_globals)+program).encode('utf-8')
     program_offset = font_entry.data_offset
     font_bytes = raw[font_entry.data_offset:font_entry.data_offset+font_entry.length]
     font_offset, page_offset = program_offset+len(program), program_offset+len(program)+len(font_bytes)
@@ -236,7 +254,7 @@ def build(source, output, toolchain):
         assert 0 <= x < x+w <= 320 and 0 <= y < y+h <= 240
         assert font.measure_text(record['text'])[0] <= w-4
         for other in records[i+1:]:
-            if other['hidden'] or record['name'] == 'b30' or other['name'] == 'b30':
+            if other['hidden'] or record['name'] in ('b30','b52') or other['name'] in ('b30','b52'):
                 continue  # entry belongs to the route view, the others to calibration.
             xx, yy, ww, hh = other['rect']
             assert not (x < xx+ww and xx < x+w and y < yy+hh and yy < y+h)
@@ -253,7 +271,7 @@ def build(source, output, toolchain):
                     assert font.measure_text(text)[0] <= target_record['rect'][2]-4, text
                 assert all(font._map_char_to_codepoint(c) in font.glyphs for c in text)
     report = dict(source=str(source), output=str(output), sha256=hashlib.sha256(result).hexdigest(),
-        resolution=[320, 240], views=['route', 'color calibration'], globals=CAL_GLOBALS,
+        resolution=[320, 240], views=['route', 'color calibration','mechanical tuning'], globals=CAL_GLOBALS+mech_globals,
         resource_and_utf8_checks_passed=True, official_compile_verified=False, hardware_tested=False,
         text_buffer_bytes=buffer_bytes, text_buffer_savings_bytes=buffer_savings,
         estimated_total_ram_bytes=estimated_total_ram, runtime_ram_limit_bytes=3584,
@@ -265,20 +283,29 @@ def build(source, output, toolchain):
     image = Image.new('RGB', (320, 240), rgb(bg))
     draw = ImageDraw.Draw(image)
     for record in records:
-        if record['hidden'] or record['name'] == 'b30':
+        if record['hidden'] or record['name'] in ('b30','b52'):
             continue
         x, y, w, h = record['rect']
         draw.rectangle((x, y, x+w-1, y+h-1), fill=rgb(record['bco']))
         label = font.render_text(record['text'], rgb(record['pco']))
         image.paste(label, (x+(w-label.width)//2, y+(h-label.height)//2), label)
     image.resize((960, 720), Image.Resampling.NEAREST).save(output.with_suffix('.preview.png'))
+    from grasp_view import LABELS
+    for record in records:
+        name=record['name']
+        if record['hidden'] or name in ('b30','b52'):continue
+        text=LABELS.get(int(name[1:]),record['text']) if name.startswith('b') else {
+            't13':'机械参数实验','t14':'先手动摆到零位再确认','t15':'准备角度','t16':'54.9deg [25.8,350.0]'}.get(name,record['text'])
+        x,y,w,h=record['rect'];draw.rectangle((x,y,x+w-1,y+h-1),fill=rgb(record['bco']))
+        label=font.render_text(text,rgb(record['pco']));image.paste(label,(x+(w-label.width)//2,y+(h-label.height)//2),label)
+    image.resize((960,720),Image.Resampling.NEAREST).save(output.with_suffix('.grasp.preview.png'))
     print(json.dumps({k: v for k, v in report.items() if k not in ('widgets', 'events')}, ensure_ascii=False))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_SIZEFIX.HMI'))
-    parser.add_argument('--output', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_COLORCAL_MEMFIX.HMI'))
+    parser.add_argument('--output', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'))
     parser.add_argument('--toolchain', type=Path, default=Path('tmp/tjc-usart-hmi-toolchain'))
     args = parser.parse_args()
     build(args.source, args.output, args.toolchain)

@@ -188,10 +188,10 @@ def main():
     report=json.loads((BASE/'hmi/SmartTransport_TJC3224_MAP21.check.json').read_text(encoding='utf-8'))
     # Reload the generated HMI, rather than reconstructing its event source.
     import sys
-    sys.path.insert(0,str(BASE.parent/'tmp/tjc-usart-hmi-toolchain'))
+    sys.path.insert(0,str(BASE/'tmp/tjc-usart-hmi-toolchain'))
     from usarthmi.hmi_inspect import inspect_hmi
     from usarthmi.page_format import parse_page_data
-    hmi=BASE/'hmi/SmartTransport_TJC3224_MAP21.HMI'
+    hmi=BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'
     entry=next(e for e in inspect_hmi(hmi).entries if e.name=='0.pa')
     page=parse_page_data(hmi.read_bytes()[entry.data_offset:entry.data_offset+entry.length])
     Panel=builder.panel_simulator(page)

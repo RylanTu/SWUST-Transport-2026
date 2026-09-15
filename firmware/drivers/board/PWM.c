@@ -1,3 +1,4 @@
+#include "grasp_params.h"
 #include "stm32f4xx.h"                  // Device header
 #include "yyb_move.h"
 #include "math.h"
@@ -234,7 +235,7 @@ int move_all(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, 
 {	
 	accel1 = 240;
 	accel = 230;
-	speed1 = 2000;
+	speed1 = (uint16_t)grasp_value(GP_LIFT_SPEED);
 	double time1 = pingtui_control(target_pos,speed,accel);
 	double time2 = shengjiang_control(target_pos1,speed1,accel1);
 	double time;
@@ -251,6 +252,7 @@ int move_all(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, 
 	}else{
 		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
 	}
+	time = fmax(20.0, time * grasp_value(GP_SERVO_MS)/300.0);
 	set_yuantai_Angle(target,time);
 	double max = fmax(time, fmax(time1, time2));
 	delay_ms1((int)max);
@@ -262,7 +264,7 @@ int move_all1(float target_pos, uint16_t speed, uint8_t accel,float target_pos1,
 {	
 	accel1 = 240;
 	accel = 230;
-	speed1 = 2000;
+	speed1 = (uint16_t)grasp_value(GP_LIFT_SPEED);
 	double time1 = pingtui_control(target_pos,speed,accel);
 	double time2 = shengjiang_control(target_pos1,speed1,accel1);
 	double time;
@@ -279,6 +281,7 @@ int move_all1(float target_pos, uint16_t speed, uint8_t accel,float target_pos1,
 	}else{
 		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
 	}
+	time = fmax(20.0, time * grasp_value(GP_SERVO_MS)/300.0);
 	set_yuantai_Angle(target,time);
 	double max = fmax(time, fmax(time1, time2));
 	return (int)max;

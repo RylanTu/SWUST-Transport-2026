@@ -1,0 +1,17 @@
+{
+  "firmware_errors": 0,
+  "firmware_warnings": 30,
+  "hex_sha256": "f1988c5c295c4c0bf23cd913e6bd8c712be38deeb3f9f8c8a5c5e3c1be63cf4f",
+  "firmware_last_program_address": "0x800f187",
+  "parameter_sectors_excluded_from_program": true,
+  "compiled_utf8_labels_verified": 41,
+  "original_tracked_files_present_in_copy": 693,
+  "original_main_clean": true,
+  "mechanical_tests_passed": 6,
+  "color_calibration_tests_passed": 5,
+  "panel_route_integrated_cases": 236,
+  "screen_sha256": "8cc72aa35257f2fd08e1085e59841e7ae9f37ae96411776708569054b13034df",
+  "screen_estimated_ram_bytes": 2128,
+  "official_screen_compile_verified": false,
+  "hardware_tested": false
+}
