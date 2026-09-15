@@ -251,12 +251,12 @@ void PID_car_move_distance(float x,float y,float angel,float speed)
 	if (x != 0)
 	{
 		/* 第1参数对应底层Y（前后）。 */
-		time = distance * 2.500f * 80.0f / speed;
+		time = distance * 2.440f * 80.0f / speed;
 	}
 	else
 	{
 		/* 第2参数对应底层X（横移）。 */
-		time = distance * 2.500f * 80.0f / speed;
+		time = distance * 2.590f * 80.0f / speed;
 	}
 	change_A(0);
 	PID_move(y*fenliang,x*fenliang,0,time,angel,1);
