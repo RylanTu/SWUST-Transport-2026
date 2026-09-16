@@ -252,10 +252,26 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
-def open_camera(camera, backend=None, group='material', draft=False):
+def open_camera(camera, backend=None, group='material', draft=False, size=(640, 480)):
     if group is not None:
         camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
         camera = int(camera) if str(camera).isdigit() else camera
+    # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
+    if isinstance(camera, str) and camera.startswith('csi:'):
+        sensor = int(camera.split(':', 1)[1])
+        width, height = size
+        flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
+        if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
+            raise RecognitionError('CSI CONFIG ERROR')
+        camera = (
+            'nvarguscamerasrc sensor-id=%d ! '
+            'video/x-raw(memory:NVMM), format=(string)NV12, framerate=(fraction)30/1 ! '
+            'nvvidconv flip-method=%d ! '
+            'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
+            'videoconvert ! video/x-raw, format=(string)BGR ! '
+            'appsink max-buffers=1 drop=true sync=false'
+        ) % (sensor, flip, width, height)
+        backend = cv2.CAP_GSTREAMER
     capture = cv2.VideoCapture(camera) if backend is None else cv2.VideoCapture(camera, backend)
     try:
         apply_camera_controls(capture, group, draft)
@@ -2275,14 +2291,15 @@ def run_station_center(precision="coarse"):
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
     """
     global cap2
-    if cap2 is None or not cap2.isOpened():
-        cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
+    fine = precision == "fine"
+    width, height = (1920, 1080) if fine else (640, 480)
+    # A CSI pipeline must negotiate its size when opened, including fine alignment.
+    if cap2 is not None:
+        cap2.release()
+    cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring", size=(width, height))
     if not cap2.isOpened():
         send_data("camera_error", MSG_ERROR)
         return False
-
-    fine = precision == "fine"
-    width, height = (1920, 1080) if fine else (640, 480)
     expected = np.array((955.0, 519.0) if fine else (316.0, 238.0))
     cap2.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
@@ -2595,7 +2612,6 @@ class SerialInterruptHandler:
             else:
                 run_wukuaiyuanxin_xuanzequyu(0, A[10])
         elif data == "7":
-            cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
             print(f"进行站点同心圆粗定标")
             run_station_center("coarse")
         elif data == "d":
@@ -2608,7 +2624,6 @@ class SerialInterruptHandler:
             if cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "9":
-            cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring")
             print(f"进行码垛站点粗定标")
             run_station_center("coarse")
         elif data == "0":

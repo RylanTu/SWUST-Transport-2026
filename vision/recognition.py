@@ -242,10 +242,26 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
-def open_camera(camera, backend=None, group='material', draft=False):
+def open_camera(camera, backend=None, group='material', draft=False, size=(640, 480)):
     if group is not None:
         camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
         camera = int(camera) if str(camera).isdigit() else camera
+    # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
+    if isinstance(camera, str) and camera.startswith('csi:'):
+        sensor = int(camera.split(':', 1)[1])
+        width, height = size
+        flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
+        if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
+            raise RecognitionError('CSI CONFIG ERROR')
+        camera = (
+            'nvarguscamerasrc sensor-id=%d ! '
+            'video/x-raw(memory:NVMM), format=(string)NV12, framerate=(fraction)30/1 ! '
+            'nvvidconv flip-method=%d ! '
+            'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
+            'videoconvert ! video/x-raw, format=(string)BGR ! '
+            'appsink max-buffers=1 drop=true sync=false'
+        ) % (sensor, flip, width, height)
+        backend = cv2.CAP_GSTREAMER
     capture = cv2.VideoCapture(camera) if backend is None else cv2.VideoCapture(camera, backend)
     try:
         apply_camera_controls(capture, group, draft)

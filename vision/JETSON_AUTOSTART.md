@@ -47,3 +47,10 @@ sudo systemctl start swust-vision.service
 ```bash
 sudo systemctl disable --now swust-vision.service
 ```
+
+
+IMX219 实机修正：CSI 相机不能用普通 V4L2 彩色读取，否则曾实际返回3264×2464纯绿图。使用相机选择符 `csi:0`，通过Argus ISP转换BGR。服务配置 `SWUST_COLOR_CAMERA_MATERIAL=csi:0`、`SWUST_COLOR_CAMERA_RING=csi:0`；QR仍默认使用USB `/dev/video1`。部署目录与服务的ExecStart/WorkingDirectory统一为 `/home/rylantu/vision`，标定文件也使用此目录。
+
+2026-09-16 联调已部署 `/etc/systemd/system/swust-vision.service.d/20-swust-csi.conf`，原脚本备份在Jetson的 `vision/backups/csi-fix-20260916-174042`。真实连续颜色识别通过（红1，覆盖率约77%），CSI640×480和1920×1080读取通过；没有验证抓取动作或主控收发。日志当时未收到STM32指令，需继续核对串口。
+
+在Jetson桌面测试IMX219：先 `sudo systemctl stop swust-vision.service`，再 `bash /home/rylantu/vision/test_imx219.sh`。退出测试后执行 `sudo systemctl start swust-vision.service`。单纯SSH终端不显示OpenCV窗口。

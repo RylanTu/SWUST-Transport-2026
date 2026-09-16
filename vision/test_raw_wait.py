@@ -13,14 +13,28 @@ ROOT = Path(__file__).resolve().parents[1]
 class RawWaitTests(unittest.TestCase):
     def scope(self):
         tree = ast.parse((ROOT/'vision/SWUST2026.py').read_text(encoding='utf-8'))
-        names = {'RecognitionError', 'read_raw_frame', 'prepare_raw_camera', 'SerialInterruptHandler'}
+        names = {'RecognitionError', 'read_raw_frame', 'prepare_raw_camera', 'SerialInterruptHandler', 'open_camera'}
         nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
-        scope = dict(time=time, cv2=SimpleNamespace(error=RuntimeError, CAP_V4L2=1,
-                     CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4), cap=None,
+        scope = dict(time=time, os=__import__('os'), cv2=SimpleNamespace(error=RuntimeError, CAP_V4L2=1,
+                     CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_GSTREAMER=1800, VideoCapture=Mock()), cap=None,
                      COLOR_CALIBRATION=SimpleNamespace(active=False), MSG_ERROR=ord('E'),
                      send_data=Mock(), apply_camera_controls=Mock(), open_camera=Mock())
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<raw>', 'exec'), scope)
+        scope['real_open_camera'] = scope['open_camera']
+        scope['open_camera'] = Mock()
         return scope
+
+    def test_imx219_uses_argus_bgr_and_negotiates_fine_size(self):
+        scope = self.scope()
+        capture = Mock()
+        scope['cv2'].VideoCapture.return_value = capture
+        scope['real_open_camera']('csi:0', backend=1, group=None, size=(1920, 1080))
+        pipeline, backend = scope['cv2'].VideoCapture.call_args.args
+        self.assertEqual(backend, 1800)
+        self.assertIn('nvarguscamerasrc sensor-id=0', pipeline)
+        self.assertIn('width=(int)1920, height=(int)1080', pipeline)
+        self.assertIn('format=(string)BGR !', pipeline)
+        self.assertIn('appsink max-buffers=1 drop=true', pipeline)
 
     def test_camera_faults_produce_error_replies(self):
         for error in ('CAMERA ERROR', 'FRAME ERROR', 'RAW FRAME SIZE'):
