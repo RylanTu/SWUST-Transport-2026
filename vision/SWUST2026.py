@@ -503,8 +503,8 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
         capture.release()
         raise RecognitionError('CAMERA ERROR')
     recognizer = Recognizer(model_config, language)
-    # A valid competition task QR can be acted on immediately.
-    stable = StableResult(1 if task_only else 3)
+    # Valid task QR and barcodes return immediately; OCR still needs 3 matching frames.
+    stable = StableResult(1 if task_only or kind == 'barcode' else 3)
     deadline = time.monotonic()+timeout if timeout is not None else float('inf')
     try:
         while time.monotonic() < deadline:
