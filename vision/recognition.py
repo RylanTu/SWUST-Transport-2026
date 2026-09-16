@@ -503,9 +503,17 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
                 raise RecognitionError('FRAME ERROR')
             if on_frame is not None:
                 on_frame(frame)
-            found = recognizer.recognize(crop_roi(frame, roi), kind)
-            if task_only and found and not task_valid(found['value']):
+            cropped = crop_roi(frame, roi)
+            if task_only:
                 found = None
+                # Try QR then barcode on each frame; accept the first valid task.
+                for code_kind in ('qr', 'barcode'):
+                    candidate = recognizer.recognize(cropped, code_kind)
+                    if candidate and task_valid(candidate['value']):
+                        found = candidate
+                        break
+            else:
+                found = recognizer.recognize(cropped, kind)
             if stable.update(found['value'] if found else None):
                 return found, frame
         raise RecognitionError('NO STABLE RESULT')
