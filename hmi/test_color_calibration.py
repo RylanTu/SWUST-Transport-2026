@@ -22,6 +22,18 @@ class ScreenTests(unittest.TestCase):
         self.panel = panel_simulator(parse_page_data(raw[entry.data_offset:entry.data_offset+entry.length]))()
         self.page = parse_page_data(raw[entry.data_offset:entry.data_offset+entry.length])
 
+    def test_screen_start_preserved_without_mechanical_tuning(self):
+        blocks = {b.objname: b for b in self.page.blocks}
+        self.assertIn('b29', blocks)
+        self.assertIn('cfgkind=3', blocks['b29'].event_tokens)
+        self.assertNotIn('b52', blocks)
+        self.panel.event('b0')
+        self.panel.reply(1)
+        self.panel.event('b29')
+        self.assertEqual(self.panel.tx[-12], 3)
+        self.panel.event('b30')
+        self.assertFalse(self.panel.visible['b29'])
+
     def test_text_buffers_fit_initial_dynamic_and_stm32_labels(self):
         import json
         capacities = {b.objname: int.from_bytes(b.get_field('txt_maxl').value, 'little')

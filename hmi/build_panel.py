@@ -149,7 +149,9 @@ def verify_events(page):
             p.event('b0');check_frame(p,1)
             assert all(p.enabled[f'b{i}'] for i in range(25))
             p.reply(1,path=((1<<21)-1)^mask)
-            assert p.values['cfgok']==1 and p.values['t1.txt']=='PRESS START'
+            assert p.values['cfgok']==1 and p.values['t1.txt']=='路线就绪'
+            assert p.enabled['b29']
+            p.event('b29');check_frame(p,3)
             old=p.values['cfgseq'];p.event('b23');check_frame(p,0)
             assert p.values['cfgok']==0
             p.reply(1,sequence=old,mask=mask)

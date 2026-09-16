@@ -1,6 +1,6 @@
 # 屏幕颜色标定
 
-配套屏幕工程为 `hmi/SmartTransport_TJC3224_MAP21_COLORCAL_MEMFIX.HMI`。需要配套此前颜色标定版STM32固件和Jetson的 `SWUST2026.py`。MEMFIX只修正屏幕文本缓冲内存，若两端已经更新，无需再次更新。正式视觉仍为单文件部署，不需要复制测试库 `recognition.py`。
+配套屏幕工程为 `hmi/SmartTransport_TJC3224_MAP21_COLORCAL_MEMFIX.HMI`。需要配套此前颜色标定版STM32固件和Jetson的 `SWUST2026.py`。当前 MEMFIX 同时保留路线页面右下角的发车按钮和颜色标定，不包含机械调参。请重新编译下载当前屏幕文件。正式视觉仍为单文件部署，不需要复制测试库 `recognition.py`。
 
 ## 操作
 

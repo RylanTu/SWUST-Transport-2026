@@ -51,6 +51,8 @@ def build(source, output, toolchain):
     templates = {b.objname: b for b in page.blocks}
     if 'b30' in templates:
         raise ValueError('Donor already has calibration controls')
+    if 'b29' not in templates:
+        raise ValueError('Route donor must include the screen start button b29')
     root = templates['page0']
     normal = [b.objname for b in page.blocks[1:] if b.objname not in ('b25', 'b26', 'b27', 'b28')]
     # Reserve the upper right corner for entry; task code still fits on the left.
@@ -277,7 +279,7 @@ def build(source, output, toolchain):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--source', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_SIZEFIX.HMI'))
+    parser.add_argument('--source', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_SCREENSTART_CURRENT.HMI'))
     parser.add_argument('--output', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_COLORCAL_MEMFIX.HMI'))
     parser.add_argument('--toolchain', type=Path, default=Path('tmp/tjc-usart-hmi-toolchain'))
     args = parser.parse_args()
