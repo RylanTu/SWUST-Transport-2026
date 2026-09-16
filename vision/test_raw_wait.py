@@ -1,0 +1,97 @@
+"""Raw-material communication regressions without cameras or serial devices."""
+import ast
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class RawWaitTests(unittest.TestCase):
+    def scope(self):
+        tree = ast.parse((ROOT/'vision/SWUST2026.py').read_text(encoding='utf-8'))
+        names = {'RecognitionError', 'read_raw_frame', 'prepare_raw_camera', 'SerialInterruptHandler'}
+        nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+        scope = dict(time=time, cv2=SimpleNamespace(error=RuntimeError, CAP_V4L2=1,
+                     CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4), cap=None,
+                     COLOR_CALIBRATION=SimpleNamespace(active=False), MSG_ERROR=ord('E'),
+                     send_data=Mock(), apply_camera_controls=Mock(), open_camera=Mock())
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), '<raw>', 'exec'), scope)
+        return scope
+
+    def test_camera_faults_produce_error_replies(self):
+        for error in ('CAMERA ERROR', 'FRAME ERROR', 'RAW FRAME SIZE'):
+            with self.subTest(error=error):
+                scope = self.scope()
+                camera = Mock()
+                camera.isOpened.return_value = True
+                scope['cap'] = camera
+                scope['prepare_raw_camera'] = Mock()
+                handler = scope['SerialInterruptHandler']()
+                handler._handle_serial_data = Mock(side_effect=scope['RecognitionError'](error))
+                handler.handle_serial_data('2')
+                scope['send_data'].assert_called_once_with(error, ord('E'))
+                camera.release.assert_called_once()
+
+    def test_raw_frame_errors_and_resolution(self):
+        scope = self.scope()
+        camera = Mock()
+        camera.isOpened.return_value = True
+        for ok, frame, error in ((False, None, 'FRAME ERROR'),
+                                 (True, SimpleNamespace(shape=(1080, 1920, 3)), 'RAW FRAME SIZE')):
+            camera.read.return_value = (ok, frame)
+            with self.assertRaisesRegex(scope['RecognitionError'], error):
+                scope['read_raw_frame'](camera)
+        frame = SimpleNamespace(shape=(480, 640, 3))
+        camera.read.return_value = (True, frame)
+        self.assertIs(scope['read_raw_frame'](camera), frame)
+
+    def test_raw_camera_opens_without_prior_qr(self):
+        scope = self.scope()
+        camera = Mock()
+        camera.isOpened.return_value = True
+        scope['open_camera'].return_value = camera
+        scope['prepare_raw_camera']()
+        self.assertIs(scope['cap'], camera)
+        scope['open_camera'].assert_called_once_with('/dev/video0', 1, group='material')
+
+    def test_firmware_raw_waits_beyond_20_seconds_but_errors_stop(self):
+        code = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+        start = code.index('static uint8_t wait_serial_message(', code.index('static void hmi_show_vision_point'))
+        end = code.index('static uint8_t vision_query(', start)
+        function = code[start:end]
+        stubs = r"""
+#include <stdint.h>
+#include <assert.h>
+#define SERIAL_MSG_ERROR 69
+uint8_t Serial_RxFlag, Serial_RxType;
+static unsigned ticks, ready_at, error_at, timed_out;
+void Serial_ClearRxPacket(void) { ticks=0; Serial_RxFlag=0; Serial_RxType=0; timed_out=0; }
+void Serial_SendByte(uint8_t c) {(void)c;}
+uint8_t Serial_GetRxMessage(uint8_t t) {(void)t;return ticks>=ready_at;}
+uint8_t Serial_GetRxFlag(void) {Serial_RxFlag=0;return 1;}
+void hmi_show_vision_state(const char *s) {if(s[4]=='T') timed_out=1;}
+void delay_ms1(unsigned ms) {(void)ms;if(++ticks==error_at){Serial_RxFlag=1;Serial_RxType=69;}assert(ticks<3000);}
+"""
+        suite = r"""
+int main(void) {
+ const char raw[]="2a3456bc";unsigned i;
+ for(i=0;i<8;i++) {ready_at=2100;error_at=0;assert(wait_serial_message(raw[i],80,20000)==1);assert(ticks==2100);}
+ ready_at=9999;error_at=2100;assert(wait_serial_message('2',80,20000)==0);assert(ticks==2100);
+ ready_at=2100;error_at=0;assert(wait_serial_message('7',80,20000)==0);assert(timed_out && ticks==2000);
+ ready_at=2100;assert(wait_serial_message('h',83,20000)==0);assert(timed_out && ticks==2000);
+ return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)/'raw.c'
+            output = Path(folder)/'raw.exe'
+            source.write_text(stubs+function+suite, encoding='utf-8')
+            subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(output)], check=True)
+            subprocess.run([str(output)], check=True)
+
+if __name__ == '__main__':
+    unittest.main()

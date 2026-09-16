@@ -775,12 +775,36 @@ def legacy_run_erweima():
 
 
     
+def prepare_raw_camera(reopen=False):
+    """Open the configured material camera independently of the preceding QR scan."""
+    global cap
+    if reopen and cap is not None:
+        cap.release()
+    if reopen or cap is None or not cap.isOpened():
+        cap = open_camera('/dev/video0', cv2.CAP_V4L2, group='material')
+    if not cap.isOpened():
+        raise RecognitionError('CAMERA ERROR')
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    apply_camera_controls(cap, 'material')
+
+
+def read_raw_frame(capture):
+    if capture is None or not capture.isOpened():
+        raise RecognitionError('CAMERA ERROR')
+    ok, frame = capture.read()
+    if not ok or frame is None:
+        raise RecognitionError('FRAME ERROR')
+    if frame.shape[:2] != (480, 640):
+        raise RecognitionError('RAW FRAME SIZE')
+    return frame
+
+
 def run_wukuaiyuanxin_1():
     """第一圈物块定标（普通圆形）- 单检测区域版"""
     global cap
-    if not cap.isOpened():
-        print("摄像头初始化失败")
-        return
+    if cap is None or not cap.isOpened():
+        raise RecognitionError('CAMERA ERROR')
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, "material")
@@ -864,10 +888,7 @@ def run_wukuaiyuanxin_1():
         return None, None, None
     
     while True:
-        ret, frame = cap.read()
-        if not ret:
-            print("无法读取摄像头帧")
-            break
+        frame = read_raw_frame(cap)
         
         # 绘制检测区域
         x, y, w, h = detection_area
@@ -929,9 +950,8 @@ def run_wukuaiyuanxin_1():
 def run_wukuaiyuanxin_2():
     """第一圈物块定标（普通圆形）- 单检测区域版"""
     global cap
-    if not cap.isOpened():
-        print("摄像头初始化失败")
-        return
+    if cap is None or not cap.isOpened():
+        raise RecognitionError('CAMERA ERROR')
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, "material")
@@ -1014,10 +1034,7 @@ def run_wukuaiyuanxin_2():
         return None, None, None
     
     while True:
-        ret, frame = cap.read()
-        if not ret:
-            print("无法读取摄像头帧")
-            break
+        frame = read_raw_frame(cap)
         
         # 绘制检测区域
         x, y, w, h = detection_area
@@ -1078,6 +1095,7 @@ def run_wukuaiyuanxin_2():
 
 
 def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆形）
+    global cap
     # 新增颜色阈值定义（来自ceshi022001.py），增加红色阈值并合并
     kernel = np.ones((3, 3), np.uint8)
     
@@ -1143,11 +1161,12 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
                 return formatted_data, center
         return None, None
 
-    # 显式初始化摄像头
+    # Release the preceding material capture before reopening.
+    if cap is not None:
+        cap.release()
     cap = open_camera("/dev/video0", cv2.CAP_V4L2, group="material")
-    if not cap.isOpened():
-        print("摄像头初始化失败")
-        return
+    if cap is None or not cap.isOpened():
+        raise RecognitionError('CAMERA ERROR')
         
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -1159,10 +1178,7 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
     timeout_ms = 300  # 超时时间100毫秒
 
     while True:
-        ret, frame = cap.read()
-        if not ret:
-            print("无法读取摄像头帧")
-            break
+        frame = read_raw_frame(cap)
 
         current_time = cv2.getTickCount()  # 获取当前时间戳
         data, current_center = detect_stacking_and_color(frame)
@@ -1237,7 +1253,7 @@ def run_wukuaiyuanxin_A(expected_colors):
             formatted_data = f"00000000{color_code}00"  # X和Y坐标设为0，半径设为0
             return formatted_data, (0, 0)  # 返回固定中心点
         except Exception as e:
-            print(f"检测过程中发生错误: {e}")
+            raise RecognitionError('RAW COLOR ERROR') from e
         return None, None
 
     def stable_detect(roi, single_timeout_ms=200):
@@ -1256,11 +1272,7 @@ def run_wukuaiyuanxin_A(expected_colors):
                     print(f"单次检测超时 ({single_timeout_ms}ms)，重新开始检测")
                     break
                     
-                ret, frame = cap.read()
-                if not ret:
-                    print("无法读取摄像头帧")
-                    time.sleep(0.01)  # 防止CPU占用过高
-                    continue
+                frame = read_raw_frame(cap)
                     
                 data, _ = detect_color_only(frame, roi)
                 
@@ -1274,9 +1286,8 @@ def run_wukuaiyuanxin_A(expected_colors):
                 time.sleep(0.01)  # 适当的延迟防止CPU占用过高
 
     # 主流程
-    if not cap.isOpened():
-        print("摄像头初始化失败")
-        return None, None, None
+    if cap is None or not cap.isOpened():
+        raise RecognitionError('CAMERA ERROR')
         
     try:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
@@ -2499,6 +2510,24 @@ class SerialInterruptHandler:
         self.last_calibration_request = None
         self.last_calibration_reply = None
     def handle_serial_data(self, data):
+        raw = data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c')
+        if not raw:
+            return self._handle_serial_data(data)
+        try:
+            if COLOR_CALIBRATION.active:
+                send_data('CAL ACTIVE', MSG_ERROR)
+                return
+            prepare_raw_camera(reopen=data.strip() in ('2', 'a'))
+            print('RAW waiting:', data.strip(), flush=True)
+            return self._handle_serial_data(data)
+        except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
+            print('RAW error:', data.strip(), str(exc), flush=True)
+            message = str(exc) if isinstance(exc, RecognitionError) else 'RAW ERROR'
+            send_data(message, MSG_ERROR)
+            if cap is not None:
+                cap.release()
+
+    def _handle_serial_data(self, data):
         """处理接收到的串口数据"""
         global cap, cap2, C_1, C_2, C_1_loop2, C_2_loop2
         global INDEX, INDEX1, INDEX2, INDEX_loop2, INDEX1_loop2, INDEX2_loop2
@@ -2524,14 +2553,12 @@ class SerialInterruptHandler:
             run_recognition(data)
         elif data == "1":
             print(f"检测到任务1: 执行二维码检测")
-            run_erweima()    
-            cap = open_camera("/dev/video0", cv2.CAP_V4L2)
+            run_erweima()
         elif data == "2":
             print(f"检测到任务2: 执行物块检测")
             C_1 = run_wukuaiyuanxin_1()
         elif data == "a":
             print(f"检测到任务2: 执行物块检测")
-            cap = open_camera("/dev/video0", cv2.CAP_V4L2)
             C_1_loop2 = run_wukuaiyuanxin_1()
         elif data == "3":
             print(f"检测到任务2: 执行第一圈的转盘物块检测")

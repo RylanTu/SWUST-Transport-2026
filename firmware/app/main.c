@@ -247,9 +247,11 @@ static void hmi_show_vision_point(const char *tag)
 static uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t timeout_ms)
 {
 	uint32_t waited = 0;
-	/* Sign recognition keeps waiting while Jetson retries on new frames. */
+	/* Recognition retries keep waiting; station alignment and health checks stay bounded. */
 	uint8_t keep_waiting = (command == '1' || command == 'K' || command == 'B' ||
-		command == 'G' || command == 'D' || command == 'T' || command == 'C' || command == 'O');
+		command == 'G' || command == 'D' || command == 'T' || command == 'C' || command == 'O' ||
+		command == '2' || command == 'a' || command == '3' || command == '4' ||
+		command == '5' || command == '6' || command == 'b' || command == 'c');
 	Serial_ClearRxPacket();
 	Serial_SendByte(command);
 	while (keep_waiting || waited < timeout_ms)
