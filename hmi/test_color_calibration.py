@@ -16,7 +16,7 @@ from usarthmi.page_format import parse_page_data
 
 class ScreenTests(unittest.TestCase):
     def setUp(self):
-        path = BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'
+        path = BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI'
         raw = path.read_bytes()
         entry = next(e for e in inspect_hmi(path).entries if e.name == '0.pa')
         self.panel = panel_simulator(parse_page_data(raw[entry.data_offset:entry.data_offset+entry.length]))()

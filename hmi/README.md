@@ -1,6 +1,6 @@
 # 抓取参数实验屏幕
 
-请打开 **SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI**，配套实验分支固件。机械功能、手动确认零位、试动作和保存方法见 [实验说明](../docs/GRASP_EXPERIMENT.md)。以下旧文件保留作历史参考。
+请打开 **SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI**，同时配套实验固件和正式只读固件；两种固件无需更换屏幕工程。机械功能、手动确认零位、试动作和保存方法见 [实验说明](../docs/GRASP_EXPERIMENT.md)。以下旧文件保留作历史参考。
 
 # 当前版本：21 点赛道面板（MAP21 / V4）
 

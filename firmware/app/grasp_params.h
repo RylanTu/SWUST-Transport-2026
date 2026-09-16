@@ -1,6 +1,11 @@
 #ifndef GRASP_PARAMS_H
 #define GRASP_PARAMS_H
 #include <stdint.h>
+#include "grasp_defaults.h"
+
+#ifndef GRASP_TUNING_ENABLED
+#define GRASP_TUNING_ENABLED 1
+#endif
 enum { GP_HOME, GP_RAW, GP_OFFSET2, GP_OFFSET3, GP_GRAB1, GP_GRAB2, GP_GRAB3,
  GP_APPROACH1, GP_APPROACH2, GP_APPROACH3, GP_LIFT, GP_PLATFORM, GP_PUSH1, GP_PUSH2,
  GP_PUSH3, GP_RETRACT, GP_OPEN, GP_CLOSE, GP_SETTLE, GP_LIFT_SPEED, GP_PUSH_SPEED,
@@ -16,6 +21,7 @@ typedef struct {
 } GraspState;
 extern GraspState grasp;
 extern const char * const gp_names[GP_COUNT];
+extern const char * const gp_keys[GP_COUNT];
 extern const int32_t gp_min[GP_COUNT],gp_max[GP_COUNT],gp_scale[GP_COUNT],gp_step[GP_COUNT];
 void gp_defaults(GraspValues *v);
 int gp_valid(const GraspValues *v);
@@ -23,6 +29,7 @@ int gp_adjust(GraspValues *v,unsigned param,int32_t delta);
 uint32_t gp_crc(const GraspRecord *r);
 int gp_record_valid(const GraspRecord *r);
 int gp_record_newer(uint32_t a,uint32_t b);
+void gp_format_value(unsigned param,const GraspValues *values,char *output,unsigned size);
 int32_t grasp_value(unsigned param);
 float grasp_raw_angle(unsigned position);
 void grasp_init(void);

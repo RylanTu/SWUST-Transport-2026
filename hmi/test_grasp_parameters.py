@@ -9,7 +9,7 @@ from usarthmi.page_format import parse_page_data
 
 class GraspTests(unittest.TestCase):
     def setUp(self):
-        path=BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'
+        path=BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI'
         raw=path.read_bytes();entry=next(e for e in inspect_hmi(path).entries if e.name=='0.pa')
         self.page=parse_page_data(raw[entry.data_offset:entry.data_offset+entry.length])
         self.p=panel_simulator(self.page)()
@@ -19,8 +19,8 @@ class GraspTests(unittest.TestCase):
         expected+=bytes([p.values['mpos']])+p.values['mstep'].to_bytes(4,'little')
         expected+=bytes([functools.reduce(int.__xor__,expected),122])
         self.assertEqual(data,expected);return p.values['mseq']
-    def reply(self,state,busy=0,seq=None):
-        p=self.p;p.values.update(mstate=state,mbusy=busy,mack=p.values['mseq'] if seq is None else seq)
+    def reply(self,state,busy=0,seq=None,mode=1):
+        p=self.p;p.values.update(mstate=state,mbusy=busy,mmode=mode,mack=p.values['mseq'] if seq is None else seq)
         p.event('b54','codesdown-',True)
     def test_zero_double_tap_busy_stop_duplicate_and_exit(self):
         p=self.p;p.event('b52');seq=self.frame(1)
@@ -46,6 +46,25 @@ class GraspTests(unittest.TestCase):
         p.event('b30');self.assertEqual(p.values['calview'],1)
         self.assertEqual(p.values['b39.txt'],'采样');self.assertEqual(p.values['b38.txt'],'浅蓝6')
         self.assertEqual(p.values['t13.txt'],'颜色标定');self.assertFalse(p.visible['b52']);self.assertEqual(p.tx[2],4)
+    def test_formal_mode_is_read_only_and_uses_same_screen(self):
+        p=self.p;p.event('b52');self.frame(1);self.reply(15,mode=0)
+        self.assertTrue(p.enabled['b31']);self.assertTrue(p.enabled['b32']);self.assertTrue(p.enabled['b42'])
+        for i in set(range(33,47))-{42}:self.assertFalse(p.enabled['b'+str(i)])
+        p.event('b32');self.frame(3);self.reply(15,mode=0)
+        p.event('b42');self.frame(8);self.reply(5,mode=0);self.assertEqual(p.values['calview'],0)
+
+    def test_named_code_defaults_match_runtime_order(self):
+        header=(BASE/'firmware/app/grasp_defaults.h').read_text(encoding='ascii')
+        source=(BASE/'firmware/app/grasp_params.c').read_text(encoding='utf-8')
+        keys=re.search(r'gp_keys\[GP_COUNT\]=\{([^;]+)\}',source).group(1).replace('"','').split(',')
+        self.assertEqual(len(keys),26)
+        for key in keys:self.assertRegex(header,rf'#define {key} -?\d+')
+        self.assertIn('GP_DEFAULT_VALUES',source)
+        main=(BASE/'firmware/app/main.c').read_text(encoding='utf-8')
+        self.assertIn('gp_format_value(grasp.param,&grasp.draft',main)
+        self.assertIn('gp_keys[p]',source)
+        self.assertIn('hmi_number("mmode",GRASP_TUNING_ENABLED)',main)
+
     def test_memory_and_runtime_texts(self):
         blocks={b.objname:b for b in self.page.blocks}
         caps={n:int.from_bytes(b.get_field('txt_maxl').value,'little') for n,b in blocks.items() if b.get_field('txt_maxl')}
@@ -54,7 +73,7 @@ class GraspTests(unittest.TestCase):
                 if '.txt="' in token and not token.startswith('if('):
                     target,literal=token.split('=',1);self.assertLessEqual(len(json.loads(literal).encode()),caps[target.split('.')[0]])
         self.assertGreaterEqual(caps['t14'],40);self.assertGreaterEqual(caps['t16'],40)
-        report=json.loads((BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.check.json').read_text(encoding='utf-8'))
+        report=json.loads((BASE/'hmi/SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.check.json').read_text(encoding='utf-8'))
         self.assertLess(report['estimated_total_ram_bytes'],3584-256)
     def test_running_cannot_enter_and_route_acks_ignored(self):
         p=self.p;p.values['cfgok']=1;p.reply(3,nonce=1);p.tx.clear();p.event('b52');self.assertFalse(p.tx)

@@ -46,6 +46,8 @@ static void finish(void){unsigned limit=10000;while(grasp.busy && --limit)grasp_
 int main(void) {
  GraspValues v,old;GraspRecord r;unsigned i;int count;
  gp_defaults(&v);assert(gp_valid(&v));old=v;
+ {char shown[64];gp_format_value(GP_HOME,&v,shown,sizeof(shown));assert(!strcmp(shown,"GP_D_HOME=549 / 54.9deg"));
+  v.value[GP_RETRACT]=-487;gp_format_value(GP_RETRACT,&v,shown,sizeof(shown));assert(!strcmp(shown,"GP_D_RETRACT=-487 / -48.7mm"));v=old;}
  assert(!gp_adjust(&v,GP_LIFT,100));assert(!memcmp(&v,&old,sizeof(v)));
  assert(!gp_adjust(&v,GP_PUSH2,100));assert(!gp_adjust(&v,GP_COUNT,1));
  v.value[GP_RAW]=3400;v.value[GP_OFFSET2]=500;assert(!gp_valid(&v));

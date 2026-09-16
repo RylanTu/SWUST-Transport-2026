@@ -1,6 +1,6 @@
 # 抓取参数实验版
 
-完整独立实验工程，分支 `codex/grasp-parameter-experiment`。使用 [实验操作说明](docs/GRASP_EXPERIMENT.md) 配套更新主控和 `hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI`，支持屏幕调整角度、高度、伸缩、夹爪和速度，试动作及 Flash 保存。
+完整独立实验工程，分支 `codex/grasp-parameter-experiment`。使用 [实验操作说明](docs/GRASP_EXPERIMENT.md) 配套更新主控和 `hmi/SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI`，支持屏幕调整角度、高度、伸缩、夹爪和速度，试动作及 Flash 保存；同一屏幕也用于正式只读固件，并显示可直接回填到源码的具名常量。
 
 # SWUST 智能搬运校赛
 ## 目录

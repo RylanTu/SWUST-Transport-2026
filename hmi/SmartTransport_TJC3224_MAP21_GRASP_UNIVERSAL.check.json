@@ -1,7 +1,7 @@
 {
   "source": "hmi\\SmartTransport_TJC3224_MAP21_SIZEFIX.HMI",
-  "output": "hmi\\SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI",
-  "sha256": "8cc72aa35257f2fd08e1085e59841e7ae9f37ae96411776708569054b13034df",
+  "output": "hmi\\SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI",
+  "sha256": "63b45fc7ef6940c20995b2378a6ed436075ef68046d1b8ec6d3847667c08c1b8",
   "resolution": [
     320,
     240
@@ -38,14 +38,15 @@
     "mbusy",
     "mpending",
     "mzero",
-    "mreset"
+    "mreset",
+    "mmode"
   ],
   "resource_and_utf8_checks_passed": true,
   "official_compile_verified": false,
   "hardware_tested": false,
-  "text_buffer_bytes": 304,
-  "text_buffer_savings_bytes": 2192,
-  "estimated_total_ram_bytes": 2128,
+  "text_buffer_bytes": 312,
+  "text_buffer_savings_bytes": 2184,
+  "estimated_total_ram_bytes": 2140,
   "runtime_ram_limit_bytes": 3584,
   "ram_estimate_basis": "Relative to reported official compile: global 124 + page 3896; recompile required",
   "widgets": [
@@ -442,7 +443,7 @@
   ],
   "events": {
     "page0": [
-      "codesload-45",
+      "codesload-46",
       "sys0=1",
       "sys1=0",
       "sys2=0",
@@ -486,6 +487,7 @@
       "mpending=0",
       "mzero=0",
       "mreset=0",
+      "mmode=0",
       "mstep=1",
       "mpos=1",
       "codesloadend-33",
@@ -2375,7 +2377,7 @@
       "codesup-0"
     ],
     "b54": [
-      "codesdown-54",
+      "codesdown-75",
       "if(calview==2)",
       "{",
       "if(mack==mseq)",
@@ -2422,6 +2424,27 @@
       "tsw b46,0",
       "tsw b42,1",
       "b42.txt=\"停止\"",
+      "}",
+      "if(mmode==0)",
+      "{",
+      "tsw b33,0",
+      "tsw b34,0",
+      "tsw b35,0",
+      "tsw b36,0",
+      "tsw b37,0",
+      "tsw b38,0",
+      "tsw b39,0",
+      "tsw b40,0",
+      "tsw b41,0",
+      "tsw b42,0",
+      "tsw b43,0",
+      "tsw b44,0",
+      "tsw b45,0",
+      "tsw b46,0",
+      "tsw b31,1",
+      "tsw b32,1",
+      "tsw b42,1",
+      "t14.txt=\"正式版只读，参数来自代码\"",
       "}",
       "if(mstate==5)",
       "{",

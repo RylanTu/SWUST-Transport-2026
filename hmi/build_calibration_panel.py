@@ -192,7 +192,7 @@ def build(source, output, toolchain):
                 if name in capacities:
                     capacities[name] = max(capacities[name], len(json.loads(literal).encode('utf-8')))
     # STM32 supplies t16 as "Q100% C100% COLOR6"; retain its longer initial label.
-    capacities['t16'] = max(capacities['t16'], 40)
+    capacities['t16'] = max(capacities['t16'], 48)
     capacities['t14']=max(capacities['t14'],40)
     capacities['t15']=max(capacities['t15'],24)
     # Match actual UTF-8 firmware labels to the device font, geometry and RAM.
@@ -295,7 +295,7 @@ def build(source, output, toolchain):
         name=record['name']
         if record['hidden'] or name in ('b30','b52'):continue
         text=LABELS.get(int(name[1:]),record['text']) if name.startswith('b') else {
-            't13':'机械参数实验','t14':'先手动摆到零位再确认','t15':'准备角度','t16':'54.9deg [25.8,350.0]'}.get(name,record['text'])
+            't13':'机械参数实验','t14':'先手动摆到零位再确认','t15':'准备角度','t16':'GP_D_HOME=549 / 54.9deg'}.get(name,record['text'])
         x,y,w,h=record['rect'];draw.rectangle((x,y,x+w-1,y+h-1),fill=rgb(record['bco']))
         label=font.render_text(text,rgb(record['pco']));image.paste(label,(x+(w-label.width)//2,y+(h-label.height)//2),label)
     image.resize((960,720),Image.Resampling.NEAREST).save(output.with_suffix('.grasp.preview.png'))
@@ -305,7 +305,7 @@ def build(source, output, toolchain):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_SIZEFIX.HMI'))
-    parser.add_argument('--output', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_GRASP_EXPERIMENT.HMI'))
+    parser.add_argument('--output', type=Path, default=Path('hmi/SmartTransport_TJC3224_MAP21_GRASP_UNIVERSAL.HMI'))
     parser.add_argument('--toolchain', type=Path, default=Path('tmp/tjc-usart-hmi-toolchain'))
     args = parser.parse_args()
     build(args.source, args.output, args.toolchain)

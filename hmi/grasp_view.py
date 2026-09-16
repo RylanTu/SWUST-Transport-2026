@@ -1,7 +1,7 @@
 """Reuse the color overlay for experimental mechanical tuning."""
 from build_calibration_panel import branch, event_lines
 
-MECH_GLOBALS = 'mseq mack mstate maction mparam mstep mpos mbusy mpending mzero mreset'.split()
+MECH_GLOBALS = 'mseq mack mstate maction mparam mstep mpos mbusy mpending mzero mreset mmode'.split()
 LABELS = {31:'上个参数',32:'下个参数',33:'细调',34:'粗调',35:'POS 1',36:'减小',37:'增大',38:'确认零位',
           39:'试动作',40:'一次抓取',41:'保存',42:'取消',43:'回准备',44:'张开',45:'夹紧',46:'恢复默认'}
 
@@ -62,6 +62,8 @@ def add_grasp_view(page,templates,records,widget,root,normal,overlay,controls,en
     ack=['mpending=0','mzero=0','mreset=0','b38.txt="确认零位"','b46.txt="恢复默认"',
         *['tsw '+n+',1' for n in controls],'b42.txt="取消"']
     ack+=branch('mbusy==1',[*['tsw '+n+',0' for n in controls],'tsw b42,1','b42.txt="停止"'])
+    ack+=branch('mmode==0',[*['tsw b'+str(i)+',0' for i in range(33,47)],
+        'tsw b31,1','tsw b32,1','tsw b42,1','t14.txt="正式版只读，参数来自代码"'])
     ack+=branch('mstate==5',['click b50,1','t3.txt="请确认路线"'])
     callbacks[54].set_event('codesdown-',branch('calview==2',branch('mack==mseq',ack)))
     return MECH_GLOBALS

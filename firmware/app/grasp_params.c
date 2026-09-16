@@ -1,13 +1,15 @@
 #include "grasp_params.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
 GraspState grasp;
 const char * const gp_names[GP_COUNT]={"\xE5\x87\x86\xE5\xA4\x87\xE8\xA7\x92\xE5\xBA\xA6","\xE5\x8E\x9F\xE6\x96\x99\xE4\xB8\xAD\xE5\xBF\x83\xE8\xA7\x92","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE8\xA7\x92\xE5\xBA\xA6\xE5\x81\x8F\xE7\xA7\xBB","\xE4\xBD\x8D\xE7\xBD\xAE\x33\xE8\xA7\x92\xE5\xBA\xA6\xE5\x81\x8F\xE7\xA7\xBB","\xE4\xBD\x8D\xE7\xBD\xAE\x31\xE6\x8A\x93\xE5\x8F\x96\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE6\x8A\x93\xE5\x8F\x96\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x33\xE6\x8A\x93\xE5\x8F\x96\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x31\xE6\x8E\xA5\xE8\xBF\x91\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE6\x8E\xA5\xE8\xBF\x91\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x33\xE6\x8E\xA5\xE8\xBF\x91\xE9\xAB\x98\xE5\xBA\xA6","\xE6\x8F\x90\xE8\xB5\xB7\xE9\xAB\x98\xE5\xBA\xA6","\xE5\xB9\xB3\xE5\x8F\xB0\xE6\x94\xBE\xE7\xBD\xAE\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x31\xE4\xBC\xB8\xE5\x87\xBA\xE8\xB7\x9D\xE7\xA6\xBB","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE4\xBC\xB8\xE5\x87\xBA\xE8\xB7\x9D\xE7\xA6\xBB","\xE4\xBD\x8D\xE7\xBD\xAE\x33\xE4\xBC\xB8\xE5\x87\xBA\xE8\xB7\x9D\xE7\xA6\xBB","\xE6\x94\xB6\xE5\x9B\x9E\xE8\xB7\x9D\xE7\xA6\xBB","\xE5\xA4\xB9\xE7\x88\xAA\xE5\xBC\xA0\xE5\xBC\x80\xE8\xA7\x92\xE5\xBA\xA6","\xE5\xA4\xB9\xE7\x88\xAA\xE9\x97\xAD\xE5\x90\x88\xE8\xA7\x92\xE5\xBA\xA6","\xE5\xA4\xB9\xE7\xB4\xA7\xE5\x81\x9C\xE7\x95\x99\xE6\x97\xB6\xE9\x97\xB4","\xE5\x8D\x87\xE9\x99\x8D\xE9\x80\x9F\xE5\xBA\xA6","\xE4\xBC\xB8\xE7\xBC\xA9\xE9\x80\x9F\xE5\xBA\xA6","\xE8\x88\xB5\xE6\x9C\xBA\xE5\x8A\xA8\xE4\xBD\x9C\xE6\x97\xB6\xE9\x97\xB4","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE4\xB8\xAD\xE9\x97\xB4\xE9\xAB\x98\xE5\xBA\xA6","\xE4\xBD\x8D\xE7\xBD\xAE\x32\xE4\xB8\xAD\xE9\x97\xB4\xE6\x94\xB6\xE5\x9B\x9E","\xE8\xBD\xAC\xE5\x90\x91\xE5\x89\x8D\xE6\x94\xB6\xE5\x9B\x9E\xE8\xB7\x9D\xE7\xA6\xBB","\xE4\xBD\x8D\xE7\xBD\xAE\x31\xE6\x8E\xA5\xE8\xBF\x91\xE4\xBC\xB8\xE5\x87\xBA"};
+const char * const gp_keys[GP_COUNT]={"GP_D_HOME","GP_D_RAW","GP_D_OFFSET2","GP_D_OFFSET3","GP_D_GRAB1","GP_D_GRAB2","GP_D_GRAB3","GP_D_APPROACH1","GP_D_APPROACH2","GP_D_APPROACH3","GP_D_LIFT","GP_D_PLATFORM","GP_D_PUSH1","GP_D_PUSH2","GP_D_PUSH3","GP_D_RETRACT","GP_D_OPEN","GP_D_CLOSE","GP_D_SETTLE","GP_D_LIFT_SPEED","GP_D_PUSH_SPEED","GP_D_SERVO_MS","GP_D_MID_HEIGHT","GP_D_MID_RETRACT","GP_D_TURN_RETRACT","GP_D_APPROACH_PUSH"};
 const int32_t gp_min[GP_COUNT]={258,258,-500,-500,0,0,0,0,0,0,0,0,-1220,-1220,-1220,-1220,0,0,0,20,20,100,0,-1220,-1220,-1220};
 const int32_t gp_max[GP_COUNT]={3500,3500,500,500,135,135,135,135,135,135,135,135,650,650,650,650,600,600,3000,2000,2000,3000,135,650,650,650};
 const int32_t gp_scale[GP_COUNT]={10,10,10,10,1,1,1,1,1,1,1,1,10,10,10,10,10,10,1,1,1,1,1,10,10,10};
 const int32_t gp_step[GP_COUNT]={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,10,10,10,10,1,1,1,1};
-static const int32_t defaults[GP_COUNT]={549,1749,170,-170,50,48,48,0,18,18,10,33,-1000,630,630,-480,440,0,500,2000,1000,300,25,200,-200,400};
+static const int32_t defaults[GP_COUNT]=GP_DEFAULT_VALUES;
 void gp_defaults(GraspValues *v) {memcpy(v->value,defaults,sizeof(defaults));}
 int gp_valid(const GraspValues *v) {
  unsigned i;
@@ -30,6 +32,15 @@ uint32_t gp_crc(const GraspRecord *r) {
 }
 int gp_record_valid(const GraspRecord *r) {return r->magic==0x47525031U && r->version==1 && r->commit==0x434F4D54U && r->crc==gp_crc(r) && gp_valid(&r->values);}
 int gp_record_newer(uint32_t a,uint32_t b) {return (int32_t)(a-b)>0;}
+void gp_format_value(unsigned p,const GraspValues *values,char *output,unsigned size) {
+ int32_t v;const char *unit;
+ if(!output || !size)return;if(p>=GP_COUNT || !values){output[0]=0;return;}v=values->value[p];
+ unit=p<=GP_OFFSET3 || p==GP_OPEN || p==GP_CLOSE?"deg":
+  (p==GP_SETTLE || p==GP_SERVO_MS?"ms":(p==GP_LIFT_SPEED || p==GP_PUSH_SPEED?"rpm":"mm"));
+ if(gp_scale[p]==10)snprintf(output,size,"%s=%ld / %s%ld.%ld%s",gp_keys[p],(long)v,
+  v<0?"-":"",(long)(v<0?-v:v)/10,(long)(v<0?-v:v)%10,unit);
+ else snprintf(output,size,"%s=%ld / %ld%s",gp_keys[p],(long)v,(long)v,unit);
+}
 int32_t grasp_value(unsigned p) {return p<GP_COUNT?grasp.saved.value[p]:0;}
 float grasp_raw_angle(unsigned pos) {int32_t a=grasp_value(GP_RAW);if(pos==2)a+=grasp_value(GP_OFFSET2);if(pos==3)a+=grasp_value(GP_OFFSET3);return a/10.0f+7.9f;}
 
@@ -42,6 +53,7 @@ float grasp_raw_angle(unsigned pos) {int32_t a=grasp_value(GP_RAW);if(pos==2)a+=
 extern Servo_t yuantai,zhuashou;
 #define GP_BANK0 0x080C0000U
 #define GP_BANK1 0x080E0000U
+#if GRASP_TUNING_ENABLED
 static int bank=-1;
 static uint32_t record_sequence=0;
 static int store(void) {
@@ -105,11 +117,20 @@ static void sequence_step(void) {
   }
  }
 }
+#endif
 void grasp_init(void) {
+#if GRASP_TUNING_ENABLED
  const GraspRecord *a=(const GraspRecord *)GP_BANK0,*b=(const GraspRecord *)GP_BANK1;const GraspRecord *r=0;
- bank=-1;record_sequence=0;memset(&grasp,0,sizeof(grasp));gp_defaults(&grasp.saved);
+ bank=-1;record_sequence=0;
+#endif
+ memset(&grasp,0,sizeof(grasp));gp_defaults(&grasp.saved);
+#if GRASP_TUNING_ENABLED
  if(gp_record_valid(a)) {r=a;bank=0;}if(gp_record_valid(b) && (!r || gp_record_newer(b->sequence,r->sequence))) {r=b;bank=1;}
- if(r){grasp.saved=r->values;record_sequence=r->sequence;}grasp.draft=grasp.saved;grasp.position=1;
+ if(r){grasp.saved=r->values;record_sequence=r->sequence;}
+#else
+ grasp.reference_valid=1;
+#endif
+ grasp.draft=grasp.saved;grasp.position=1;
 }
 void grasp_request(uint16_t seq,uint16_t action,uint8_t position,uint32_t step) {
  if(action<1 || action>15 || position<1 || position>3 || (step!=1 && step!=10))return;
@@ -117,6 +138,14 @@ void grasp_request(uint16_t seq,uint16_t action,uint8_t position,uint32_t step) 
  if(grasp.active && action!=1 && action!=15 && (int16_t)(seq-grasp.sequence)<=0)return;
  if(grasp.busy && action!=1 && action!=15 && action!=8)return;
  grasp.sequence=seq;grasp.token=action;grasp.last_zone=position;grasp.last_mask=step;grasp.position=position;
+#if !GRASP_TUNING_ENABLED
+ if(action==1) {if(!grasp.active){grasp.draft=grasp.saved;grasp.active=1;grasp.param=0;}grasp.state=15;return;}
+ if(!grasp.active){grasp.state=15;return;}
+ if(action==8){grasp.active=0;grasp.state=5;return;}
+ if(action==2){grasp.param=(grasp.param+GP_COUNT-1)%GP_COUNT;grasp.state=15;return;}
+ if(action==3){grasp.param=(grasp.param+1)%GP_COUNT;grasp.state=15;return;}
+ grasp.state=15;return;
+#else
  if(action==1) {if(grasp.active){grasp.state=grasp.busy?3:9;return;}grasp.draft=grasp.saved;grasp.active=1;grasp.param=0;grasp.dirty=0;grasp.state=grasp.reference_valid?2:1;return;}
  if(!grasp.active){grasp.state=9;return;}
  if(action==15){stop();return;}
@@ -132,13 +161,18 @@ void grasp_request(uint16_t seq,uint16_t action,uint8_t position,uint32_t step) 
  if(action==6){if(!trial())grasp.state=13;}
  else if(action==10 || action==11)sequence_step();
  else if(action==12 || action==13)motion(3,grasp.draft.value[action==12?GP_OPEN:GP_CLOSE]/10.0f);
+#endif
 }
 int grasp_tick(void) {
+#if !GRASP_TUNING_ENABLED
+ return 0;
+#else
  if(!grasp.busy)return 0;
  if(grasp.ticks && --grasp.ticks)return 0;
  grasp_axes_commit(grasp.target_push,grasp.target_height);
  if(grasp.action==10 || grasp.action==11){++grasp.phase;sequence_step();}else {grasp.busy=0;grasp.state=14;}
  return 1;
+#endif
 }
 void grasp_open(void) {set_zhuashou_Angle(grasp_value(GP_OPEN)/10.0f+1.0f,(float)grasp_value(GP_SERVO_MS));}
 void grasp_close(void) {set_zhuashou_Angle(grasp_value(GP_CLOSE)/10.0f+1.0f,(float)grasp_value(GP_SERVO_MS));delay_ms1((int)grasp_value(GP_SETTLE));}
