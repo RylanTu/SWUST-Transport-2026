@@ -28,6 +28,8 @@ if [[ "${SCRIPT_DIR}" == *" "* || "${PYTHON_BIN}" == *" "* ]]; then
 fi
 
 SERVICE_PATH="/etc/systemd/system/${SERVICE_NAME}"
+SERVICE_HOME="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"
+SERVICE_HOME="${SERVICE_HOME:-/root}"
 TMP_SERVICE="$(mktemp)"
 trap 'rm -f "${TMP_SERVICE}"' EXIT
 
@@ -43,7 +45,7 @@ User=root
 Group=root
 WorkingDirectory=${SCRIPT_DIR}
 Environment=PYTHONUNBUFFERED=1
-Environment=HOME=/root
+Environment=HOME=${SERVICE_HOME}
 ExecStart=${PYTHON_BIN} -u ${VISION_SCRIPT}
 Restart=always
 RestartSec=2

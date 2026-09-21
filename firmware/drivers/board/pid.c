@@ -238,28 +238,13 @@ void car_move_distance(float x,float y,int a_in,int speed_in)
 //单位是mm
 void PID_car_move_distance(float x,float y,float angel,float speed)
 {
-	double distance = pow((x*x+y*y),0.5);
-	double fenliang;
-	double time = 0;
-	if (distance < 0.01f || speed <= 0.0f)
-	{
-		return;
-	}
-	fenliang = speed/distance;
-	/* 分轴系数由80 RPM实测得到；乘80/speed后保持不同速度下的名义距离。
-	 * 加减速和50ms控制周期仍会带来误差，改变速度后需实车复核。 */
-	if (x != 0)
-	{
-		/* 第1参数对应底层Y（前后）。 */
-		time = distance * 2.440f * 80.0f / speed;
-	}
-	else
-	{
-		/* 第2参数对应底层X（横移）。 */
-		time = distance * 2.590f * 80.0f / speed;
-	}
-	change_A(0);
-	PID_move(y*fenliang,x*fenliang,0,time,angel,1);
+    double calibrated_x=x*2.440f, calibrated_y=y*2.590f;
+    double distance=sqrt(calibrated_x*calibrated_x+calibrated_y*calibrated_y);
+    if (distance<0.01f || speed<=0.0f) return;
+    /* Keep single-axis calibration while correcting both axes together. */
+    change_A(0);
+    PID_move(calibrated_y*speed/distance,calibrated_x*speed/distance,
+             0,distance*80.0f/speed,angel,1);
 }
 
 

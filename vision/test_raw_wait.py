@@ -55,7 +55,7 @@ class RawWaitTests(unittest.TestCase):
         camera = Mock()
         camera.isOpened.return_value = True
         for ok, frame, error in ((False, None, 'FRAME ERROR'),
-                                 (True, SimpleNamespace(shape=(1080, 1920, 3)), 'RAW FRAME SIZE')):
+                                 (True, SimpleNamespace(shape=(900, 1600, 3)), 'RAW FRAME SIZE')):
             camera.read.return_value = (ok, frame)
             with self.assertRaisesRegex(scope['RecognitionError'], error):
                 scope['read_raw_frame'](camera)
@@ -71,6 +71,28 @@ class RawWaitTests(unittest.TestCase):
         scope['prepare_raw_camera']()
         self.assertIs(scope['cap'], camera)
         scope['open_camera'].assert_called_once_with('/dev/video0', 1, group='material')
+
+    def test_lost_material_clears_old_stability_before_result(self):
+        import itertools
+        import math
+        tree = ast.parse((ROOT/'vision/SWUST2026.py').read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'run_wukuaiyuanxin_1')
+        node.body = [ast.Assign(targets=[ast.Name(id='detect_stacking_and_color', ctx=ast.Store())],
+                               value=ast.Name(id='detector', ctx=ast.Load()))
+                     if isinstance(n, ast.FunctionDef) else n for n in node.body]
+        candidate = ('position', (320,160), '1')
+        read = Mock(return_value=object())
+        ticks = itertools.count(0,200)
+        scope = dict(cap=Mock(), apply_camera_controls=Mock(), read_raw_frame=read,
+                     np=SimpleNamespace(ones=Mock(),uint8=int,sqrt=math.sqrt),
+                     cv2=SimpleNamespace(CAP_PROP_FRAME_WIDTH=3,CAP_PROP_FRAME_HEIGHT=4,
+                                         rectangle=Mock(),getTickCount=lambda: next(ticks),getTickFrequency=lambda:1000),
+                     detector=Mock(side_effect=[candidate]*16+[(None,None,None)]*2+[candidate]*30),
+                     defaultdict=__import__('collections').defaultdict,send_data=Mock())
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])), '<material>', 'exec'), scope)
+        self.assertEqual(scope['run_wukuaiyuanxin_1'](), '1')
+        self.assertEqual(read.call_count,48)
+        scope['send_data'].assert_called_once()
 
     def test_firmware_raw_waits_beyond_20_seconds_but_errors_stop(self):
         code = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')

@@ -12,6 +12,16 @@
  * 校准成功并断电后务必改回0重新编译。 */
 #define IMU_CALIBRATION_MODE 0
 
+/* 1=独立视觉/机械标定，等待Jetson点动指令；0=正式比赛。 */
+#define VISION_MECHANICAL_CALIBRATION_MODE 0
+
+/* 1=上电直接进入RAW GRAB V6独立机械臂标定，不跑图、不扫码。 */
+#define RAW_GRAB_DEBUG_MODE 1
+#include "raw_grab_config.h"
+#include "navigation_config.h"
+/* 1=run map only, stop at each node for web X/Y trim and explicit E continue. */
+#define NAV_POINT_CALIBRATION_MODE 0
+
 /* 轮子位置标定模式：1=初始化后只走一段；0=正常选路跑图。
  * AXIS：1为前后(car_move1)，2为横移(car_move2)。 */
 #define WHEEL_CALIBRATION_MODE 0
@@ -25,8 +35,8 @@
  * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
 #define YAW_HOME_ANGLE_DEG 62.8f
 #define YAW_GROUND_CENTER_ANGLE_DEG (YAW_HOME_ANGLE_DEG + 120.0f)
-/* 原料区旧278度对应182.8度（与车身垂直），保留两侧位置的角度差。 */
-#define YAW_RAW_CENTER_ANGLE_DEG YAW_GROUND_CENTER_ANGLE_DEG
+/* 原料抓取中心输出180°；接口会减7.9°，因此命令角为187.9°。 */
+#define YAW_RAW_CENTER_ANGLE_DEG (180.0f + 7.9f)
 #define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
 #define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
 #define PUSH_VEHICLE_PLATFORM_MM 65.0f
@@ -364,10 +374,7 @@ static uint8_t parse_task_plan(TaskPlan *plan)
 #define NAV_LEG_COUNT 8U
 #define NAV_INF 0xFFFFU
 typedef struct { int16_t x,y; } NavPoint;
-static const NavPoint nav_points[9] = {
-    {275,275},{1200,275},{2125,275},{275,1200},{1200,1200},{2125,1200},
-    {275,2125},{1200,2125},{2125,2125}
-};
+static const NavPoint nav_points[9] = NAV_POINT_INITIALIZER;
 /* Bits 0..8: junctions. Bits 9..20: these road midpoints. */
 static const uint8_t nav_edges[12][2] = {
     {0,1},{1,2},{3,4},{4,5},{6,7},{7,8},
@@ -639,6 +646,8 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
     CalibrationBridge calibration;
     uint8_t payload[SERIAL_PAYLOAD_SIZE];
     char calibration_command[16];
+    uint16_t reboot_sequence=0;
+    uint8_t reboot_requested=0;
 #if !BASIC_MOTION_ONLY
 	uint16_t vision_heartbeat=0;
 #endif
@@ -661,9 +670,13 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #if !BASIC_MOTION_ONLY
 		if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
 		{
-			vision_online = 1;
-            if(!calibration.active) hmi_set_text("t2", "CAM READY");
-			vision_heartbeat = 0;
+            if(Serial_RxPacket[0]=='r' && Serial_RxPacket[1]=='e' &&
+               Serial_RxPacket[2]=='a' && Serial_RxPacket[3]=='d' && Serial_RxPacket[4]=='y')
+            {
+                vision_online = 1;
+                if(!calibration.active) hmi_set_text("t2", "CAM READY");
+                vision_heartbeat = 0;
+            }
 		}
 		else if ((Serial_RxFlag != 0) && (Serial_RxType == SERIAL_MSG_ERROR))
 		{
@@ -674,7 +687,21 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
-            if(packet.kind==4)
+            if(packet.kind==5 && packet.token==1 && !calibration.pending)
+            {
+                if(!reboot_requested || reboot_sequence!=packet.sequence)
+                {
+                    reboot_requested=1;reboot_sequence=packet.sequence;
+                    memset(&calibration,0,sizeof(calibration));
+                    state.confirmed=state.waiting=0;state.low_ticks=state.button_up=0;
+                    nav_mission.valid=0;vision_online=0;
+                    hmi_command("click b50,1");
+                    hmi_set_text("t2", "JETSON REBOOT");
+                    hmi_set_text("t3", "RECONFIRM ROUTE");
+                    Serial_ClearRxPacket();Serial_SendByte('!');
+                }
+            }
+            else if(packet.kind==4)
             {
                 reply=cal_request(&calibration,&packet);
                 if(reply==1)
@@ -730,14 +757,35 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
  */
 /* User-enabled execution; this does not certify that calibration is complete. */
 #define NAV_FIELD_CALIBRATED 1
-#define NAV_WORLD_X_SIGN (-1.0f)
-#define NAV_WORLD_Y_SIGN (1.0f)
-#define NAV_ROUTE_SPEED 80
-static const float nav_station_yaw[5] = {0, 0, 90, -90, -180};
-static const float nav_dock_mm[5] = {0, 0, 0, 0, 0}; /* Measure for this robot. */
+static const NavPoint nav_node_trims[9] = NAV_TRIM_INITIALIZER;
+static const NavPoint nav_start_points[2] = NAV_START_INITIALIZER;
+static const float nav_station_yaw[5] = NAV_STATION_YAW_INITIALIZER;
+static const float nav_dock_mm[5] = NAV_DOCK_INITIALIZER;
 static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;
 static float nav_heading_target = 0; /* 平移时保持最近一次nav_turn的目标角度。 */
+static float nav_trim_x = 0, nav_trim_y = 0;
+#if NAV_POINT_CALIBRATION_MODE
+static void nav_point_calibration_pause(uint8_t node);
+#endif
+
+static void nav_world_translate(float x,float y,int speed)
+{
+    if (x != 0) PID_car_move_distance(0,-NAV_WORLD_X_SIGN*x,nav_heading_target,speed);
+    if (y != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,0,nav_heading_target,speed);
+}
+
+static void nav_undo_node_trim(void)
+{
+    nav_world_translate(-nav_trim_x,-nav_trim_y,NAV_TRIM_SPEED);
+    nav_trim_x=nav_trim_y=0;
+}
+
+static void nav_apply_node_trim(uint8_t node)
+{
+    nav_trim_x=nav_node_trims[node].x;nav_trim_y=nav_node_trims[node].y;
+    nav_world_translate(nav_trim_x,nav_trim_y,NAV_TRIM_SPEED);
+}
 
 static void nav_turn(float yaw)
 {
@@ -746,6 +794,10 @@ static void nav_turn(float yaw)
     else if (turn_delta < -180.0f) turn_delta += 360.0f;
     nav_heading_target = yaw;
     mypid.integral = 0;
+    /* Translation already holds nav_heading_target.  Re-running both 2 s
+     * stationary PID phases for an unchanged heading delayed QR scanning by
+     * about 4 s after the chassis had visibly stopped. */
+    if (turn_delta > -0.5f && turn_delta < 0.5f) return;
     if (turn_delta >= 179.5f || turn_delta <= -179.5f)
     {
         /* 按本次角度差识别180度旋转，同时覆盖0到180和180回到0。 */
@@ -766,7 +818,7 @@ static void nav_turn(float yaw)
 
 static void nav_camera_adjust(float x, float y, int speed)
 {
-    /* 原PID距离接口：第1参数控制底层Y，第2参数控制底层X；仍分两段移动。 */
+    /* 分轴小步纠偏；本轮结束后重新识别再决定下一步。 */
     PID_car_move_distance(x, 0, nav_heading_target, speed);
     PID_car_move_distance(0, y, nav_heading_target, speed);
     nav_camera_x += x;
@@ -779,8 +831,11 @@ static void nav_leave_station(void)
     PID_car_move_distance(0, -nav_camera_y, nav_heading_target, 40);
     PID_car_move_distance(-nav_camera_x, 0, nav_heading_target, 40);
     nav_camera_x = nav_camera_y = 0;
+#if !NAV_POINT_CALIBRATION_MODE
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, 40);
+#endif
     nav_turn(0);
+    nav_undo_node_trim();
 }
 
 static void nav_go(const RouteConfig *config, Station target, uint8_t target_node)
@@ -792,8 +847,15 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     leg = nav_cached_leg(config->start_zone, config->obstacle_mask, nav_current_node, target_node);
     if (!config->locked || !leg) safe_stop(&match_stats, "PLAN INVALID");
-    if (current_station != ST_START) nav_leave_station();
-    nav_turn(0);
+    /* QR is already docked at road yaw 0 without visual/dock translations.
+     * Two redundant nav_turn(0) calls otherwise hold still for about 8 seconds.
+     * Translation PID still maintains yaw; other departures keep alignment. */
+    if (!(current_station == ST_QR && nav_heading_target == 0 &&
+          nav_camera_x == 0 && nav_camera_y == 0 && nav_dock_mm[ST_QR] == 0))
+    {
+        if (current_station != ST_START) nav_leave_station();
+        nav_turn(0);
+    }
     i = 1;
     while (i < leg->count)
     {
@@ -801,7 +863,8 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
         float dy = nav_points[leg->nodes[i]].y - nav_points[leg->nodes[i-1]].y;
         /* 连续同方向的前后直行或横向平移合并为一次运动。 */
         j = i;
-        while (j + 1 < leg->count)
+        nav_undo_node_trim();
+        while (!NAV_POINT_CALIBRATION_MODE && j + 1 < leg->count)
         {
             float next_dx = nav_points[leg->nodes[j+1]].x - nav_points[leg->nodes[j]].x;
             float next_dy = nav_points[leg->nodes[j+1]].y - nav_points[leg->nodes[j]].y;
@@ -829,12 +892,19 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
             snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=9227",(unsigned)edge+12);hmi_command(tjcstr);
         }
         nav_current_node = leg->nodes[j];
+#if NAV_POINT_CALIBRATION_MODE
+        nav_apply_node_trim(nav_current_node);
+        nav_point_calibration_pause(nav_current_node);
+#endif
         i = j + 1;
     }
     ++nav_mission.cursor;
     current_station = target;
+#if !NAV_POINT_CALIBRATION_MODE
+    nav_apply_node_trim(target_node);
     nav_turn(nav_station_yaw[target]);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, 40);
+#endif
 }
 
 static void navigate_start_to_qr(const RouteConfig *config)
@@ -844,8 +914,12 @@ static void navigate_start_to_qr(const RouteConfig *config)
     nav_current_node = config->start_zone == 1 ? 2 : 8;
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     nav_turn(0);
-    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? 125 : -125), 0, nav_heading_target, 40);
-    PID_car_move_distance(0, NAV_WORLD_X_SIGN * 125, nav_heading_target, 40);
+    nav_world_translate(0,nav_points[nav_current_node].y-nav_start_points[config->start_zone-1].y,40);
+    nav_world_translate(nav_points[nav_current_node].x-nav_start_points[config->start_zone-1].x,0,40);
+#if NAV_POINT_CALIBRATION_MODE
+    nav_apply_node_trim(nav_current_node);
+    nav_point_calibration_pause(nav_current_node);
+#endif
     nav_go(config, ST_QR, 5);
 }
 static void navigate_qr_to_raw(const RouteConfig *config) { nav_go(config, ST_RAW, 1); }
@@ -855,8 +929,9 @@ static void navigate_temp_to_raw(const RouteConfig *config) { nav_go(config, ST_
 static void navigate_temp_to_start(const RouteConfig *config)
 {
     nav_go(config, ST_START, config->start_zone == 1 ? 2 : 8);
-    PID_car_move_distance(0, -NAV_WORLD_X_SIGN * 125, nav_heading_target, 40);
-    PID_car_move_distance(-NAV_WORLD_Y_SIGN * (config->start_zone == 1 ? -125 : 125), 0, nav_heading_target, 40);
+    nav_undo_node_trim();
+    nav_world_translate(nav_start_points[config->start_zone-1].x-nav_points[nav_current_node].x,
+                        nav_start_points[config->start_zone-1].y-nav_points[nav_current_node].y,40);
 }
 
 static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
@@ -897,74 +972,23 @@ static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
 	return 1;
 }
 
+static uint8_t raw_position_failed(void)
+{
+	uint8_t i;
+	/* Green also uses code 4; only the zero-coordinate packet means failure. */
+	if (Serial_RxPacket[8] != '4') return 0;
+	for (i = 0; i < 8; i ++)
+	{
+		if (Serial_RxPacket[i] != '0') return 0;
+	}
+	return 1;
+}
+
+#include "raw_height_grasp.h"
 static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
-	uint8_t command_align = (batch == 0) ? '2' : 'a';
-	uint8_t command_order = (batch == 0) ? '3' : '4';
-	uint8_t command_second = (batch == 0) ? '5' : 'b';
-	uint8_t command_third = (batch == 0) ? '6' : 'c';
-	uint8_t positions[3];
-	(void)plan;
+	return raw_height_collect(batch, plan, stats);
 
-	hmi_show_stats(stats, (batch == 0) ? "RAW B1" : "RAW B2");
-	move_all1(40.0f, 1000, 200, 0, 2000, 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
-	if (wait_serial_message(command_align, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
-	{
-		return 0;
-	}
-	if (Serial_RxPacket[8] == '4')
-	{
-		hmi_show_vision_state("RAW POS FAIL");
-		return 0;
-	}
-	hmi_show_vision_point("R");
-	transfer_position_wukuai(0x01, 70.0f, 0x00);
-	nav_camera_adjust(direct_x, direct_y, 40);
-	if (wait_serial_message(command_order, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
-	{
-		return 0;
-	}
-	positions[0] = Serial_RxPacket[0] - '0';
-	positions[1] = Serial_RxPacket[1] - '0';
-	positions[2] = Serial_RxPacket[2] - '0';
-	if ((positions[0] < 1) || (positions[0] > 3) ||
-		(positions[1] < 1) || (positions[1] > 3) ||
-		(positions[2] < 1) || (positions[2] > 3))
-	{
-		return 0;
-	}
-	snprintf(tjcstr, sizeof(tjcstr), "ORDER %u%u%u", (unsigned)positions[0],
-		(unsigned)positions[1], (unsigned)positions[2]);
-	hmi_set_text("t3", tjcstr);
-
-	set_wukuaipingtai_weizhi(1);
-	yuantai_na(positions[0]);
-	stats->grasp_ok ++;
-		hmi_show_stats(stats, 0);
-	set_wukuaipingtai_weizhi(2);
-	yuantai_na1(positions[1]);
-	if (wait_serial_message(command_second, SERIAL_MSG_VERIFY, VISION_TIMEOUT_MS) == 0)
-	{
-		return 0;
-	}
-	hmi_show_vision_state("TARGET STABLE");
-	yuantai_na2(positions[1]);
-	stats->grasp_ok ++;
-		hmi_show_stats(stats, 0);
-	set_wukuaipingtai_weizhi(3);
-	yuantai_na1(positions[2]);
-	if (wait_serial_message(command_third, SERIAL_MSG_VERIFY, VISION_TIMEOUT_MS) == 0)
-	{
-		return 0;
-	}
-	hmi_show_vision_state("TARGET STABLE");
-	yuantai_na2(positions[2]);
-	stats->grasp_ok ++;
-		hmi_show_stats(stats, 0);
-	set_wukuaipingtai_weizhi(1);
-	move_all1(-120.0f, 1000, 200, 0, 1000, 200, YAW_RAW_CENTER_ANGLE_DEG, 13);
-	set_zhuashou_kai();
-	return 1;
 }
 
 static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stack)
@@ -1070,11 +1094,52 @@ static void grip_close_and_wait(void)
 	delay_ms1(GRIP_CLOSE_SETTLE_MS);
 }
 
+/* Register diagnostics only: never change the PWM or GPIO configuration. */
+static const char *grip_pwm_readback(int selector)
+{
+	static char result[14];
+	uint32_t before;
+	uint8_t enabled,mode,af;
+	if(selector==1)
+		snprintf(result,sizeof(result),"S%04uN%05u",(unsigned int)TIM2->PSC,(unsigned int)TIM2->ARR);
+	else if(selector==2)
+	{
+		before=TIM2->CNT;delay_ms1(2);
+		snprintf(result,sizeof(result),"TICK%u",(unsigned int)(before!=TIM2->CNT));
+	}
+	else
+	{
+		enabled=(RCC->APB1ENR&RCC_APB1ENR_TIM2EN)&&
+		        (TIM2->CR1&TIM_CR1_CEN)&&(TIM2->CCER&TIM_CCER_CC2E);
+		mode=(uint8_t)((GPIOA->MODER>>2)&3);
+		af=(uint8_t)((GPIOA->AFR[0]>>4)&15);
+		snprintf(result,sizeof(result),"P%04uE%uM%uA%u",(unsigned int)TIM2->CCR2,
+		         (unsigned int)enabled,(unsigned int)mode,(unsigned int)af);
+	}
+	return result;
+}
+
+#if RAW_GRAB_DEBUG_MODE
+#include "raw_debug_alignment.h"
+#endif
+#if VISION_MECHANICAL_CALIBRATION_MODE || RAW_GRAB_DEBUG_MODE
+#include "vision_mechanical_calibration.h"
+#endif
+#if NAV_POINT_CALIBRATION_MODE
+#include "nav_point_calibration.h"
+#endif
+
 int main(void)
 {
 	robot_init_2026();
 	memset(&task_plan, 0, sizeof(task_plan));
 	memset(&match_stats, 0, sizeof(match_stats));
+
+#if VISION_MECHANICAL_CALIBRATION_MODE || RAW_GRAB_DEBUG_MODE
+    /* Dedicated calibration images enter the G-protocol loop immediately.
+     * Do not wait for route configuration, launch, QR scan or a raw-area stop. */
+    vision_mechanical_calibration_run();
+#endif
 
 #if IMU_CALIBRATION_MODE
 	/* 将车辆水平放置并保持静止，按下启动开关后开始一次性校准。 */
@@ -1124,7 +1189,9 @@ int main(void)
 	{
 		safe_stop(&match_stats, "CONFIG ERR");
 	}
-#if BASIC_MOTION_ONLY
+#if NAV_POINT_CALIBRATION_MODE
+    nav_point_calibration_run(&route_config); /* Dedicated parked/manual node routing loop. */
+#elif BASIC_MOTION_ONLY
 	hmi_show_stats(&match_stats, "MOTION TEST");
 	mypid.integral = 0;
 	WHT101_ANGLEZCali();
@@ -1146,6 +1213,7 @@ int main(void)
 
 	mypid.integral = 0;
 	WHT101_ANGLEZCali();
+	delay_ms1(1000); /* 独立等待IMU零偏写入和首批新角度数据，不能依赖转向动作耗时。 */
 
 	navigate_start_to_qr(&route_config);
 	hmi_show_stats(&match_stats, "SCAN QR");
@@ -1162,6 +1230,10 @@ int main(void)
 	hmi_show_task(&task_plan);
 
 	navigate_qr_to_raw(&route_config);
+#if RAW_GRAB_DEBUG_MODE
+	/* 正常进站位置作为实物标定起点；调试循环不自动移动车身。 */
+	vision_mechanical_calibration_run();
+#endif
 	if (collect_batch(0, &task_plan, &match_stats) == 0)
 	{
 		safe_stop(&match_stats, "RAW B1 ERR");
@@ -1853,8 +1925,9 @@ void transfer_position_wukuai(uint8_t task_choose,float distance,uint8_t color)
 	float bilichi = 0;
 	if(task_choose == 0x01){
 		bilichi = -0.0035f*(distance+80.0f) + 1.1967f;
-		x_origin = x_origin - 322;
-		y_origin = y_origin - 165;
+		bilichi *= 2464.0f/1080.0f; /* Full-sensor working pixels vs old crop. */
+		x_origin = x_origin - RAW_IMAGE_CENTER_U;
+		y_origin = y_origin - RAW_IMAGE_CENTER_V;
 	}else if(task_choose == 0x02){
 		bilichi = -0.0033f*(distance) + 1.1655f;
 		x_origin = x_origin - 314;
@@ -1885,7 +1958,7 @@ void transfer_position_wukuai(uint8_t task_choose,float distance,uint8_t color)
 				direct_x = direct_x + 2*distance_wukuai;
 		}
 	}
-	if(Serial_RxPacket[8] == 0x34){
+	if(raw_position_failed()){
 		direct_y = 5;direct_x = -5;
 	}
 }

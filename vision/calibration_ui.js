@@ -1,0 +1,87 @@
+// Shared TOKEN, post(), perform(), state and el() come from the main page.
+let frozenId=null,calibrationClick=null,targetPrediction=null;
+let predictionGeometry=null;
+const calNumber=id=>{const s=el(id).value.trim();if(!s||!Number.isFinite(Number(s)))throw Error('请填写有效数值');return Number(s)};
+const calibration=(operation,data={})=>post('/api/calibration',{operation,...data});
+const heightTemplate={corners_xy_mm:[[null,null],[null,null],[null,null],[null,null]],corners_uv:[[2,0],[637,0],[637,479],[2,479]],camera_x_mm:null,camera_y_mm:null,camera_height_mm:null,target_height_mm:null,pivot_x_mm:null,pivot_y_mm:null,reach_offset_mm:null,reach_per_push:null,yaw_center_deg:null,yaw_sign:null,lift_zero_height_mm:null,lift_per_mm:null,push_min_mm:-122,push_max_mm:65,yaw_min_deg:160,yaw_max_deg:200};
+const heightScalarFields={camera_x_mm:'heightCameraX',camera_y_mm:'heightCameraY',camera_height_mm:'heightCameraH',target_height_mm:'heightTargetH',pivot_x_mm:'heightPivotX',pivot_y_mm:'heightPivotY',reach_offset_mm:'heightReachOffset',reach_per_push:'heightReachPerPush',yaw_center_deg:'heightYawCenter',lift_zero_height_mm:'heightLiftZero',lift_per_mm:'heightLiftPerMm',push_min_mm:'heightPushMin',push_max_mm:'heightPushMax',yaw_min_deg:'heightYawMin',yaw_max_deg:'heightYawMax'};
+const heightCornerFields=[['heightTlX','heightTlY'],['heightTrX','heightTrY'],['heightBrX','heightBrY'],['heightBlX','heightBlY']];
+const heightPixelFields=[['heightTlU','heightTlV'],['heightTrU','heightTrV'],['heightBrU','heightBrV'],['heightBlU','heightBlV']];
+const heightValue=(id,label)=>{const s=el(id).value.trim();if(!s||!Number.isFinite(Number(s)))throw Error('请填写“'+label+'”');return Number(s)};
+let heightAutoConfig={};
+function heightToForm(config){
+  const c={...heightTemplate,...config};
+  heightAutoConfig={...config};
+  heightCornerFields.forEach((ids,i)=>ids.forEach((id,j)=>el(id).value=c.corners_xy_mm[i][j]??''));
+  heightPixelFields.forEach((ids,i)=>ids.forEach((id,j)=>el(id).value=c.corners_uv[i][j]));
+  for(const [key,id] of Object.entries(heightScalarFields))el(id).value=c[key]??'';
+  el('heightYawSign').value=String(c.yaw_sign??1);
+  el('heightConfig').value=JSON.stringify(c,null,2);
+}
+function heightFromForm(){
+  const labels=['左上','右上','右下','左下'];
+  const c={...heightTemplate,...heightAutoConfig};
+  c.corners_xy_mm=heightCornerFields.map((ids,i)=>ids.map((id,j)=>heightValue(id,labels[i]+' '+(j?'Y':'X'))));
+  c.corners_uv=heightPixelFields.map((ids,i)=>ids.map((id,j)=>heightValue(id,labels[i]+'像素 '+(j?'V':'U'))));
+  for(const [key,id] of Object.entries(heightScalarFields))c[key]=heightValue(id,el(id).parentElement.childNodes[0].textContent.trim());
+  c.yaw_sign=Number(el('heightYawSign').value);
+  el('heightConfig').value=JSON.stringify(c,null,2);
+  return c;
+}
+heightToForm(heightTemplate);
+let heightLoaded=false;
+el('captureFiducial').onclick=()=>perform(async()=>{const r=await calibration('fiducial_sample');calibrationText('fiducialLensResult',`已采集 ${r.samples} 张；本张识别 ${r.tags} 个标签（ID ${r.ids.join(', ')}）`) });
+el('fitFiducialLens').onclick=()=>perform(async()=>{const r=await calibration('fit_fiducial_lens');calibrationText('fiducialLensResult',`镜头标定完成：${r.sample_count} 张，RMS ${r.rms_px.toFixed(3)} px`) });
+el('fitFiducialGround').onclick=()=>perform(async()=>{const r=await calibration('fiducial_ground',{origin_x_mm:calNumber('fiducialOriginX'),origin_y_mm:calNumber('fiducialOriginY')});const draft={...heightTemplate,...heightAutoConfig};for(const [key,id] of Object.entries(heightScalarFields)){if(el(id).value.trim())draft[key]=Number(el(id).value)}draft.yaw_sign=Number(el('heightYawSign').value);heightToForm({...draft,...r});calibrationText('fiducialGroundResult',`识别ID ${r.detected_ids.join(', ')}；相机 X=${r.camera_x_mm.toFixed(1)} Y=${r.camera_y_mm.toFixed(1)} H=${r.camera_height_mm.toFixed(1)} mm；地面最大误差 ${r.metrics.ground_max_mm.toFixed(2)} mm。请继续填写物块高度和机械臂参数。`) });
+el('useCurrentArmPush').onclick=()=>{if(!state||state.push_mm===null||state.yaw_deg===null)return toast('先查询主控并执行机械臂准备位');el('armTargetPush').value=state.push_mm;el('armTargetYaw').value=state.yaw_deg};
+el('captureArmTarget').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击地面靶心');if(!state||!state.pose_ready)throw Error('先查询主控姿态；机械标定只采用主控回报值');const r=await calibration('arm_xy_sample',{...calibrationClick,frame_id:frozenId,push_mm:state.push_mm,yaw_deg:state.yaw_deg});calibrationText('armTargetResult',`已按主控姿态记录：推出 ${state.push_mm} mm、机械臂PWM角度 ${state.yaw_deg}°；靶点 X=${r.x_mm.toFixed(1)} Y=${r.y_mm.toFixed(1)} mm。`) });
+el('fitArmTargets').onclick=()=>perform(async()=>{const r=await calibration('fit_arm_xy');const draft={...heightTemplate,...heightAutoConfig};for(const [key,id] of Object.entries(heightScalarFields)){if(el(id).value.trim())draft[key]=Number(el(id).value)}heightToForm({...draft,...r});calibrationText('armTargetResult',`平面参数已拟合：XY最大误差 ${r.metrics.max_xy_mm.toFixed(2)} mm；结果已填入。`) });
+el('useCurrentLift').onclick=()=>{if(!state||state.lift_mm===null)return toast('网页当前升降坐标未知，请先查询并采用坐标');el('liftSampleSoftware').value=state.lift_mm};
+el('captureLiftSample').onclick=()=>perform(async()=>{const r=await calibration('lift_sample',{lift_mm:calNumber('liftSampleSoftware'),contact_height_mm:calNumber('liftSampleHeight')});calibrationText('liftSampleResult',`已记录：升降 ${r.lift_mm.toFixed(1)} mm，对应接触高度 ${r.contact_height_mm.toFixed(1)} mm。`) });
+el('fitLiftSamples').onclick=()=>perform(async()=>{const r=await calibration('fit_lift');const draft={...heightTemplate,...heightAutoConfig};for(const [key,id] of Object.entries(heightScalarFields)){if(el(id).value.trim())draft[key]=Number(el(id).value)}heightToForm({...draft,...r});calibrationText('liftSampleResult',`升降参数已拟合：零位高度 ${r.lift_zero_height_mm.toFixed(2)} mm，每下降1mm软件量 ${r.lift_per_mm.toFixed(4)}；结果已填入。`) });
+el('clearArmSamples').onclick=()=>perform(async()=>{if(!window.confirm('清空全部平面与升降机械样本？'))return;await calibration('clear_arm_samples');calibrationText('armTargetResult','机械平面样本已清空。');calibrationText('liftSampleResult','升降样本已清空。')});
+el('saveHeightConfig').onclick=()=>perform(async()=>{await calibration('height_grasp',{config:heightFromForm()});calibrationText('heightResult','已保存。先用冻结画面验证多个位置，再导出配置编译烧录。')});
+el('loadHeightJson').onclick=()=>perform(async()=>{const config=JSON.parse(el('heightConfig').value);heightToForm(config);toast('JSON 已载入表单，检查后点击“保存标定”。')});
+el('heightPredict').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结原始画面并点击目标');const r=await calibration('height_predict',{...calibrationClick,frame_id:frozenId});calibrationText('heightResult',`车身坐标 X=${r.x_mm.toFixed(2)}, Y=${r.y_mm.toFixed(2)} mm；推出=${r.push_mm.toFixed(2)} mm；实际旋转=${r.yaw_deg.toFixed(2)}°；下降=${r.lift_mm.toFixed(2)} mm`) });
+function calibrationText(id,text){el(id).textContent=text}
+async function refreshCalibration(){
+  if(!state)return;
+  const c=state.calibration;if(!c)return;
+  if(!heightLoaded&&c.height_grasp){heightToForm(c.height_grasp);heightLoaded=true}
+  if(c.fiducial_samples!==undefined&&!c.lens)calibrationText('fiducialLensResult',`已采集 ${c.fiducial_samples}/12 张标签板`);
+  if(c.arm_xy_fit)calibrationText('armTargetResult',`已有 ${c.arm_xy_samples.length} 个对准点；XY最大误差 ${c.arm_xy_fit.metrics.max_xy_mm.toFixed(2)} mm`);
+  else if(c.arm_xy_samples&&c.arm_xy_samples.length)calibrationText('armTargetResult',`已记录 ${c.arm_xy_samples.length}/6 个夹爪对准点`);
+  if(c.lift_fit)calibrationText('liftSampleResult',`已有 ${c.lift_samples.length} 个接触高度；最大误差 ${c.lift_fit.metrics.max_z_mm.toFixed(2)} mm`);
+  else if(c.lift_samples&&c.lift_samples.length)calibrationText('liftSampleResult',`已记录 ${c.lift_samples.length}/2 个升降接触样本`);
+  calibrationText('rawAlignmentState',state.version==='RAW GRAB V6'?'独立机械臂标定：无需跑图或解锁；'+(state.pose_ready?'准备位已建立':'点击“转到夹取准备位”建立坐标基准'):'原料对齐状态：'+(state.raw_alignment||'尚未查询或旧固件不支持'));
+  const v6=state.version==='RAW GRAB V6';el('legacyUnlockCheck').style.display=v6?'none':'';el('rawUnlock').style.display=v6?'none':'';el('adoptBox').style.display=v6?'none':'';
+  el('pwmQuery').disabled=state.busy;
+  calibrationText('pwmState',state.claw_pwm?'夹爪PWM：'+state.claw_pwm.join(' / ')+'；P=比较脉宽，E=使能，M=引脚模式，A=复用；S=分频，N=周期，TICK=计数器变化':'尚未读取；需要本次RAW GRAB V4固件。读取寄存器不能代替测量实际信号线。');
+  const geometry=JSON.stringify([c.plane,c.mechanical,c.origin_x_mm,c.origin_y_mm,c.height_mm,c.reference_confirmed]);
+  if(predictionGeometry!==null&&geometry!==predictionGeometry){targetPrediction=null;el('fillPrediction').disabled=true;calibrationText('targetResult','标定参数已变化，请重新计算目标。')}
+  predictionGeometry=geometry;
+  calibrationText('pointRows',c.points.map(p=>`${p.id}  U=${p.u} V=${p.v}  (${p.x_mm},${p.y_mm}) ${p.role==='train'?'拟合':'验证'}`).join('\n')||'尚未采样');
+  calibrationText('planeResult',c.plane?`平面验证：RMS ${c.plane.metrics.check.rms_mm.toFixed(2)} mm，最大 ${c.plane.metrics.check.max_mm.toFixed(2)} mm`:'尚未建立合格的平面映射');
+  calibrationText('mechanicalRows',c.mechanical_points.map(p=>`推出 ${p.push_mm} mm → 轮边距离 ${p.distance_mm} mm (${p.role==='train'?'拟合':'验证'})`).join('\n')||'尚未采样');
+  calibrationText('mechanicalResult',c.mechanical?`轮边距离 = ${c.mechanical.scale.toFixed(4)} × 名义推出 + ${c.mechanical.offset_mm.toFixed(2)} mm；验证最大误差 ${c.mechanical.max_check_error_mm.toFixed(2)} mm`:'尚未建立合格的机械映射');
+  calibrationText('lensResult',`本次样本 ${c.lens_samples}/25；${c.lens?`已保存内参，RMS ${c.lens.rms_px.toFixed(3)} px (${c.lens.sample_count}张)`:'尚未标定'}；网页去畸变${c.undistort?'开启':'关闭'}`);
+  el('undistort').checked=c.undistort;
+  document.querySelectorAll('.calibrationAction').forEach(b=>b.disabled=state.busy);
+  if(frozenId&&window.lastCalMode!==undefined&&window.lastCalMode!==c.undistort){invalidateFreeze()}
+  window.lastCalMode=c.undistort;
+}
+function invalidateFreeze(){frozenId=null;calibrationClick=null;targetPrediction=null;el('calibrationImage').removeAttribute('src');el('calibrationImage').style.display='none';el('fillPrediction').disabled=true}
+for(let n=1;n<=15;n++) {const o=document.createElement('option');o.value=n;o.textContent=`P${String(n).padStart(2,'0')} (${((n-1)%5)*40},${Math.floor((n-1)/5)*40}) ${n<=10?'拟合':'验证'}`;el('pointIndex').append(o)}
+el('freezeFrame').onclick=()=>perform(async()=>{const r=await calibration('freeze');frozenId=r.frame_id;calibrationClick=null;targetPrediction=null;el('fillPrediction').disabled=true;el('calibrationImage').src='/snapshot.jpg?t='+Date.now();el('calibrationImage').style.display='block';calibrationText('calibrationSelected','点击冻结图上的黑点中心或目标圆心。')});
+el('calibrationImage').onclick=e=>{const r=e.target.getBoundingClientRect();calibrationClick={u:Math.min(639,Math.max(0,Math.round((e.clientX-r.left)*640/r.width))),v:Math.min(479,Math.max(0,Math.round((e.clientY-r.top)*480/r.height)))};targetPrediction=null;el('fillPrediction').disabled=true;calibrationText('calibrationSelected',`选中 U=${calibrationClick.u}，V=${calibrationClick.v}`)};
+el('recordPoint').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击黑点');await calibration('point',{index:Number(el('pointIndex').value),...calibrationClick,frame_id:frozenId});el('pointIndex').value=Math.min(15,Number(el('pointIndex').value)+1)});
+for(const [id,op] of [['fitPlane','fit_plane'],['clearPlane','clear_points'],['fitMechanical','fit_mechanical'],['clearMechanical','clear_mechanical'],['captureLens','lens_sample'],['fitLens','fit_lens'],['clearLens','clear_lens']])el(id).onclick=()=>perform(async()=>{if(op.startsWith('clear_')&&!window.confirm('清空对应采样和结果？'))return;await calibration(op);if(op==='fit_lens'||op==='clear_lens')invalidateFreeze()});
+el('saveReference').onclick=()=>perform(()=>calibration('reference',{origin_x_mm:calNumber('boardOriginX'),origin_y_mm:calNumber('boardOriginY'),height_mm:calNumber('planeHeight')}));
+el('recordMechanical').onclick=()=>perform(()=>calibration('mechanical_point',{push_mm:calNumber('samplePush'),distance_mm:calNumber('sampleDistance'),role:el('mechanicalRole').value}));
+el('useCurrentPush').onclick=()=>{if(state.push_mm===null)return toast('当前名义推出位置未知');el('samplePush').value=state.push_mm};
+el('undistort').onchange=()=>perform(async()=>{if(!window.confirm('切换图像坐标会清空平面点和映射，需要重新采样。继续？'))return;await calibration('undistort',{enabled:el('undistort').checked});invalidateFreeze()});
+el('rawUnlock').onclick=()=>{if(!el('rawManualConfirmed').checked)return toast('先现场确认并勾选手动标定说明');action('raw_unlock',1)};
+el('predictTarget').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结并点击目标');targetPrediction=await calibration('predict',{...calibrationClick,frame_id:frozenId});const p=targetPrediction;calibrationText('targetResult',`板面 X=${p.board_x_mm.toFixed(2)} Y=${p.board_y_mm.toFixed(2)} mm；车身左右偏移=${p.lateral_mm.toFixed(2)} mm；轮边距离=${p.wheel_distance_mm.toFixed(2)} mm；名义推出=${p.push_mm===null?'需先标机械':p.push_mm.toFixed(2)+' mm'}。${p.within_mechanical_samples?'在机械实测范围内':'不在机械实测范围内，请补测'}`);el('fillPrediction').disabled=p.push_mm===null||!p.within_mechanical_samples||Math.abs(p.lateral_mm)>3});
+el('fillPrediction').onclick=()=>{if(!targetPrediction||!targetPrediction.within_mechanical_samples||Math.abs(targetPrediction.lateral_mm)>3)return toast('目标未在中线上或不在实测范围内');el('pushTarget').value=Math.round(targetPrediction.push_mm);toast('已填入前推目标，尚未移动。核对后在机构区执行。')};
+let referenceLoaded=false;
+setInterval(()=>{refreshCalibration();if(state&&state.calibration&&!referenceLoaded){const c=state.calibration;el('boardOriginX').value=c.origin_x_mm;el('boardOriginY').value=c.origin_y_mm;el('planeHeight').value=c.height_mm;referenceLoaded=true}},1000);

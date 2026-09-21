@@ -10,6 +10,7 @@ void change_SNA1(int a,int speed);
 void car_move(int v_x,int v_y,int w);
 double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel);
 double pingtui_control(float target_pos, uint16_t speed, uint8_t accel);
+double shengjiang_move_delay(float quanshu, uint16_t a, uint16_t speed);
 void pingtui_reset(void);
 void car_move_distance_x(float x);
 void car_move_distance_y(float y);

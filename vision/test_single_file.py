@@ -26,7 +26,7 @@ class SingleFileTests(unittest.TestCase):
         capture.read.return_value = (True, object())
         recognizer = Mock()
         recognizer.recognize.side_effect = [
-            {'value': '111+123+111+231'}, {'value': '156+123+516+231'}]
+            {'value': '111+123+111+231'}, None, {'value': '156+123+516+231'}]
         scope.update(cv2=SimpleNamespace(VideoCapture=Mock(return_value=capture), error=RuntimeError),
                      Recognizer=Mock(return_value=recognizer), crop_roi=lambda f, roi: f,
                      open_camera=Mock(return_value=capture))
@@ -41,6 +41,62 @@ class SingleFileTests(unittest.TestCase):
         scope['archive_result'] = archive
         self.assertTrue(scope['run_erweima']())
         self.assertEqual(port.write.call_count, 1)
+
+    def test_task_accepts_qr_or_barcode_and_rejects_invalid_data(self):
+        import time
+        import re
+        from unittest.mock import Mock
+        folder = Path(__file__).resolve().parent
+        for filename in ('SWUST2026.py', 'recognition.py'):
+            tree = ast.parse((folder/filename).read_text(encoding='utf-8'))
+            names = {'RecognitionError', 'StableResult', 'task_valid', 'scan_camera'}
+            nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+            for source_kind in ('qr', 'barcode'):
+                with self.subTest(file=filename, source=source_kind):
+                    capture = Mock()
+                    capture.isOpened.return_value = True
+                    capture.read.return_value = (True, object())
+                    recognizer = Mock()
+                    valid = {'value': '156+123+516+231', 'kind': source_kind}
+                    results = [{'value': 'invalid'}, {'value': '111+123+111+231'}]
+                    results += [valid] if source_kind == 'qr' else [None, valid]
+                    recognizer.recognize.side_effect = results
+                    scope = dict(time=time, re=re, KINDS={'K': 'qr'},
+                                 open_camera=Mock(return_value=capture), Recognizer=Mock(return_value=recognizer),
+                                 crop_roi=lambda frame, roi: frame)
+                    exec(compile(ast.Module(body=nodes, type_ignores=[]), '<vision>', 'exec'), scope)
+                    found, _ = scope['scan_camera']('K', task_only=True)
+                    self.assertEqual(found, valid)
+                    self.assertEqual(capture.read.call_count, 2)
+                    self.assertEqual([c.args[1] for c in recognizer.recognize.call_args_list],
+                                     ['qr', 'barcode', 'qr'] + ([] if source_kind == 'qr' else ['barcode']))
+                    capture.release.assert_called_once()
+
+    def test_barcode_immediate_and_ocr_requires_consistency(self):
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        folder = Path(__file__).resolve().parent
+        for filename in ('SWUST2026.py', 'recognition.py'):
+            tree = ast.parse((folder/filename).read_text(encoding='utf-8'))
+            names = {'RecognitionError', 'StableResult', 'scan_camera'}
+            nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+            for command in ('B', 'D', 'T'):
+                with self.subTest(file=filename, command=command):
+                    capture = Mock()
+                    capture.isOpened.return_value = True
+                    capture.read.return_value = (True, object())
+                    recognizer = Mock()
+                    values = ['A'] if command == 'B' else ['A', None, 'B', 'C', 'B', 'B']
+                    recognizer.recognize.side_effect = [None if v is None else {'value': v} for v in values]
+                    scope = dict(time=time, KINDS={'B': 'barcode', 'D': 'digits', 'T': 'text'},
+                                 open_camera=Mock(return_value=capture), Recognizer=Mock(return_value=recognizer),
+                                 crop_roi=lambda frame, roi: frame)
+                    exec(compile(ast.Module(body=nodes, type_ignores=[]), '<vision>', 'exec'), scope)
+                    found, _ = scope['scan_camera'](command)
+                    self.assertEqual(found['value'], values[-1])
+                    self.assertEqual(capture.read.call_count, len(values))
+                    capture.release.assert_called_once()
 
     def test_embedded_recognizers_match_test_library(self):
         folder = Path(__file__).resolve().parent
@@ -104,6 +160,7 @@ class Capture:
     reads = 0
     released = False
     def isOpened(self): return True
+    def set(self, *args): return True
     def read(self):
         self.reads += 1
         return True, frame

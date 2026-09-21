@@ -9,7 +9,7 @@ import sys
 from build_panel import serialize_utf8, verify_utf8_payload, panel_simulator
 
 CAL_GLOBALS = ('calview calpending calseq calack calaction calgroup calcolor calstate '
-               'calerror calquality calcover calresult calh cals calv calreset').split()
+               'calerror calquality calcover calresult calh cals calv calreset jetconfirm').split()
 
 
 def branch(condition, body):
@@ -84,7 +84,8 @@ def build(source, output, toolchain):
 
     entry_button = widget('b30', 'b', (204, 0, 112, 20), '颜色标定', blue)
     normal.append('b30')
-    widget('t13', 't', (4, 0, 312, 20), '颜色标定', bg)
+    widget('t13', 't', (4, 0, 188, 20), '颜色标定', bg)
+    reboot = widget('b52', 'b', (196, 0, 120, 20), '重启Jetson', blue)
     group_buttons = [widget('b31', 'b', (4, 24, 154, 24), '物料'),
                      widget('b32', 'b', (162, 24, 154, 24), '色环')]
     colors = ('红1', '黄2', '蓝3', '绿4', '黑5', '浅蓝6')
@@ -100,7 +101,7 @@ def build(source, output, toolchain):
     reset = widget('b46', 'b', (238, 210, 78, 26), '恢复默认')
     helpers = {i: widget('b'+str(i), 'b', (0, 0, 2, 2), '', bg, hidden=True) for i in range(47, 52)}
     overlay = [r['name'] for r in records if r['name'] != 'b30' and not r['hidden']]
-    controls = ['b'+str(i) for i in range(31, 47)]
+    controls = ['b'+str(i) for i in range(31, 47)]+['b52']
     root.set_event('codesload-', event_lines(root, 'codesload-') +
                    [name+'=0' for name in CAL_GLOBALS]+['calgroup=1', 'calcolor=1'])
     root.set_event('codesloadend-', event_lines(root, 'codesloadend-')+
@@ -114,7 +115,7 @@ def build(source, output, toolchain):
 
     entry_button.set_event('codesup-', branch('runlock==0', branch('calview==0', [
         'calview=1', 'calgroup=1', 'calcolor=1', 'calh=0', 'cals=0', 'calv=0',
-        'calpending=0', 'cfgok=0', 'cfgprobe=0', 'ackpath=0',
+        'calpending=0', 'jetconfirm=0', 'b52.txt="重启Jetson"', 'cfgok=0', 'cfgprobe=0', 'ackpath=0',
         *['vis '+name+',0' for name in normal], *['vis '+name+',1' for name in overlay],
         't15.txt="准备中"', 'b43.txt="H±3"', 'b44.txt="S±15"', 'b45.txt="V±20"',
         'calaction=1', 'click b49,1', 'click b48,1'])))
@@ -134,6 +135,25 @@ def build(source, output, toolchain):
     reset.set_event('codesup-', branch('calpending==0', [
         'sys2=calreset', *branch('sys2==0', ['calreset=1', 'b46.txt="再次点击"']),
         *branch('sys2==1', ['calaction=6', 'click b48,1'])]))
+    # Dedicated maintenance packet; never reuse the legacy program restart r.
+    reboot.set_event('codesup-', branch('runlock==0', branch('calpending==0', [
+        'sys2=jetconfirm',
+        *branch('sys2==0', ['jetconfirm=1', 'b52.txt="再次确认"',
+                              't15.txt="未保存标定会丢失"']),
+        *branch('sys2==1', ['jetconfirm=0', 'cfgok=0', 'cfgprobe=0', 'ackpath=0',
+            'calseq=calseq+1', 'calseq=calseq&65535', 'tsw b52,0',
+            'b52.txt="正在重启"', 't15.txt="等待Jetson重新启动"',
+            'sys2=167', 'sys2=sys2^4', 'sys2=sys2^5', 'sys2=sys2^calseq',
+            'calstate=calseq/256', 'sys2=sys2^calstate', 'sys2=sys2^1',
+            'sys2=sys2^calgroup', 'sys2=sys2&255', 'printh A7 04 05',
+            'prints calseq,2', 'printh 01 00', 'prints calgroup,1',
+            'printh 00 00 00 00', 'prints sys2,1', 'printh 7A'])])))
+    # Other operations cancel the armed confirmation, so unrelated later taps
+    # cannot unexpectedly reboot the device.
+    for block in page.blocks:
+        if block.objname in ['b'+str(i) for i in range(31, 47)]:
+            block.set_event('codesup-', ['jetconfirm=0', 'b52.txt="重启Jetson"']+
+                            event_lines(block, 'codesup-'))
     # Kind 4 uses the same checked 14-byte envelope as route selection.
     transmit = ['calpending=1', 'calreset=0', 'b46.txt="恢复默认"',
                 'calseq=calseq+1', 'calseq=calseq&65535',
@@ -151,7 +171,7 @@ def build(source, output, toolchain):
     for i in range(1, 7):
         paint += ['b'+str(i+32)+'.bco=8454']+branch('calcolor=='+str(i), ['b'+str(i+32)+'.bco=1183'])
     helpers[49].set_event('codesdown-', paint)
-    exit_view = ['calview=0', 'runlock=0', 'calpending=0',
+    exit_view = ['calview=0', 'runlock=0', 'calpending=0', 'jetconfirm=0', 'tsw b52,1',
                  *['vis '+name+',0' for name in overlay], *['vis '+name+',1' for name in normal],
                  *['tsw b'+str(i)+',1' for i in range(25)], 'tsw b30,1',
                  'click b27,1', 'click b28,1']
@@ -196,7 +216,9 @@ def build(source, output, toolchain):
     buffer_bytes = sum(max(1, capacity+1) for capacity in capacities.values())
     buffer_savings = 96*len(capacities)-buffer_bytes
     # Relative estimate anchored to the user's official compiler report.
-    estimated_total_ram = 124+3896-buffer_savings
+    # The reported overflow had 26 calibration controls, before b52 and the
+    # extra global. Include their added buffers and a 64-byte object reserve.
+    estimated_total_ram = 124+3896-96*(len(capacities)-1)+buffer_bytes+4+64
     assert estimated_total_ram <= 3584-256, 'Insufficient screen RAM headroom'
     patched = refresh_page_safe_header(serialize_utf8(page))
     verify_utf8_payload(patched, page)

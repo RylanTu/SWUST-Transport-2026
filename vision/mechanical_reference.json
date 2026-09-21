@@ -1,0 +1,67 @@
+{
+  "reference_source": "user_confirmed_wheel_edge_reference",
+  "yaw_output_deg": 180,
+  "midline": "user_confirmed_current_mechanical_midline",
+  "reference_push_mm": 40,
+  "reference_wheel_edge_reach_mm": 70,
+  "reach_mm_per_push_mm": 1.0,
+  "scale_source": "existing_nominal_motor_scale_assumed_by_user",
+  "formula": "push_mm = 40 + (wheel_edge_reach_mm - 70)",
+  "target_wheel_edge_reach_mm": 150,
+  "target_push_mm": 120,
+  "motor_pulses_per_mm": 25.465,
+  "physical_scale_independently_measured": false,
+  "applied_to_production_motion": false,
+  "production_push_max_mm": 65,
+  "last_test_state": {
+    "firmware": "CAL PUSH V4",
+    "P_acknowledged": true,
+    "relative_offset_after_B_mm": 5,
+    "physical_absolute_push_mm": null,
+    "note": "After user reported possible connection problem, F+5 explicitly sent and acknowledged DONE. Held open at upper position; waiting for user to confirm actual motor movement. Absolute reach remains unknown.",
+    "nominal_target_push_mm": null,
+    "alignment_verified": false,
+    "camera_view": "not_captured_per_user_request",
+    "last_confirmed_lift_command_mm": 0,
+    "claw_close_acknowledged": false,
+    "user_observation": "No forward push"
+  },
+  "image_midline": {
+    "working_size": [
+      640,
+      480
+    ],
+    "capture_size": [
+      3264,
+      2464
+    ],
+    "crop": "full sensor uniformly fit640x480; 2px side padding",
+    "center_u": 341.5,
+    "observed_circle": [
+      341.5,
+      202.5
+    ],
+    "forward_target_v": 207,
+    "forward_target_status": "converted_legacy_target_user_to_calibrate",
+    "source_image": "live_full_sensor_preview_24_circle_samples_u_range2px",
+    "camera_roll_calibrated": false
+  },
+  "debug_mode": {
+    "firmware": "RAW GRAB V3",
+    "route": "normal start, QR scan, first raw station, closed-loop visual alignment, pause vision, wait for debug commands",
+    "ready_push_mm": 40,
+    "commands": {
+      "U": "nominal push target, lift must be0",
+      "T": "lower to configured height then close at current push position"
+    },
+    "new_firmware_flashed": false,
+    "automatic_alignment": true,
+    "vision_auto_pause": true,
+    "alignment_targets": [
+      365,
+      165
+    ],
+    "alignment_default_scale_mm_per_px": 0.6717,
+    "alignment_physical_validation": false
+  }
+}

@@ -111,6 +111,7 @@ class RecognitionTests(unittest.TestCase):
         class Capture:
             released = False
             def isOpened(self): return True
+            def set(self, *args): return True
             def release(self): self.released = True
         cap = Capture()
         with patch('cv2.VideoCapture', return_value=cap):

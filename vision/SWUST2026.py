@@ -1,6 +1,7 @@
 """Single-file Jetson production vision service; no preview or GUI dependency."""
 import os
 import sys
+import subprocess
 import serial
 import cv2
 import numpy as np
@@ -46,6 +47,10 @@ class ColorCalibration:
             try:
                 data = json.loads(self.path.read_text(encoding='utf-8'))
                 self.validate(data)
+                # Upgrade the previous unmodified material-red preset; keep custom bands.
+                legacy_red=json.loads(json.dumps(COLORS['1']))
+                if data['groups']['material']['ranges']['1']==legacy_red:
+                    data['groups']['material']['ranges']['1']=self.defaults()['groups']['material']['ranges']['1']
                 self.saved = data
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self.load_error = str(exc)
@@ -58,8 +63,11 @@ class ColorCalibration:
 
     @staticmethod
     def defaults():
-        return json.loads(json.dumps({'version': 1, 'groups': {
+        data=json.loads(json.dumps({'version': 1, 'groups': {
             group: {'ranges': COLORS, 'controls': {}} for group in ('material', 'ring')}}))
+        # Actual reflective red face can be magenta under the installed camera/light.
+        data['groups']['material']['ranges']['1'][1][0]=[140,25,25]
+        return data
 
     @staticmethod
     def validate(data):
@@ -252,6 +260,90 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
+def material_top_circles(frame, expected_radius=36, allow_black=False):
+    """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
+    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
+    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=25,minRadius=18,maxRadius=65)
+    if circles is None:return []
+    edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    angles=np.linspace(0,2*np.pi,72,endpoint=False)
+    masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
+    rows=[]
+    for u,v,r in circles[0]:
+        # Evaluate the whole perimeter, rather than a short arc on the side wall.
+        xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
+        ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
+        inside=(xs>=0)&(xs<gray.shape[1])&(ys>=0)&(ys<gray.shape[0])
+        if np.mean(inside)<.9:continue
+        support=float(np.mean(edge_distance[ys[inside],xs[inside]]<2.5))
+        quality=support-(2*abs(float(r)-expected_radius)/expected_radius if expected_radius else 0)
+        if quality<.35:continue
+        face=np.zeros(gray.shape,np.uint8)
+        cv2.circle(face,(round(float(u)),round(float(v))),round(float(r)*.85),255,-1)
+        area=max(1,cv2.countNonZero(face))
+        scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in masks.items()}
+        ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
+        code=ranked[0];coverage=scores[code]
+        # A black circle may be part of the claw/wheel; opt in only after calibration.
+        if code=='5' and not allow_black:continue
+        # Reflection/shading can leave much of a real face outside saved S/V bands.
+        # Require enough colour evidence and a dominant winner among that evidence.
+        evidence=sum(scores[item] for item in ranked)
+        if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
+        moments=cv2.moments(cv2.bitwise_and(masks[code],face))
+        cu,cv=moments['m10']/moments['m00'],moments['m01']/moments['m00']
+        if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
+        # Red side walls/shadow bases are darker than their surrounding ring.
+        if code=='1':
+            ring=np.zeros(gray.shape,np.uint8)
+            cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.16),255,-1)
+            cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.02),0,-1)
+            if not np.any(ring) or np.median(hsv[:,:,2][face>0])<=np.percentile(hsv[:,:,2][ring>0],25)+5:continue
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
+    coloured=[row for row in rows if row['color']!='5']
+    rows=[row for row in rows if row['color']!='5' or not any(
+        (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
+        for other in coloured)]
+    # One physical top can produce several nearby Hough centres; choose its best perimeter.
+    selected=[]
+    for row in sorted(rows,key=lambda row:row['quality'],reverse=True):
+        if any(row['color']==other['color'] and
+            (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (min(row['r'],other['r'])*.75)**2
+            for other in selected):continue
+        selected.append(row)
+    rows=selected
+    if expected_radius:
+        rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
+    return sorted(rows,key=lambda row:row['v'])
+
+
+def working_frame(frame, size=(640, 480)):
+    """Centre-crop before uniform resizing; never stretch 16:9 into 4:3.
+
+    Legacy position packets/ROIs use this working coordinate system. Camera
+    capture and code recognition retain the original high-resolution frame.
+    """
+    height, width = frame.shape[:2]
+    out_w, out_h = size
+    if (height,width)==(2464,3264):
+        # Full IMX219 sensor: preserve every edge and uniform geometry.
+        scale=min(out_w/width,out_h/height)
+        rw,rh=round(width*scale),round(height*scale)
+        resized=cv2.resize(frame,(rw,rh),interpolation=cv2.INTER_AREA)
+        left,top=(out_w-rw)//2,(out_h-rh)//2
+        return cv2.copyMakeBorder(resized,top,out_h-rh-top,left,out_w-rw-left,cv2.BORDER_CONSTANT)
+    if width * out_h > height * out_w:
+        crop_w = height * out_w // out_h
+        left = (width-crop_w)//2
+        frame = frame[:, left:left+crop_w]
+    elif width * out_h < height * out_w:
+        crop_h = width * out_h // out_w
+        top = (height-crop_h)//2
+        frame = frame[top:top+crop_h]
+    return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+
 def open_camera(camera, backend=None, group='material', draft=False, size=(640, 480)):
     if group is not None:
         camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
@@ -259,21 +351,34 @@ def open_camera(camera, backend=None, group='material', draft=False, size=(640, 
     # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
     if isinstance(camera, str) and camera.startswith('csi:'):
         sensor = int(camera.split(':', 1)[1])
-        width, height = size
+        # Full sensor mode preserves the material station's complete view.
+        width, height = (3264, 2464)
         flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
         if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
             raise RecognitionError('CSI CONFIG ERROR')
         camera = (
-            'nvarguscamerasrc sensor-id=%d ! '
-            'video/x-raw(memory:NVMM), format=(string)NV12, framerate=(fraction)30/1 ! '
+            'nvarguscamerasrc sensor-id=%d sensor-mode=0 exposurecompensation=%g ! '
+            'video/x-raw(memory:NVMM), width=(int)3264, height=(int)2464, '
+            'format=(string)NV12, framerate=(fraction)21/1 ! '
             'nvvidconv flip-method=%d ! '
             'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
             'videoconvert ! video/x-raw, format=(string)BGR ! '
             'appsink max-buffers=1 drop=true sync=false'
-        ) % (sensor, flip, width, height)
+        ) % (sensor, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')), flip, width, height)
+        backend = cv2.CAP_GSTREAMER
+    elif os.name == 'posix' and (isinstance(camera, int) or
+            isinstance(camera, str) and camera.startswith('/dev/video')):
+        node = '/dev/video%d' % camera if isinstance(camera, int) else camera
+        camera = ('v4l2src device=%s ! image/jpeg, width=(int)1920, height=(int)1080 ! '
+                  'jpegdec ! videoconvert ! video/x-raw, format=(string)BGR ! '
+                  'appsink max-buffers=1 drop=true sync=false') % json.dumps(node)
         backend = cv2.CAP_GSTREAMER
     capture = cv2.VideoCapture(camera) if backend is None else cv2.VideoCapture(camera, backend)
     try:
+        if os.name != 'posix' and backend != cv2.CAP_GSTREAMER:
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
         apply_camera_controls(capture, group, draft)
         return capture
     except Exception:
@@ -338,17 +443,35 @@ def barcode_views(gray):
     return views
 
 
-def read_codes(frame, kind):
+def read_codes(frame, kind, first_valid_task=False):
     values = set()
+    if first_valid_task:
+        # ZBar is much cheaper than running every OpenCV QR path on 1080p.
+        try:
+            from pyzbar.pyzbar import decode
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            for obj in decode(gray):
+                if (obj.type == 'QRCODE') == (kind == 'qr'):
+                    value = obj.data.decode('utf-8', errors='replace').strip()
+                    if task_valid(value):
+                        return result(kind, value)
+        except (ImportError, OSError):
+            pass
     if kind == 'qr':
         detector = cv2.QRCodeDetector()
         value, _, _ = detector.detectAndDecode(frame)
         if value:
             values.add(value.strip())
+            if first_valid_task and task_valid(value.strip()):
+                return result(kind, value.strip())
         if hasattr(detector, 'detectAndDecodeMulti'):
             ok, decoded, _, _ = detector.detectAndDecodeMulti(frame)
             if ok:
                 values.update(v.strip() for v in decoded if v.strip())
+                if first_valid_task:
+                    for value in decoded:
+                        if task_valid(value.strip()):
+                            return result(kind, value.strip())
     try:
         from pyzbar.pyzbar import decode
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -362,6 +485,20 @@ def read_codes(frame, kind):
                             values.add(value)
                     except UnicodeDecodeError:
                         continue
+        if kind == 'barcode' and not values:
+            # Fall back only after the untouched gray views fail. Never erode bars.
+            enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+            _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            for view in (enhanced, binary):
+                view = cv2.copyMakeBorder(view, 16, 16, 32, 32, cv2.BORDER_CONSTANT, value=255)
+                for obj in decode(view):
+                    if obj.type != 'QRCODE':
+                        try:
+                            value = obj.data.decode('utf-8').strip()
+                            if value:
+                                values.add(value)
+                        except UnicodeDecodeError:
+                            continue
     except (ImportError, OSError):
         if kind == 'barcode':
             raise RecognitionError('ZBAR MISSING')
@@ -430,11 +567,21 @@ def read_text(frame, kind, language='eng+chi_sim'):
         if kind == 'digits':
             config += ' -c tessedit_char_whitelist=0123456789'
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        # Avoid enlarging a full 1080p frame to 4K for every OCR subprocess.
+        scale = min(2.0, 1280.0 / gray.shape[1], 480.0 / gray.shape[0])
+        if abs(scale - 1.0) > .01:
+            gray = cv2.resize(gray, None, fx=scale, fy=scale,
+                              interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+        gray = cv2.copyMakeBorder(gray, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        os.environ.setdefault('OMP_THREAD_LIMIT', '1')
         data = pytesseract.image_to_data(gray, lang='eng' if kind == 'digits' else language,
                                        config=config, output_type=pytesseract.Output.DICT, timeout=3)
-    except (ImportError, OSError, RuntimeError) as exc:
-        raise RecognitionError('OCR UNAVAILABLE') from exc
+    except RuntimeError as exc:
+        if 'timeout' in str(exc).lower():
+            return None  # A slow sample must not abort the entire live test.
+        raise RecognitionError('OCR ERROR: ' + str(exc)) from exc
+    except (ImportError, OSError) as exc:
+        raise RecognitionError('OCR UNAVAILABLE: ' + str(exc)) from exc
     words, scores = [], []
     for text, confidence in zip(data['text'], data['conf']):
         if text.strip():
@@ -497,7 +644,7 @@ class Recognizer:
 
     def recognize(self, frame, kind):
         if kind in ('qr', 'barcode'):
-            return read_codes(frame, kind)
+            return read_codes(frame, kind, getattr(self, 'task_only', False))
         if kind == 'shape':
             return read_shape(frame)
         if kind == 'color':
@@ -512,15 +659,20 @@ class Recognizer:
 
 
 def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
-                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None):
+                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None,
+                on_result=None, capture=None):
     kind = 'qr' if task_only else KINDS[command]
-    capture = open_camera(camera, group='material' if kind == 'color' else None)
+    owns_capture = capture is None
+    if owns_capture:
+        capture = open_camera(camera, group='material' if kind == 'color' else None)
     if not capture.isOpened():
-        capture.release()
+        if owns_capture:
+            capture.release()
         raise RecognitionError('CAMERA ERROR')
     recognizer = Recognizer(model_config, language)
-    # A valid competition task QR can be acted on immediately.
-    stable = StableResult(1 if task_only else 3)
+    recognizer.task_only = task_only
+    # Valid tasks/barcodes return immediately; OCR needs two matching samples.
+    stable = StableResult(1 if task_only or kind == 'barcode' else (2 if kind in ('digits', 'text') else 3))
     deadline = time.monotonic()+timeout if timeout is not None else float('inf')
     try:
         while time.monotonic() < deadline:
@@ -529,14 +681,25 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
                 raise RecognitionError('FRAME ERROR')
             if on_frame is not None:
                 on_frame(frame)
-            found = recognizer.recognize(crop_roi(frame, roi), kind)
-            if task_only and found and not task_valid(found['value']):
+            cropped = crop_roi(frame, roi)
+            if task_only:
                 found = None
+                # QR is attempted first; the warm camera normally succeeds on
+                # this path. Keep barcode compatibility as a fallback.
+                for code_kind in ('qr', 'barcode'):
+                    candidate = recognizer.recognize(cropped, code_kind)
+                    if candidate and task_valid(candidate['value']):
+                        if on_result is not None:
+                            on_result(candidate, frame)
+                        return candidate, frame
+            else:
+                found = recognizer.recognize(cropped, kind)
             if stable.update(found['value'] if found else None):
                 return found, frame
         raise RecognitionError('NO STABLE RESULT')
     finally:
-        capture.release()
+        if owns_capture:
+            capture.release()
 
 
 def archive_result(found, frame, folder):
@@ -573,6 +736,7 @@ C_1_loop2 = None
 C_2_loop2 = None
 cap=None
 cap2=None
+task_cap=None
 roi_params_dingxin=(160,140,320,210)
 roi_params = (220,120,200, 140)   # 正下方A3    c1
 roi_params1 = (150,300,160,160)  # 左下角A1
@@ -600,6 +764,18 @@ MSG_ERROR = ord('E')
 
 # 颜色编号：红1、黄2、蓝3、绿4、黑5、浅蓝6。
 # 这些是保守初值，比赛现场应使用采样图调整。
+
+def reboot_jetson():
+    """Reboot the device on the parked STM32 maintenance command."""
+    print('收到Jetson整机重启指令', flush=True)
+    try:
+        send_data('rebooting', MSG_STATUS)
+        ser.flush()
+        subprocess.run(['/bin/systemctl', 'reboot'], check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        print('Jetson重启失败: %s' % error, flush=True)
+        send_data('REBOOT FAILED', MSG_ERROR)
+
 
 def restart_program():
     """
@@ -798,10 +974,13 @@ def prepare_raw_camera(reopen=False):
         cap.release()
     if reopen or cap is None or not cap.isOpened():
         cap = open_camera('/dev/video0', cv2.CAP_V4L2, group='material')
+        # Let Argus auto exposure settle once, then reuse the live capture.
+        if cap.isOpened():
+            for _ in range(12):
+                ok,frame=cap.read()
+                if not ok or frame is None: raise RecognitionError('FRAME ERROR')
     if not cap.isOpened():
         raise RecognitionError('CAMERA ERROR')
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, 'material')
 
 
@@ -811,9 +990,60 @@ def read_raw_frame(capture):
     ok, frame = capture.read()
     if not ok or frame is None:
         raise RecognitionError('FRAME ERROR')
+    if frame.shape[:2] in ((1080,1920),(2464,3264)):
+        return working_frame(frame)
     if frame.shape[:2] != (480, 640):
         raise RecognitionError('RAW FRAME SIZE')
     return frame
+
+
+_height_vision_config = None
+
+
+def height_vision_pixel(u, v):
+    """Convert a raw detected center to the undistorted pixels used by the exported map."""
+    global _height_vision_config
+    if _height_vision_config is None:
+        path = Path(os.getenv('SWUST_GEOMETRY_CONFIG',
+                    str(Path(__file__).resolve().parent/'calibration_workflow.json')))
+        try:
+            _height_vision_config = json.loads(path.read_text(encoding='utf-8')).get('height_grasp') or {}
+        except (OSError, ValueError, TypeError):
+            _height_vision_config = {}
+    config = _height_vision_config
+    if config.get('pixel_input') != 'undistorted':
+        return float(u), float(v)
+    matrix=np.asarray(config['camera_matrix'],dtype=float)
+    distortion=np.asarray(config['distortion'],dtype=float)
+    corrected=cv2.undistortPoints(np.array([[[u,v]]],dtype=float),matrix,distortion,P=matrix)[0,0]
+    return float(corrected[0]),float(corrected[1])
+
+
+def run_height_grasp_target(color):
+    """Return current target pixels after consecutive identity/position checks."""
+    prepare_raw_camera()
+    capture=cap
+    previous=None
+    count=0
+    started=time.monotonic()
+    while time.monotonic()-started < 10:
+        frame=read_raw_frame(capture)
+        rows=[r for r in material_top_circles(frame,None) if str(r['color'])==str(color)]
+        if not rows:
+            previous=None;count=0;continue
+        row=max(rows,key=lambda r:r['quality'])
+        uv=np.array([row['u'],row['v']],dtype=float)
+        if previous is not None and np.linalg.norm(uv-previous)<=3:
+            count+=1
+        else: count=1
+        previous=uv
+        if count>=4:
+            output_u,output_v=height_vision_pixel(uv[0],uv[1])
+            if not 0<=output_u<=9999 or not 0<=output_v<=9999:
+                raise RecognitionError('HEIGHT PIXEL ERROR')
+            send_data('%04d%04d%s0'%(round(output_u),round(output_v),color),MSG_POSITION)
+            return
+    send_data('RAW TARGET TIME',MSG_ERROR)
 
 
 def run_wukuaiyuanxin_1():
@@ -821,18 +1051,18 @@ def run_wukuaiyuanxin_1():
     global cap
     if cap is None or not cap.isOpened():
         raise RecognitionError('CAMERA ERROR')
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, "material")
     
     # 用户配置参数
     
-    detection_area = [120, 80, 400, 217]
-    circle_params = {'min_radius': 35, 'max_radius': 45, 'param1': 25, 'param2': 25}
+    # 进站偏差可让顶面靠近图像边缘；使用完整工作画面，保留原坐标标定。
+    detection_area = [0, 0, 640, 480]
+    # 完整传感器缩放后，当前顶面半径约37像素。
+    circle_params = {'min_radius': 26, 'max_radius': 50, 'param1': 25, 'param2': 25}
     stability_settings = {
-        'threshold': 30,
-        'max_pixel_move': 10,
-        'color_stable_threshold': 15,
+        'threshold': 4,
+        'max_pixel_move': 8,
+        'color_stable_threshold': 4,
         'color_confidence': 0.7
     }
     timeout_settings = {'timeout_ms': 100}
@@ -846,64 +1076,40 @@ def run_wukuaiyuanxin_1():
     color_history = []
     final_color = None
     last_radius = 0  # 添加radius变量存储
-    last_color_code = None  # 添加color_code变量存储
+    last_color_code = None
+    observations=[]
+    identity_jump=False
+    acquisition=[]
+    acquisition_frames=0  # 添加color_code变量存储
     
     def detect_stacking_and_color(frame):
-        nonlocal last_radius, last_color_code
-        x, y, w, h = detection_area
-        roi_img = frame[y:y+h, x:x+w]
-        
-        gray = cv2.cvtColor(roi_img, cv2.COLOR_BGR2GRAY)
-        gray = cv2.GaussianBlur(gray, (9, 9), 2, 2)
-        
-        circles = cv2.HoughCircles(
-            gray, cv2.HOUGH_GRADIENT, 1, 20,
-            param1=circle_params['param1'],
-            param2=circle_params['param2'],
-            minRadius=circle_params['min_radius'],
-            maxRadius=circle_params['max_radius']
-        )
-        
-        if circles is not None:
-            circles = np.uint16(np.around(circles))
-            for i in circles[0, :]:
-                center = (i[0] + x, i[1] + y)
-                radius = i[2]
-                last_radius = radius  # 保存半径值
-                
-                mask = np.zeros_like(gray)
-                cv2.circle(mask, (i[0], i[1]), radius, 255, -1)
-                hsv_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
-                
-                # 颜色识别逻辑
-                red_mask = color_mask(hsv_img, '1', 'material')
-                green_mask = color_mask(hsv_img, '4', 'material')
-                blue_mask = color_mask(hsv_img, '3', 'material')
-                
-                # 形态学操作
-                red_mask = cv2.erode(red_mask, kernel, iterations=1)
-                red_mask = cv2.dilate(red_mask, kernel, iterations=2)
-                green_mask = cv2.erode(green_mask, kernel, iterations=2)
-                green_mask = cv2.dilate(green_mask, kernel, iterations=6)
-                blue_mask = cv2.erode(blue_mask, kernel, iterations=1)
-                blue_mask = cv2.dilate(blue_mask, kernel, iterations=3)
-                
-                # 计算颜色区域面积
-                red_area = cv2.countNonZero(cv2.bitwise_and(red_mask, mask))
-                green_area = cv2.countNonZero(cv2.bitwise_and(green_mask, mask))
-                blue_area = cv2.countNonZero(cv2.bitwise_and(blue_mask, mask))
-                
-                # 统一六色分类，保留上面三色面积计算供现场调试。
-                color_code = classify_hsv_roi(roi_img, mask)
-                if color_code == "0":
-                    return None, None, None
-                
-                last_color_code = color_code  # 保存颜色代码
-                formatted_data = f"{center[0]:04}{center[1]:04}{color_code}{radius:01}"
-                return formatted_data, center, color_code
-        return None, None, None
-    
+        nonlocal last_radius, last_color_code, identity_jump, acquisition_frames
+        candidates=material_top_circles(frame,36)
+        identity_jump=False
+        if first_center is None:
+            acquisition_frames+=1
+            acquisition.extend(candidates)
+            if acquisition_frames<3 or not acquisition:return None,None,None
+            seed=min(acquisition,key=lambda row:row['v'])
+            candidates=[row for row in candidates if row['color']==seed['color'] and
+                (row['u']-seed['u'])**2+(row['v']-seed['v'])**2<=8**2]
+        if first_center is not None:
+            identity_jump=any(row['color']==last_color_code and
+                (row['u']-first_center[0])**2+(row['v']-first_center[1])**2>8**2
+                for row in candidates)
+            candidates=[row for row in candidates if
+                (row['u']-first_center[0])**2+(row['v']-first_center[1])**2<=8**2 and
+                row['color']==last_color_code]
+            candidates.sort(key=lambda row:(row['u']-first_center[0])**2+(row['v']-first_center[1])**2)
+        if not candidates:return None,None,None
+        row=candidates[0]
+        center=(round(row['u']),round(row['v']))
+        last_radius=round(row['r']);last_color_code=row['color']
+        return f"{center[0]:04}{center[1]:04}{last_color_code}{last_radius:01}",center,last_color_code
+
+    deadline=time.monotonic()+3
     while True:
+        if time.monotonic()>=deadline: raise RecognitionError('RAW TIMEOUT')
         frame = read_raw_frame(cap)
         
         # 绘制检测区域
@@ -912,6 +1118,9 @@ def run_wukuaiyuanxin_1():
         
         current_time = cv2.getTickCount()
         data, current_center, current_color = detect_stacking_and_color(frame)
+        if identity_jump and not data: observations=[]
+        observations.append(current_center if data else None)
+        observations=observations[-8:]
         
         if data and current_color:
             last_detection_time = current_time
@@ -930,6 +1139,7 @@ def run_wukuaiyuanxin_1():
                     first_center = current_center
                     color_history = []
             
+            stable_count=sum(point is not None for point in observations)
             if len(color_history) >= stability_settings['color_stable_threshold']:
                 color_counter = defaultdict(int)
                 for color in color_history:
@@ -945,17 +1155,19 @@ def run_wukuaiyuanxin_1():
             if (stable_count >= stability_settings['threshold'] and 
                 final_color is not None):
                 # 使用保存的last_radius和last_color_code变量
+                points=[point for point in observations if point is not None]
+                current_center=tuple(int(round(value)) for value in np.median(points,axis=0))
                 formatted_data = f"{current_center[0]:04}{current_center[1]:04}{final_color}{last_radius:01}"
                 send_data(formatted_data)
                 print(f"发送的物块数据: {formatted_data}")
                 C_1 = final_color
                 break
         else:
-            if last_detection_time is not None:
-                elapsed_time = (current_time - last_detection_time) / cv2.getTickFrequency() * 1000
-                if elapsed_time > timeout_settings['timeout_ms']:
-                    print("检测超时，跳过本次识别")
-                    continue
+            # Restart consecutive confirmation but retain identity/radius.
+            stable_count = 0
+            if not any(point is not None for point in observations) or identity_jump:
+                color_history = []
+                final_color = None
         
     
     pass  # Production runs without GUI.
@@ -968,14 +1180,13 @@ def run_wukuaiyuanxin_2():
     global cap
     if cap is None or not cap.isOpened():
         raise RecognitionError('CAMERA ERROR')
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, "material")
     
     # 用户配置参数
     
-    detection_area = [220,80,200,200]
-    circle_params = {'min_radius': 35, 'max_radius': 45, 'param1': 25, 'param2': 25}
+    # 任务3/4只返回转入物块的颜色，沿用1080p顶面尺寸并扩大微调容差。
+    detection_area = [0, 0, 640, 480]
+    circle_params = {'min_radius': 26, 'max_radius': 50, 'param1': 25, 'param2': 25}
     stability_settings = {
         'threshold': 15,
         'max_pixel_move': 10,
@@ -1014,8 +1225,8 @@ def run_wukuaiyuanxin_2():
         if circles is not None:
             circles = np.uint16(np.around(circles))
             for i in circles[0, :]:
-                center = (i[0] + x, i[1] + y)
-                radius = i[2]
+                center = (int(i[0]) + x, int(i[1]) + y)
+                radius = int(i[2])
                 last_radius = radius  # 保存半径值
                 
                 mask = np.zeros_like(gray)
@@ -1100,8 +1311,12 @@ def run_wukuaiyuanxin_2():
             if last_detection_time is not None:
                 elapsed_time = (current_time - last_detection_time) / cv2.getTickFrequency() * 1000
                 if elapsed_time > timeout_settings['timeout_ms']:
-                    print("检测超时，跳过本次识别")
-                    continue
+                    print("物块检测丢失，清除稳定状态后重新识别")
+                    stable_count = 0
+                    first_center = None
+                    last_detection_time = None
+                    color_history = []
+                    final_color = None
         
     
     pass  # Production runs without GUI.
@@ -1184,8 +1399,6 @@ def run_wukuaiyuanxin_xuanzequyu(i, yanse):  ##第一圈物块定标（普通圆
     if cap is None or not cap.isOpened():
         raise RecognitionError('CAMERA ERROR')
         
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     apply_camera_controls(cap, "material")
     stability_threshold = 20
     stable_count = 0
@@ -1306,8 +1519,6 @@ def run_wukuaiyuanxin_A(expected_colors):
         raise RecognitionError('CAMERA ERROR')
         
     try:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         apply_camera_controls(cap, "material")
 
         # 检测A1和A2，直到成功为止
@@ -2301,8 +2512,6 @@ def run_station_center(precision="coarse"):
         send_data("camera_error", MSG_ERROR)
         return False
     expected = np.array((955.0, 519.0) if fine else (316.0, 238.0))
-    cap2.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap2.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     apply_camera_controls(cap2, "ring")
     min_radius, max_radius = ((45, 210) if fine else (14, 75))
     cluster_tolerance = 35.0 if fine else 14.0
@@ -2316,6 +2525,10 @@ def run_station_center(precision="coarse"):
         if not ok:
             time.sleep(0.03)
             continue
+        if frame.shape[:2] != (1080, 1920):
+            send_data("STATION SIZE", MSG_ERROR)
+            return False
+        frame = working_frame(frame, (width, height))
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = cv2.GaussianBlur(gray, (9, 9), 2)
         circles = cv2.HoughCircles(
@@ -2367,6 +2580,16 @@ def run_station_center(precision="coarse"):
 def run_recognition(command, task_only=False):
     """Bounded recognition request; never commands arm/chassis motion."""
     global A, cap, cap2
+    replied = [False]
+    started = time.monotonic()
+
+    def reply_task(found, evidence):
+        global A
+        A = list(found['value'])
+        ser.write(make_frame('Q', found['value']))
+        replied[0] = True
+        print('QR_REPLY value=%s elapsed=%.3fs size=%s' %
+              (found['value'], time.monotonic()-started, getattr(evidence, 'shape', None)), flush=True)
     for camera in (cap, cap2):
         if camera is not None and camera.isOpened():
             camera.release()
@@ -2376,13 +2599,15 @@ def run_recognition(command, task_only=False):
         if roi is not None and len(roi) != 4:
             raise RecognitionError("ROI ERROR")
         camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video1")
+        capture = globals().get('task_cap') if task_only else None
         found, frame = scan_camera(
             command, int(camera) if camera.isdigit() else camera, roi,
             model_config=os.getenv("SWUST_3D_MODEL_CONFIG"),
-            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only)
+            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"), task_only=task_only,
+            on_result=reply_task if task_only else None, capture=capture)
         if task_only:
-            A = list(found["value"])
-            ser.write(make_frame('Q', found['value']))
+            if not replied[0]:
+                reply_task(found, frame)
             # Evidence storage must not delay motion or invalidate a sent task.
             try:
                 archive_result(found, frame, os.getenv("SWUST_RECOGNITION_ARCHIVE",
@@ -2396,15 +2621,41 @@ def run_recognition(command, task_only=False):
         return True
     except (RecognitionError, OSError, ValueError, KeyError, cv2.error) as exc:
         print("Recognition error:", exc)
+        if replied[0]:
+            return True  # Camera teardown cannot retract an already-sent task.
         message = str(exc) if isinstance(exc, RecognitionError) else "RECOG ERROR"
         ser.write(make_frame('E', message))
         return False
+    finally:
+        warm_capture = globals().get('task_cap')
+        if task_only and warm_capture is not None:
+            warm_capture.release()
+            globals()['task_cap'] = None
 
 
 
 
 def run_erweima():
     return run_recognition('K', task_only=True)
+
+
+def prepare_task_camera():
+    """Open and warm the USB QR camera before the vehicle reaches the board."""
+    global task_cap
+    if task_cap is None or not task_cap.isOpened():
+        camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video1")
+        task_cap = open_camera(int(camera) if camera.isdigit() else camera, group=None)
+        if not task_cap.isOpened():
+            task_cap.release()
+            task_cap = None
+            raise RecognitionError('CAMERA ERROR')
+        for _ in range(4):
+            ok, frame = task_cap.read()
+            if not ok or frame is None:
+                task_cap.release()
+                task_cap = None
+                raise RecognitionError('FRAME ERROR')
+    return task_cap
 
 
 
@@ -2523,6 +2774,7 @@ def handle_color_calibration(data):
 class SerialInterruptHandler:
     def __init__(self):
         self.running = True
+        self.paused = False
         self.last_data_time = time.time()
         self.last_calibration_request = None
         self.last_calibration_reply = None
@@ -2534,7 +2786,7 @@ class SerialInterruptHandler:
             if COLOR_CALIBRATION.active:
                 send_data('CAL ACTIVE', MSG_ERROR)
                 return
-            prepare_raw_camera(reopen=data.strip() in ('2', 'a'))
+            prepare_raw_camera(reopen=False)
             print('RAW waiting:', data.strip(), flush=True)
             return self._handle_serial_data(data)
         except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
@@ -2561,9 +2813,21 @@ class SerialInterruptHandler:
                     self.last_calibration_reply = reply
             if reply is not None:
                 ser.write(reply)
+        elif data == "!":
+            reboot_jetson()
         elif data == "h":
             print("收到STM32视觉健康查询")
             send_data("ready", MSG_STATUS)
+        elif data == "g":
+            # STM32 sends this only after closed-loop raw alignment succeeds.
+            for capture in (cap, cap2):
+                if capture is not None and capture.isOpened():
+                    capture.release()
+            send_data("RAW PAUSED", MSG_STATUS)
+            ser.flush()
+            ser.close()
+            self.paused = True
+            print("RAW alignment complete; vision paused, UART/cameras released", flush=True)
         elif COLOR_CALIBRATION.active:
             send_data('CAL ACTIVE', MSG_ERROR)
         elif data in KINDS:
@@ -2571,6 +2835,11 @@ class SerialInterruptHandler:
         elif data == "1":
             print(f"检测到任务1: 执行二维码检测")
             run_erweima()
+        elif data in ('j','k','l','m','n','o'):
+            index=ord(data)-ord('j')
+            # Existing A stores triplets at 0..2 and 8..10 (9-byte task separator).
+            task_index=index if index<3 else index+5
+            run_height_grasp_target(A[task_index])
         elif data == "2":
             print(f"检测到任务2: 执行物块检测")
             C_1 = run_wukuaiyuanxin_1()
@@ -2642,14 +2911,25 @@ class SerialInterruptHandler:
             self.running = False
     def run(self):
         """主运行循环"""
+        global task_cap
         if not ser.is_open:
             ser.open()
+        if os.name == 'posix':
+            try:
+                prepare_task_camera()
+                print("QR camera ready before departure", flush=True)
+            except Exception as exc:
+                print("QR camera prewarm failed; will retry at station:", exc, flush=True)
         print(f"串口 {ser.port} 已打开")
         send_data("ready", MSG_STATUS)
         print("已发送ready")
         
         try:
             while self.running:
+                if self.paused:
+                    # Keep the service alive so Restart=always cannot reopen UART.
+                    time.sleep(0.1)
+                    continue
                 # 使用中断机制检查串口数据
                 data = receive_data()
                 if data:
@@ -2673,6 +2953,8 @@ class SerialInterruptHandler:
                 cap.release()
             if cap2 and cap2.isOpened():
                 cap2.release()
+            if task_cap and task_cap.isOpened():
+                task_cap.release()
             pass  # Production runs without GUI.
 
 
