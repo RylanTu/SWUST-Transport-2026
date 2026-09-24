@@ -16,7 +16,7 @@
 #define VISION_MECHANICAL_CALIBRATION_MODE 0
 
 /* 1=上电直接进入RAW GRAB V6独立机械臂标定，不跑图、不扫码。 */
-#define RAW_GRAB_DEBUG_MODE 1
+#define RAW_GRAB_DEBUG_MODE 0
 #include "raw_grab_config.h"
 #include "navigation_config.h"
 /* 1=run map only, stop at each node for web X/Y trim and explicit E continue. */

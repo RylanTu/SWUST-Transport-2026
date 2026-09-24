@@ -14,6 +14,7 @@ try:
 except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
+from height_grasp import solve as solve_height_grasp
 
 # Recognition implementation is embedded for single-file deployment.
 import json
@@ -997,22 +998,23 @@ def read_raw_frame(capture):
     return frame
 
 
-_height_vision_config = None
+def load_height_vision_config():
+    """Use the saved, verified ground map for every raw-zone request."""
+    path = Path(os.getenv('SWUST_GEOMETRY_CONFIG',
+                str(Path(__file__).resolve().parent/'calibration_workflow.json')))
+    try:
+        data=json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError) as exc:
+        raise RecognitionError('RAW NEED CAL') from exc
+    config=data.get('height_grasp')
+    if (not config or config.get('mapping_source')!='measured_plane' or
+            config.get('pixel_input')!='undistorted' or not data.get('plane')):
+        raise RecognitionError('RAW NEED CAL')
+    return config
 
 
-def height_vision_pixel(u, v):
-    """Convert a raw detected center to the undistorted pixels used by the exported map."""
-    global _height_vision_config
-    if _height_vision_config is None:
-        path = Path(os.getenv('SWUST_GEOMETRY_CONFIG',
-                    str(Path(__file__).resolve().parent/'calibration_workflow.json')))
-        try:
-            _height_vision_config = json.loads(path.read_text(encoding='utf-8')).get('height_grasp') or {}
-        except (OSError, ValueError, TypeError):
-            _height_vision_config = {}
-    config = _height_vision_config
-    if config.get('pixel_input') != 'undistorted':
-        return float(u), float(v)
+def height_vision_pixel(u, v, config):
+    """Convert the detected raw center to the map's undistorted pixels."""
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
     corrected=cv2.undistortPoints(np.array([[[u,v]]],dtype=float),matrix,distortion,P=matrix)[0,0]
@@ -1021,26 +1023,37 @@ def height_vision_pixel(u, v):
 
 def run_height_grasp_target(color):
     """Return current target pixels after consecutive identity/position checks."""
+    config=load_height_vision_config()
     prepare_raw_camera()
     capture=cap
     previous=None
-    count=0
+    centers=[]
     started=time.monotonic()
     while time.monotonic()-started < 10:
         frame=read_raw_frame(capture)
         rows=[r for r in material_top_circles(frame,None) if str(r['color'])==str(color)]
         if not rows:
-            previous=None;count=0;continue
-        row=max(rows,key=lambda r:r['quality'])
+            previous=None;centers=[];continue
+        if previous is not None:
+            row=min(rows,key=lambda r:(r['u']-previous[0])**2+(r['v']-previous[1])**2)
+            if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
+                row=max(rows,key=lambda r:r['quality'])
+                centers=[]
+        else:
+            row=max(rows,key=lambda r:r['quality'])
         uv=np.array([row['u'],row['v']],dtype=float)
         if previous is not None and np.linalg.norm(uv-previous)<=3:
-            count+=1
-        else: count=1
+            centers.append(uv)
+        else: centers=[uv]
         previous=uv
-        if count>=4:
-            output_u,output_v=height_vision_pixel(uv[0],uv[1])
-            if not 0<=output_u<=9999 or not 0<=output_v<=9999:
+        if len(centers)>=4:
+            averaged=np.mean(centers,axis=0)
+            solved=solve_height_grasp(config,float(averaged[0]),float(averaged[1]))
+            output_u,output_v=height_vision_pixel(averaged[0],averaged[1],config)
+            if not 0<=output_u<=639 or not 0<=output_v<=479:
                 raise RecognitionError('HEIGHT PIXEL ERROR')
+            print('RAW circle: U=%.1f V=%.1f push=%.1f yaw=%.1f lift=%.1f' %
+                  (output_u,output_v,solved['push_mm'],solved['yaw_deg'],solved['lift_mm']),flush=True)
             send_data('%04d%04d%s0'%(round(output_u),round(output_v),color),MSG_POSITION)
             return
     send_data('RAW TARGET TIME',MSG_ERROR)
@@ -2779,7 +2792,7 @@ class SerialInterruptHandler:
         self.last_calibration_request = None
         self.last_calibration_reply = None
     def handle_serial_data(self, data):
-        raw = data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c')
+        raw = data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c', 'j', 'k', 'l', 'm', 'n', 'o')
         if not raw:
             return self._handle_serial_data(data)
         try:

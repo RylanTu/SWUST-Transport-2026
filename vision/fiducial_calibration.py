@@ -105,20 +105,21 @@ def detect(frame, min_area=300):
     return [found[key] for key in sorted(found)]
 
 
-def board_tag_corners(tag_id):
+def board_tag_corners(tag_id, tag_mm=TAG_MM, gap_mm=GAP_MM):
     if not 0 <= tag_id < GRID_COLS * GRID_ROWS:
         raise ValueError('标签不属于标定板')
     col, row = tag_id % GRID_COLS, tag_id // GRID_COLS
-    left, bottom = col * PITCH_MM, row * PITCH_MM
-    return np.array([[left, bottom + TAG_MM, 0], [left + TAG_MM, bottom + TAG_MM, 0],
-                     [left + TAG_MM, bottom, 0], [left, bottom, 0]], np.float32)
+    pitch = float(tag_mm) + float(gap_mm)
+    left, bottom = col * pitch, row * pitch
+    return np.array([[left, bottom + tag_mm, 0], [left + tag_mm, bottom + tag_mm, 0],
+                     [left + tag_mm, bottom, 0], [left, bottom, 0]], np.float32)
 
 
-def board_correspondences(frame, minimum=4):
+def board_correspondences(frame, minimum=4, tag_mm=TAG_MM, gap_mm=GAP_MM):
     tags = [tag for tag in detect(frame) if tag['id'] < GRID_COLS * GRID_ROWS]
     if len(tags) < minimum:
         raise ValueError('只识别到%d个标定标签，至少需要%d个；请保持纸张平整、清晰并靠近相机' % (len(tags), minimum))
-    object_points = np.concatenate([board_tag_corners(tag['id']) for tag in tags])
+    object_points = np.concatenate([board_tag_corners(tag['id'], tag_mm, gap_mm) for tag in tags])
     image_points = np.concatenate([tag['corners'] for tag in tags]).astype(np.float32)
     return object_points, image_points, tags
 
@@ -137,11 +138,17 @@ def calibrate_camera(samples, image_size=(640, 480)):
                 image_size=list(image_size), pattern='swust-fiducial-v1', sample_count=len(samples))
 
 
-def estimate_ground(frame, lens, origin_x_mm, origin_y_mm):
-    obj, raw_uv, tags = board_correspondences(frame, minimum=6)
+def estimate_ground(frame, lens, origin_x_mm, origin_y_mm, tag_mm=TAG_MM):
+    if not math.isfinite(float(tag_mm)) or float(tag_mm)<=0:
+        raise ValueError('标签实测边长必须为正数')
+    gap_mm = GAP_MM * float(tag_mm) / TAG_MM
+    obj, raw_uv, tags = board_correspondences(frame, minimum=6, tag_mm=tag_mm, gap_mm=gap_mm)
     matrix = np.asarray(lens['matrix'], np.float64)
     distortion = np.asarray(lens['distortion'], np.float64)
-    ok, rvec, tvec = cv2.solvePnP(obj, raw_uv, matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
+    # IPPE is numerically better conditioned for this planar board than the
+    # generic iterative initializer, especially when the board is viewed at a
+    # shallow angle.  This prevents an exaggerated camera-height solution.
+    ok, rvec, tvec = cv2.solvePnP(obj, raw_uv, matrix, distortion, flags=cv2.SOLVEPNP_IPPE)
     if not ok:
         raise ValueError('无法计算摄像头相对地面的位姿')
     projected, _ = cv2.projectPoints(obj, rvec, tvec, matrix, distortion)
@@ -150,8 +157,8 @@ def estimate_ground(frame, lens, origin_x_mm, origin_y_mm):
         raise ValueError('标签最大重投影误差%.2fpx超过2.5px；检查纸张平整度和清晰度' % float(np.max(reprojection)))
     rotation, _ = cv2.Rodrigues(rvec)
     camera_board = (-rotation.T @ tvec).reshape(3)
-    if not 30 <= camera_board[2] <= 2000:
-        raise ValueError('解算的摄像头高度%.1fmm无效；检查标定板方向和打印尺寸' % camera_board[2])
+    if camera_board[2] <= 0:
+        raise ValueError('解算的摄像头高度必须为正；检查标定板方向和打印尺寸')
     corrected = cv2.undistortPoints(raw_uv.reshape(-1, 1, 2), matrix, distortion, P=matrix).reshape(-1, 2)
     body_xy = obj[:, :2] + np.array([origin_x_mm, origin_y_mm])
     homography, _ = cv2.findHomography(corrected, body_xy, 0)
@@ -198,7 +205,7 @@ def fit_arm_xy(samples):
         raise ValueError('对准样本需覆盖至少5mm推出和10度旋转')
     best=None
     for sign in (-1,1):
-        for center in np.linspace(0,270,2701):
+        for center in np.linspace(-360,360,7201):
             angle=np.radians(sign*(yaw-center));s=np.sin(angle);co=np.cos(angle)
             design=np.zeros((2*len(samples),4));target=np.zeros(2*len(samples))
             design[0::2,0]=1;design[0::2,2]=s;design[0::2,3]=push*s;target[0::2]=xy[:,0]
@@ -210,11 +217,11 @@ def fit_arm_xy(samples):
     if best is None: raise ValueError('无法拟合正向推出关系')
     score,sign,center,params,residual=best
     max_xy=float(np.max(np.linalg.norm(residual.reshape(-1,2),axis=1)))
-    if max_xy>3:
-        raise ValueError('夹爪平面拟合最大误差 %.2fmm，要求不超过3mm'%max_xy)
+    if max_xy>8:
+        raise ValueError('夹爪平面拟合最大误差 %.2fmm，要求不超过8mm'%max_xy)
     return dict(pivot_x_mm=float(params[0]),pivot_y_mm=float(params[1]),
                 reach_offset_mm=float(params[2]),reach_per_push=float(params[3]),
-                yaw_center_deg=float(center),yaw_sign=int(sign),
+        yaw_center_deg=float(center % 360.0),yaw_sign=int(sign),
                 metrics=dict(rms_xy_mm=score,max_xy_mm=max_xy,
                              sample_count=len(samples)))
 

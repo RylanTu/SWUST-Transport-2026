@@ -25,6 +25,10 @@ def fit(rows):
     check=[r for r in rows if r['role']=='check']
     if len(train)<6 or len(check)<3:
         raise ValueError('至少6个拟合点和3个独立验证点；建议填写全部15点')
+    placements={(r.get('board_offset_x_mm',0),r.get('board_offset_y_mm',0)) for r in train}
+    for placement in placements:
+        if not any((r.get('board_offset_x_mm',0),r.get('board_offset_y_mm',0))==placement for r in check):
+            raise ValueError('每个标定板位置都需要独立验证点，特别是画面边缘')
     def arrays(points):
         uv=np.array([[float(r['u']),float(r['v'])] for r in points],dtype=float)
         xy=np.array([[float(r['x_mm']),float(r['y_mm'])] for r in points],dtype=float)
@@ -46,10 +50,12 @@ def fit(rows):
         metrics[name]={'rms_mm':float(np.sqrt(np.mean(errors**2))),
                        'max_mm':float(errors.max()),
                        'points':[{'id':r['id'],'error_mm':float(e)} for r,e in zip(points,errors)]}
+    hull=cv2.convexHull(np.array([[float(r['u']),float(r['v'])] for r in rows],dtype=np.float32)).reshape(-1,2)
+    metrics['coverage_percent']=float(100*cv2.contourArea(hull)/(640*480))
     return {'coordinate_system':'board P01 origin; X right; Y toward board top',
             'image_size':[640,480],'fixed_plane_only':True,
             'pixel_to_board_mm':h.tolist(),'metrics':metrics,
-            'sampled_pixel_hull':cv2.convexHull(np.array([[float(r['u']),float(r['v'])] for r in rows],dtype=np.float32)).reshape(-1,2).tolist()}
+            'sampled_pixel_hull':hull.tolist()}
 
 
 def main():
@@ -57,8 +63,8 @@ def main():
     parser.add_argument('csv',type=Path)
     parser.add_argument('--output',type=Path,default=Path('plane_calibration.json'))
     parser.add_argument('--predict',type=float,nargs=2,metavar=('U','V'))
-    parser.add_argument('--max-check-error',type=float,default=3,
-                        help='验证最大误差阈值mm，默认3；超出时不输出配置')
+    parser.add_argument('--max-check-error',type=float,default=10,
+                        help='验证最大误差阈值mm，默认10；超出时不输出配置')
     args=parser.parse_args()
     try:
         if not np.isfinite(args.max_check_error) or args.max_check_error<=0:

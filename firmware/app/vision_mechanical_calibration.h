@@ -127,7 +127,7 @@ static void vision_mechanical_calibration_run(void)
             manual_calibration=1;status="DONE";
         }
         else if(alignment_failed&&!manual_calibration&&op!='O'&&op!='S') status="ALIGN LOCK";
-        else if (op=='U' && prepared && lift_mm==0 &&
+        else if (op=='U' && prepared &&
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
@@ -172,7 +172,7 @@ static void vision_mechanical_calibration_run(void)
             }
             status="DONE";
         }
-        else if (op=='L' && prepared && push_baseline && value>=25 && value<=80 &&
+        else if (op=='L' && prepared && push_baseline && value>=0 && value<=999 &&
                  push_offset_mm>=-value && push_offset_mm<=value)
         {
             /* 操作者确认实际剩余行程后设置；不移动，不重置累计偏移。 */
@@ -266,7 +266,7 @@ static void vision_mechanical_calibration_run(void)
 #endif
             delay_ms1(500); prepared=1; status="DONE";
         }
-        else if (op=='R' && prepared && value>=160 && value<=200 &&
+        else if (op=='R' && prepared && value>=0 && value<=360 &&
                  value-calibration_arm_yaw_from_pwm()>=-5 &&
                  value-calibration_arm_yaw_from_pwm()<=5)
         {

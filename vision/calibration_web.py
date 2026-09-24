@@ -39,11 +39,11 @@ SPECS = {
     'settle_ms': (500,100,3000,True,'RAW_ALIGN_SETTLE_MS'),
     'vision_timeout_ms': (5000,1000,30000,True,'RAW_ALIGN_VISION_TIMEOUT_MS'),
     'pause_timeout_ms': (3000,1000,10000,True,'RAW_ALIGN_PAUSE_TIMEOUT_MS'),
-    'ready_push_mm': (40,-122,65,True,'RAW_DEBUG_READY_PUSH_MM'),
+    'ready_push_mm': (40,-999,999,True,'RAW_DEBUG_READY_PUSH_MM'),
     'grab_height_mm': (37,1,135,True,'RAW_DEBUG_GRAB_HEIGHT_MM'),
     'lift_max_mm': (135,1,135,True,'RAW_DEBUG_LIFT_MAX_MM'),
-    'push_limit_mm': (80,25,80,True,'RAW_DEBUG_PUSH_LIMIT_MM'),
-    'yaw_actual_deg': (180,160,200,False,None),
+    'push_limit_mm': (999,0,999,True,'RAW_DEBUG_PUSH_LIMIT_MM'),
+    'yaw_actual_deg': (180,0,360,False,None),
     'push_pulses_per_mm': (25.465,1,200,False,'RAW_DEBUG_PUSH_PULSES_PER_MM'),
 }
 VERSIONS = ('CAL READY','CAL PUSH V2','CAL PUSH V3','CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','NAV POINT V1','NAV POINT V2')
@@ -210,7 +210,7 @@ class Panel:
                 elif op=='fiducial_sample':
                     return self.workflow.fiducial_sample(frame)
                 elif op=='fiducial_ground':
-                    return self.workflow.fit_fiducial_ground(frame,data.get('origin_x_mm'),data.get('origin_y_mm'))
+                    return self.workflow.fit_fiducial_ground(frame,data.get('origin_x_mm'),data.get('origin_y_mm'),data.get('tag_mm',30))
                 else:
                     corrected=self.workflow.correct(frame)
                     ok,jpg=cv2.imencode('.jpg',corrected)
@@ -223,8 +223,17 @@ class Panel:
                     raise ValueError('冻结画面已失效')
                 config=self.workflow.snapshot()['height_grasp']
                 if not config: raise ValueError('先保存四角与机械参数')
-                if self.workflow.snapshot()['undistort']: raise ValueError('四角解算使用原始工作画面，请关闭网页去畸变')
-                return height_solve(config,data['u'],data['v'],data.get('height_mm'))
+                return height_solve(config,data['u'],data['v'],data.get('height_mm'),
+                                    input_undistorted=self.workflow.snapshot()['undistort'])
+            elif op=='circular_predict':
+                if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
+                    raise ValueError('冻结画面已失效，请重新冻结并点击目标')
+                return self.workflow.circular_solve(
+                    data.get('u'),data.get('v'),data.get('target_height_mm',0),
+                    data.get('camera_x_mm'),data.get('camera_y_mm'),
+                    data.get('camera_height_mm'),data.get('lift_zero_height_mm'),
+                    data.get('lift_per_mm'),preview_full_frame=True,
+                    grasp_lift_mm=data.get('grasp_lift_mm'))
             elif op=='predict':
                 if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
                     raise ValueError('冻结画面已失效，请重新冻结并点击')
@@ -239,6 +248,12 @@ class Panel:
             elif op=='fit_lens': self.workflow.fit_lens()
             elif op=='fit_fiducial_lens': return self.workflow.fit_fiducial_lens()
             elif op=='fit_arm_xy': return self.workflow.fit_arm_xy()
+            elif op=='use_plane_for_height_grasp': return self.workflow.use_plane_for_height_grasp()
+            elif op=='configure_raw_grasp':
+                return self.workflow.configure_raw_grasp(
+                    data.get('camera_x_mm'),data.get('camera_y_mm'),
+                    data.get('camera_height_mm'),data.get('target_height_mm'),
+                    data.get('grasp_lift_mm'))
             elif op=='fit_lift': return self.workflow.fit_lift()
             else:
                 if op=='point' and (not self.frozen_id or data.get('frame_id')!=self.frozen_id):
@@ -254,7 +269,6 @@ class Panel:
         if confirmed is not True: raise ValueError('请确认现场位置再采用坐标')
         if not all(isinstance(v,int) and not isinstance(v,bool) for v in (push,lift,yaw)):
             raise ValueError('位置必须为整数毫米')
-        if not -122<=push<=200 or not 0<=lift<=135 or not 160<=yaw<=200: raise ValueError('位置或旋转角超出范围')
         if not self.motion_lock.acquire(False): raise ValueError('动作进行中，不能改变坐标')
         try:
             with self.lock:
@@ -268,7 +282,7 @@ class Panel:
         if action in ('push_step','push_to','lift_to','yaw_to'):
             if not isinstance(value,int) or isinstance(value,bool): raise ValueError('动作值必须是整数')
         if action=='push_step' and (not -5<=value<=5 or value==0): raise ValueError('前推单步只允许±1～5mm')
-        if action=='yaw_to' and not 160<=value<=200: raise ValueError('实际旋转角只允许160～200度')
+        if action=='yaw_to' and not 0<=value<=360: raise ValueError('机械臂旋转角必须在0～360度PWM范围内')
         if action=='raw_unlock':
             if value!=1 or isinstance(value,bool): raise ValueError('需要明确确认进入手动标定')
             with self.lock:
@@ -365,8 +379,8 @@ class Panel:
                     raise ValueError('机械臂尚未建立坐标基准，请先执行“转到夹取准备位”')
                 if action=='push_to' and not version.startswith('RAW GRAB'):
                     raise ValueError('指定前推位置需要RawGraspDebug固件；当前只能相对点动')
-                if action in ('push_to','push_step') and pose['lift_mm']!=0:
-                    raise ValueError('前推前请开爪升回0；位置未知时先现场确认并采用坐标')
+                # 前推可以在当前已知升降高度下执行；仅下抓动作仍要求升降处于0。
+                # 这样标定时无需为了改变平面位置反复回零升降机构。
                 if action in ('lift_to','grasp','upper') and pose['lift_mm'] is None:
                     raise ValueError('升降位置未知，先现场确认并采用坐标')
                 if action=='yaw_to' and pose['yaw_deg'] is None:

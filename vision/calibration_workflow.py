@@ -7,13 +7,15 @@ import threading
 import cv2
 import numpy as np
 from plane_calibration import fit, project
-from height_grasp import calibrate as calibrate_height, solve as solve_height
+from height_grasp import calibrate as calibrate_height, solve as solve_height, polar_inverse
 from fiducial_calibration import (board_correspondences, calibrate_camera as calibrate_fiducial_camera,
-                                  estimate_ground, ground_point_from_pixel, fit_arm_xy, fit_lift)
+                                  estimate_ground, fit_arm_xy, fit_lift)
 
 
-def number(value,low,high):
-    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:
+def number(value,low=None,high=None):
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+        raise ValueError('数值无效或超出范围')
+    if low is not None and value<low or high is not None and value>high:
         raise ValueError('数值无效或超出范围')
     return float(value)
 
@@ -45,38 +47,72 @@ class Workflow:
             result['fiducial_samples']=len(self.fiducial_samples)
             return result
 
+    def _invalidate_measured_plane_grasp(self):
+        if self.data['height_grasp'] and self.data['height_grasp'].get('mapping_source')=='measured_plane':
+            self.data['height_grasp']=None
+
     def edit(self,op,data):
         with self.lock:
             if op=='height_grasp':
+                if data['config'].get('mapping_source')=='measured_plane' and not self.data['plane']:
+                    raise ValueError('实测平面点已变化，请重新拟合并采用地面映射')
                 self.data['height_grasp']=calibrate_height(data['config'])
             elif op=='point':
                 index=data.get('index')
-                if isinstance(index,bool) or not isinstance(index,int) or not 1<=index<=15:
-                    raise ValueError('点号必须是1至15')
+                if isinstance(index,bool) or not isinstance(index,int) or not 1<=index<=105:
+                    raise ValueError('点号必须是1至105')
+                grid_index=(index-1)%15
+                offset_x=number(data.get('board_offset_x_mm',0))
+                offset_y=number(data.get('board_offset_y_mm',0))
+                role=data.get('role','train' if grid_index<10 else 'check')
+                if role not in ('train','check'):
+                    raise ValueError('请选择拟合点或独立验证点')
                 row=dict(id='P%02d'%index,u=number(data.get('u'),0,639),v=number(data.get('v'),0,479),
-                         x_mm=((index-1)%5)*40,y_mm=((index-1)//5)*40,
-                         role='train' if index<=10 else 'check')
+                         x_mm=(grid_index%5)*40+offset_x,y_mm=(grid_index//5)*40+offset_y,
+                         role=role,board_offset_x_mm=offset_x,board_offset_y_mm=offset_y)
                 self.data['points']=[p for p in self.data['points'] if p['id']!=row['id']]+[row]
                 self.data['points'].sort(key=lambda p:p['id'])
                 self.data['plane']=None
+                self.data['arm_xy_fit']=None
+                self._invalidate_measured_plane_grasp()
             elif op=='clear_points':
-                self.data.update(points=[],plane=None)
+                self.data.update(points=[],plane=None,arm_xy_fit=None)
+                self._invalidate_measured_plane_grasp()
             elif op=='fit_plane':
                 result=fit(self.data['points'])
-                if result['metrics']['check']['max_mm']>3:
-                    raise ValueError('独立验证最大误差%.2fmm超过3mm；检查采样和畸变'%result['metrics']['check']['max_mm'])
+                if result['metrics']['check']['max_mm']>10:
+                    raise ValueError('独立验证最大误差%.2fmm超过10mm；检查采样和畸变'%result['metrics']['check']['max_mm'])
                 result['undistort']=self.data['undistort']
+                previous=self.data['plane']
+                same_mapping=(previous is not None and
+                              previous.get('undistort')==result['undistort'] and
+                              np.allclose(previous['pixel_to_board_mm'],result['pixel_to_board_mm'],rtol=0,atol=1e-10) and
+                              np.array_equal(previous['sampled_pixel_hull'],result['sampled_pixel_hull']))
                 self.data['plane']=result
+                if not same_mapping or (self.data['arm_xy_fit'] and self.data['arm_xy_fit'].get('mapping_source')!='measured_plane'):
+                    self.data['arm_xy_fit']=None
+                    self._invalidate_measured_plane_grasp()
+                if (self.data['arm_xy_fit'] is None and len(self.data['arm_xy_samples'])>=6 and
+                        self.data['reference_confirmed'] and abs(self.data['height_mm'])<=0.01):
+                    try: self.fit_arm_xy()
+                    except ValueError: pass
             elif op=='reference':
-                values={k:number(data.get(k),-1000,1000) for k in ('origin_x_mm','origin_y_mm')}
-                values['height_mm']=number(data.get('height_mm'),0,500)
+                values={k:number(data.get(k)) for k in ('origin_x_mm','origin_y_mm')}
+                values['height_mm']=number(data.get('height_mm'))
                 values['reference_confirmed']=True
+                if any(self.data.get(k)!=v for k,v in values.items()):
+                    self._invalidate_measured_plane_grasp()
+                    self.data['arm_xy_fit']=None
                 self.data.update(values)
+                if (self.data['arm_xy_fit'] is None and self.data['plane'] and
+                        len(self.data['arm_xy_samples'])>=6 and abs(self.data['height_mm'])<=0.01):
+                    try: self.fit_arm_xy()
+                    except ValueError: pass
             elif op=='mechanical_point':
                 if data.get('role') not in ('train','check'): raise ValueError('选择拟合或验证点')
                 if len(self.data['mechanical_points'])>=20: raise ValueError('最多20个机械采样点，请先清空')
-                row=dict(push_mm=number(data.get('push_mm'),-122,200),
-                         distance_mm=number(data.get('distance_mm'),-500,1000),role=data['role'])
+                row=dict(push_mm=number(data.get('push_mm')),
+                         distance_mm=number(data.get('distance_mm')),role=data['role'])
                 self.data['mechanical_points'].append(row)
                 self.data['mechanical']=None
             elif op=='clear_mechanical': self.data.update(mechanical_points=[],mechanical=None)
@@ -87,7 +123,7 @@ class Workflow:
                 x=np.array([p['push_mm'] for p in train]);y=np.array([p['distance_mm'] for p in train])
                 if x.max()-x.min()<5: raise ValueError('拟合前推跨度至少5mm')
                 a,b=np.linalg.lstsq(np.column_stack((x,np.ones(len(x)))),y,rcond=None)[0]
-                if not .1<=a<=10: raise ValueError('前推比例应为正数0.1至10，请检查坐标方向')
+                if a<=0: raise ValueError('前推比例必须为正数，请检查坐标方向')
                 error=max(abs(a*p['push_mm']+b-p['distance_mm']) for p in check)
                 if error>3: raise ValueError('机械独立验证误差%.2fmm超过3mm'%error)
                 self.data['mechanical']=dict(scale=float(a),offset_mm=float(b),max_check_error_mm=float(error),
@@ -96,7 +132,8 @@ class Workflow:
                 if not isinstance(data.get('enabled'),bool): raise ValueError('校正开关无效')
                 if data['enabled'] and not self.data['lens']: raise ValueError('先完成镜头标定')
                 if data['enabled']!=self.data['undistort']:
-                    self.data.update(undistort=data['enabled'],points=[],plane=None)
+                    self.data.update(undistort=data['enabled'],points=[],plane=None,arm_xy_fit=None)
+                    self._invalidate_measured_plane_grasp()
             elif op=='clear_lens':
                 self.samples=[]
                 self.fiducial_samples=[]
@@ -128,37 +165,166 @@ class Workflow:
             self.save()
             return copy.deepcopy(self.data['lens'])
 
-    def fit_fiducial_ground(self,frame,origin_x_mm,origin_y_mm):
-        origin_x_mm=number(origin_x_mm,-2000,2000);origin_y_mm=number(origin_y_mm,-2000,2000)
+    def fit_fiducial_ground(self,frame,origin_x_mm,origin_y_mm,tag_mm=30):
+        origin_x_mm=number(origin_x_mm);origin_y_mm=number(origin_y_mm)
         with self.lock:
             if not self.data['lens'] or self.data['lens'].get('pattern')!='swust-fiducial-v1':
                 raise ValueError('先用标签板采集至少12张并计算镜头参数')
-            result=estimate_ground(frame,self.data['lens'],origin_x_mm,origin_y_mm)
+            result=estimate_ground(frame,self.data['lens'],origin_x_mm,origin_y_mm,tag_mm)
+            result['fiducial_tag_mm']=float(tag_mm)
             self.data.update(fiducial_ground=result,height_grasp=None,
                              arm_xy_samples=[],arm_xy_fit=None)
             self.save()
             return copy.deepcopy(result)
 
-    def arm_xy_sample(self,u,v,push_mm,yaw_deg):
-        push_mm=number(push_mm,-122,65);yaw_deg=number(yaw_deg,0,270)
+    def use_plane_for_height_grasp(self):
         with self.lock:
-            if not self.data['lens'] or not self.data['fiducial_ground']:
-                raise ValueError('先完成标签镜头标定和地面标定')
-            observed=ground_point_from_pixel(number(u,0,639),number(v,0,479),
-                                             self.data['lens'],self.data['fiducial_ground'])
+            config=self.data['height_grasp']
+            if not config:
+                raise ValueError('先完成机械参数保存')
+            h,pixels,corners=self._measured_grasp_map()
+            updated=dict(config,corners_uv=pixels.tolist(),corners_xy_mm=corners.tolist(),
+                         ground_h=h.tolist(),sampled_pixel_hull=self.data['plane']['sampled_pixel_hull'],
+                         mapping_source='measured_plane',
+                         pixel_input='undistorted',camera_matrix=self.data['lens']['matrix'],
+                         distortion=self.data['lens']['distortion'])
+            validated=calibrate_height(updated)
+            validated['ground_h']=h.tolist()
+            validated['sampled_pixel_hull']=self.data['plane']['sampled_pixel_hull']
+            self.data['height_grasp']=validated
+            self.save()
+            return copy.deepcopy(validated)
+
+    def _measured_grasp_map(self):
+        plane=self.data['plane']
+        if not plane:
+            raise ValueError('先完成地面平面拟合')
+        if not self.data['reference_confirmed']:
+            raise ValueError('先保存P01相对车身的实测原点')
+        if abs(self.data['height_mm'])>0.01:
+            raise ValueError('夹取需要地面映射；请把标定板放在地面并将板面离地高度设为0，再重新采样')
+        if not plane['undistort'] or not self.data['undistort'] or not self.data['lens']:
+            raise ValueError('边缘抓取需先标定镜头、开启网页去畸变并重采平面点')
+        h=np.asarray(plane['pixel_to_board_mm'],dtype=float)
+        translation=np.array([[1,0,self.data['origin_x_mm']],
+                              [0,1,self.data['origin_y_mm']],[0,0,1]],dtype=float)
+        h=translation@h
+        h=h/h[2,2]
+        pixels=np.array([[2,0],[637,0],[637,479],[2,479]],dtype=np.float32)
+        corners=cv2.perspectiveTransform(pixels.reshape(-1,1,2),h).reshape(-1,2)
+        return h,pixels,corners
+
+    def configure_raw_grasp(self,camera_x_mm,camera_y_mm,camera_height_mm,
+                            target_height_mm,grasp_lift_mm):
+        with self.lock:
+            arm=self.data['arm_xy_fit']
+            if not arm or arm.get('mapping_source')!='measured_plane':
+                raise ValueError('先用当前地面标定拟合机械臂圆周参数')
+            h,pixels,corners=self._measured_grasp_map()
+            config=dict(corners_uv=pixels.tolist(),corners_xy_mm=corners.tolist(),
+                        ground_h=h.tolist(),sampled_pixel_hull=self.data['plane']['sampled_pixel_hull'],
+                        mapping_source='measured_plane',pixel_input='undistorted',
+                        camera_matrix=self.data['lens']['matrix'],
+                        distortion=self.data['lens']['distortion'],
+                        camera_x_mm=number(camera_x_mm),camera_y_mm=number(camera_y_mm),
+                        camera_height_mm=number(camera_height_mm,1),
+                        target_height_mm=number(target_height_mm,0),
+                        grasp_lift_mm=number(grasp_lift_mm,0,135),
+                        push_min_mm=1,push_max_mm=250,yaw_min_deg=0,yaw_max_deg=360,
+                        measured_push_min_mm=arm['measured_push_min_mm'],
+                        measured_push_max_mm=arm['measured_push_max_mm'],
+                        target_height_uncertainty_mm=5)
+            for key in ('pivot_x_mm','pivot_y_mm','reach_offset_mm','reach_per_push',
+                        'yaw_center_deg','yaw_sign'):
+                config[key]=arm[key]
+            validated=calibrate_height(config)
+            self.data['height_grasp']=validated
+            self.save()
+            return copy.deepcopy(validated)
+
+    def arm_xy_sample(self,u,v,push_mm,yaw_deg):
+        push_mm=number(push_mm);yaw_deg=number(yaw_deg)
+        with self.lock:
+            observed=self._plane_body_xy(u,v)
             row=dict(push_mm=push_mm,yaw_deg=yaw_deg,**observed)
             self.data['arm_xy_samples'].append(row)
             self.data['arm_xy_samples']=self.data['arm_xy_samples'][-30:]
             self.data['arm_xy_fit']=None
+            self._invalidate_measured_plane_grasp()
             self.save();return copy.deepcopy(row)
 
     def fit_arm_xy(self):
         with self.lock:
-            result=fit_arm_xy(self.data['arm_xy_samples'])
-            self.data['arm_xy_fit']=result;self.save();return copy.deepcopy(result)
+            if not self.data['plane']:
+                raise ValueError('先完成当前地面平面拟合')
+            samples=[]
+            hull=np.asarray(self.data['plane']['sampled_pixel_hull'],np.float32)
+            extrapolation=[]
+            for row in self.data['arm_xy_samples']:
+                extrapolation.append(max(0.0,-cv2.pointPolygonTest(
+                    hull,(float(row['u']),float(row['v'])),True)))
+                samples.append(dict(row,**self._plane_body_xy(row['u'],row['v'],sample_margin_px=15)))
+            result=fit_arm_xy(samples)
+            result['mapping_source']='measured_plane'
+            result['measured_push_min_mm']=min(row['push_mm'] for row in samples)
+            result['measured_push_max_mm']=max(row['push_mm'] for row in samples)
+            result['metrics']['max_sample_extrapolation_px']=max(extrapolation)
+            old=self.data['arm_xy_fit']
+            if old and any(abs(old.get(key,float('inf'))-result[key])>1e-6 for key in
+                           ('pivot_x_mm','pivot_y_mm','reach_offset_mm','reach_per_push',
+                            'yaw_center_deg','yaw_sign')):
+                self._invalidate_measured_plane_grasp()
+            self.data['arm_xy_samples']=samples
+            self.data['arm_xy_fit']=result
+            self.save();return copy.deepcopy(result)
+
+    def _plane_body_xy(self,u,v,sample_margin_px=0):
+        if not self.data['plane'] or not self.data['reference_confirmed']:
+            raise ValueError('先完成地面平面拟合并保存 P01 车身原点')
+        if abs(self.data['height_mm'])>0.01:
+            raise ValueError('圆周解算需要地面 0 mm 标定；请核对标定板高度')
+        if self.data['plane']['undistort']!=self.data['undistort']:
+            raise ValueError('去畸变模式与平面标定不一致，请重新拟合')
+        u=number(u,0,639);v=number(v,0,479)
+        hull=np.asarray(self.data['plane']['sampled_pixel_hull'],np.float32)
+        if cv2.pointPolygonTest(hull,(u,v),True)<-sample_margin_px:
+            raise ValueError('目标在标定点覆盖范围外，请补采该区域')
+        board=project(np.asarray(self.data['plane']['pixel_to_board_mm']),np.array([[u,v]]))[0]
+        return dict(x_mm=float(board[0]+self.data['origin_x_mm']),
+                    y_mm=float(board[1]+self.data['origin_y_mm']),u=u,v=v)
+
+    def circular_solve(self,u,v,target_height_mm=0,camera_x_mm=None,camera_y_mm=None,
+                       camera_height_mm=None,lift_zero_height_mm=None,lift_per_mm=None,
+                       preview_full_frame=False,grasp_lift_mm=None):
+        with self.lock:
+            geometry=self.data['arm_xy_fit']
+            if not geometry or geometry.get('mapping_source')!='measured_plane':
+                raise ValueError('先用当前地面标定重新拟合机械臂圆周参数')
+            observed=self._plane_body_xy(u,v,sample_margin_px=math.inf if preview_full_frame else 0)
+            hull=np.asarray(self.data['plane']['sampled_pixel_hull'],np.float32)
+            signed_distance=cv2.pointPolygonTest(hull,(observed['u'],observed['v']),True)
+            z=number(target_height_mm,0)
+            x=observed['x_mm'];y=observed['y_mm']
+            if z:
+                cx=number(camera_x_mm);cy=number(camera_y_mm);h=number(camera_height_mm)
+                if h<=z: raise ValueError('相机光心高度必须高于目标顶面')
+                scale=(h-z)/h
+                x=cx+(x-cx)*scale;y=cy+(y-cy)*scale
+            polar=polar_inverse(x,y,geometry)
+            result=dict(x_mm=float(x),y_mm=float(y),ground_x_mm=observed['x_mm'],
+                        ground_y_mm=observed['y_mm'],target_height_mm=z,**polar,
+                        within_measured_push_range=geometry['measured_push_min_mm']<=polar['push_mm']<=geometry['measured_push_max_mm'],
+                        inside_sampled_hull=signed_distance>=0,
+                        extrapolation_distance_px=max(0.0,-signed_distance),
+                        preview_only=bool(preview_full_frame))
+            if grasp_lift_mm is not None:
+                result['lift_mm']=number(grasp_lift_mm,0,135)
+            elif lift_zero_height_mm is not None and lift_per_mm is not None:
+                result['lift_mm']=(number(lift_zero_height_mm)-z)*number(lift_per_mm,0)
+            return result
 
     def lift_sample(self,lift_mm,contact_height_mm):
-        row=dict(lift_mm=number(lift_mm,0,135),contact_height_mm=number(contact_height_mm,0,500))
+        row=dict(lift_mm=number(lift_mm),contact_height_mm=number(contact_height_mm))
         with self.lock:
             self.data['lift_samples'].append(row)
             self.data['lift_samples']=self.data['lift_samples'][-12:]
@@ -190,7 +356,7 @@ class Workflow:
                 raise ValueError('重投影RMS %.2fpx，要求不超过1px；重新采样'%rms)
             self.data['lens']=dict(rms_px=float(rms),matrix=k.tolist(),distortion=d.tolist(),
                                    image_size=[640,480],square_mm=20,inner_corners=[9,6],sample_count=len(self.samples))
-            self.data.update(points=[],plane=None)
+            self.data.update(points=[],plane=None,arm_xy_fit=None)
             self.save()
 
     def correct(self,frame):

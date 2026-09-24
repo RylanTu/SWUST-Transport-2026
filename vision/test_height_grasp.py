@@ -42,6 +42,15 @@ class HeightGraspTests(unittest.TestCase):
         f=fixture();f['push_max_mm']=120
         with self.assertRaises(ValueError): calibrate(f)
 
+    def test_fixed_raw_grasp_lift_is_separate_from_object_height(self):
+        f=fixture()
+        del f['lift_zero_height_mm'],f['lift_per_mm']
+        f['grasp_lift_mm']=37
+        f['target_height_mm']=145
+        c=calibrate(f)
+        self.assertEqual(solve(c,319.5,239.5)['lift_mm'],37)
+        self.assertIn('#define RH_GRASP_LIFT_MM',header(c))
+
     def test_firmware_matches_python(self):
         root=Path(__file__).resolve().parents[1]
         src=(root/'firmware/app/raw_height_grasp.h').read_text()
@@ -65,6 +74,9 @@ class HeightGraspTests(unittest.TestCase):
         scope=dict(np=np,time=time,cap=object(),prepare_raw_camera=lambda:None,
                    read_raw_frame=lambda c:next(frames),MSG_POSITION=80,
                    material_top_circles=lambda f,r:[dict(color='2',u=350,v=200,quality=.9),dict(color='1',u=10,v=10,quality=1)],
+                   load_height_vision_config=lambda:{'mapping_source':'measured_plane'},
+                   solve_height_grasp=lambda c,u,v:{'push_mm':100,'yaw_deg':180,'lift_mm':37},
+                   height_vision_pixel=lambda u,v,c:(u,v),
                    send_data=lambda *args:sent.append(args))
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
         scope['run_height_grasp_target']('2')

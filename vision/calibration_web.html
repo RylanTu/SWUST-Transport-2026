@@ -25,13 +25,13 @@
 <p class="hint" id="poseSource">新版固件由主控回报位置，并从机械臂旋转PWM寄存器换算角度。DONE 仍不等于电机实际到位。</p>
 <button id="pwmQuery" data-action="pwm_query">读取夹爪PWM（不移动）</button><p class="hint" id="pwmState">尚未读取；需要本次RAW GRAB V4固件。读取寄存器不能代替测量实际信号线。</p>
 <div class="note"><span id="rawAlignmentState">机械臂标定状态：尚未查询</span><p class="hint">RAW GRAB V6上电即进入独立机械标定，不依赖跑图或视觉解锁。首次点击“转到夹取准备位”后，主控建立推出与升降坐标基准。</p><label class="check" id="legacyUnlockCheck"><input id="rawManualConfirmed" type="checkbox"><span>旧版固件：我已确认底盘停车和机构姿态，允许解除旧对齐锁。</span></label><button class="motion" id="rawUnlock">旧版固件手动解锁</button></div>
-<details open id="adoptBox"><summary>确认起始坐标</summary><div class="inputs"><label>当前推出软件坐标<input id="adoptPush" type="number" value="40" step="1"></label><label>当前升降软件坐标<input id="adoptLift" type="number" value="0" step="1" min="0" max="135"></label><label>当前实际旋转角<input id="adoptYaw" type="number" value="180" step="1" min="160" max="200"></label></div>
+<details open id="adoptBox"><summary>确认起始坐标（旧版固件）</summary><div class="inputs"><label>当前推出软件坐标<input id="adoptPush" type="number" value="40" step="1"></label><label>当前升降软件坐标<input id="adoptLift" type="number" value="0" step="1"></label><label>当前机械臂旋转角<input id="adoptYaw" type="number" value="180" step="1" min="0" max="360"></label></div>
 <label class="check"><input id="confirmed" type="checkbox"><span>我已现场确认这些坐标正确；若刚到调试准备位，推出为40、升降为0。采用坐标不会移动机构。</span></label><button id="adopt">采用已知坐标</button></details>
 <div class="section"><div class="row between"><b>前推 / 退回</b><label class="row">单步 mm<input id="pushStep" class="step" type="number" min="1" max="5" value="1"></label></div><div class="buttons"><button class="motion" id="back">← 退回一步</button><button class="motion" id="forward">前推一步 →</button></div>
 <div class="row"><input id="pushTarget" style="flex:1" type="number" value="120" step="1" aria-label="前推目标毫米"><button class="motion" id="pushTo">推到指定位置</button></div><p class="hint">使用名义推杆坐标，不是距轮边距离。仅升降0时可前推；目标自动拆成≤5mm的点动。</p></div>
 <div class="section"><b>升降 / 夹爪</b><div class="buttons"><button class="motion" id="raise">升起 10 mm</button><button class="motion" id="lower">下降 10 mm</button><button class="motion" data-action="open">开爪</button><button class="motion" data-action="close">闭爪</button></div>
 <div class="row"><button class="motion" id="upper">开爪并升回 0</button><button class="motion primary" id="grasp">下降并夹取（37 mm）</button></div><p class="hint">下抓保持当前前推位置，分段下降到保存的网页高度，闭爪后停住，不搬运物块。</p></div>
-<div class="section"><b>旋转 / 标定准备位</b><div class="row"><input id="yawTarget" style="flex:1" type="number" value="180" min="160" max="200" step="1" aria-label="旋转目标角"><button class="motion" id="yawTo">转到指定实际角度</button><button class="motion primary" id="prepareArm">转到夹取准备位</button></div><p class="hint">准备位依次开爪、升回0、回到准备推出量并转到保存的实际角度。执行前必须确认当前推出、升降和旋转坐标。</p></div>
+<div class="section"><b>旋转 / 标定准备位</b><div class="row"><input id="yawTarget" style="flex:1" type="number" value="180" min="0" max="360" step="1" aria-label="机械臂旋转目标角"><button class="motion" id="yawTo">转到指定机械臂角度</button><button class="motion primary" id="prepareArm">转到夹取准备位</button></div><p class="hint">机械臂旋转角使用完整PWM角度范围0～360°。执行前必须确认机构周围没有干涉。</p></div>
 <div class="section"><button class="danger" id="cancel">取消后续步骤</button><p class="hint warning">当前已发出的动作完成后才停止后续步骤，此按钮不是硬件急停。线缆拉紧或碰撞时使用现场急停。</p><div id="error"></div></div></section>
 <section class="card"><h2>怎么标定</h2><p>① 到站后查询固件、确认准备位坐标。</p><p>② 小步前推，量轮边距离，记录软件坐标与实际距离。</p><p>③ 开爪逐级下降，确定能围住物块的高度，再试夹。</p><p>④ 实物对准后升回上位、退到准备位，读取目标圆心 U/V，保存并导出配置。</p><p class="hint">40mm 对应轮边70mm时，若实测比例为1:1，150mm轮边目标对应软件推出120mm；实际比例需用两个距离点测量。</p></section>
 <section class="card"><h2>动作记录</h2><pre id="log">等待操作…</pre><span class="hint" id="jobState">空闲</span></section>
@@ -41,11 +41,13 @@
 <div class="section"><h2>① 旧版棋盘格镜头标定（备用）</h2><p class="hint">需要另备20mm方格、9×6内角点棋盘。每次改变位置、倾角或距离，覆盖中心与四角；只记录角点，不保存照片。至少15张，最多25张。本次角点样本重启后清空，已计算内参会保留。</p>
 <div class="row"><button class="calibrationAction" id="captureLens">采集当前棋盘格</button><button class="calibrationAction" id="fitLens">计算镜头内参</button><button class="calibrationAction" id="clearLens">清空镜头标定</button></div><p id="lensResult"></p>
 <label class="check"><input type="checkbox" id="undistort"><span>开启网页去畸变（切换会清空平面点，必须重新采样）</span></label>
-<p class="hint warning">去畸变目前用于本网页，正式识别程序尚未加载这些内参。开启后所得平面映射不能直接用于未校正的正式视觉坐标。</p></div>
-<div class="section"><h2>② 平面采样与坐标原点</h2><p class="hint">启动上方相机后冻结画面，点击下方黑点中心，选择点号并记录。P01–P10拟合，P11–P15独立验证；最大验证误差要求≤3mm。板、小车或相机位置变化时应清空重新采集全部点。</p>
-<button class="calibrationAction" id="freezeFrame">冻结当前画面</button><div style="max-width:640px;margin:15px 0"><img id="calibrationImage" style="display:none;width:100%;height:auto;cursor:crosshair" alt="冻结标定图，点击记录中心坐标"></div>
-<p id="calibrationSelected">尚未冻结画面。</p><div class="row"><select id="pointIndex" style="padding:10px;background:#0d1622;color:#eaf1f9;border:1px solid #40536b;border-radius:8px"></select><button class="calibrationAction" id="recordPoint">记录选中点</button><button class="calibrationAction" id="fitPlane">拟合并验证平面</button><button class="calibrationAction" id="clearPlane">清空平面点</button></div>
-<pre id="pointRows">尚未采样</pre><p id="planeResult"></p>
+<p class="hint warning">网页会对冻结图去畸变后再记录平面点；正式识别程序需采用相同内参和去畸变方式，不能直接使用原始像素坐标。画面边缘只有被标定点凸包覆盖且经过独立验证时才可用于抓取。</p></div>
+<div class="section"><h2>② 平面采样与坐标原点</h2><p class="hint">镜头标定后开启上方“网页去畸变”，再采点。同一块15点板最多摆放7次，共105点；每次用尺量新板P01相对首次P01的 X/Y 偏移并填入下方。每次前10点拟合、后5点独立验证。已保存的点会保留，刷新后自动选中下一未记录点。标定板须始终在目标所在平面；相机或车身移动后重新采集。</p>
+<button class="calibrationAction" id="freezeFrame">冻结上方预览画面</button><p class="hint">先点击这个按钮抓取上方实时预览；冻结图会显示在按钮下方，之后要在下面这张冻结图上点击目标或靶心。平面独立验证最大误差允许 10 mm。</p><div style="max-width:640px;margin:15px 0"><img id="calibrationImage" style="display:none;width:100%;height:auto;cursor:crosshair" alt="冻结上方预览得到的标定图，点击记录中心坐标"></div>
+<p id="calibrationSelected">尚未冻结画面。</p><div class="inputs"><label>本次板P01相对首次P01的 X 偏移 mm<input id="boardOffsetX" type="number" value="0" step="any"></label><label>本次板P01相对首次P01的 Y 偏移 mm<input id="boardOffsetY" type="number" value="0" step="any"></label></div><p class="hint" id="boardOffsetHint"></p><div class="row"><select id="pointIndex" style="padding:10px;background:#0d1622;color:#eaf1f9;border:1px solid #40536b"></select><button class="calibrationAction" id="recordPoint">记录选中点</button><button class="calibrationAction" id="fitPlane">拟合并验证平面</button><button class="calibrationAction" id="clearPlane">清空平面点</button></div>
+<pre id="pointRows">尚未采样</pre><p id="planeResult"></p><div class="row"><button class="calibrationAction" id="usePlaneForGrasp">将验证后的地面映射用于夹取</button></div><p class="hint">需先标定镜头、开启去畸变，在地面高度 0 mm 的平板上采集并通过独立验证，再保存下方“四角与高度”的机械参数。采用后，冻结图夹取解算使用这套地面映射；采样凸包外继续拒绝。</p>
+<div class="row"><button class="calibrationAction primary" id="configureRawGrasp">用当前平面与圆周参数生成原料区夹取配置</button></div><p class="hint">读取下方相机光心 X/Y、高度、物块顶面高度及固定下降量；自动采用当前地面映射和机械臂圆周拟合。网页保存后还需导出配置、编译烧录 STM32，正式抓取才会改变。</p>
+<p id="fullFramePreview" class="hint">拟合平面后显示全画面四角的推算坐标。</p><div class="row"><button class="calibrationAction" id="circularPredict">按圆周几何推算全画面选中目标</button></div><p id="circularResult" class="hint">冻结画面后可点击任意有效像素。采样凸包以外属于外推，会标出离验证区的像素距离；仅供预览，不用于驱动机构。物块顶面高于地面时，须实测并填写下方摄像头光心 X/Y、高度和物块顶面高度。</p>
 <div class="inputs"><label>P01左右偏移：相对夹持中线，向右为正 mm<input id="boardOriginX" type="number" value="0" step="any"></label><label>P01沿前推方向距轮边 mm<input id="boardOriginY" type="number" value="0" step="any"></label><label>物块顶面／板面离地高度 mm<input id="planeHeight" type="number" value="70" step="any"></label></div><button class="calibrationAction" id="saveReference" style="margin-top:12px">保存实测原点与高度</button><p class="hint">板坐标加原点偏移得到车身坐标；板轴必须沿车身方向摆正。此高度只记录标定条件，不是升降目标；高度变化后重新验证。</p></div>
 <div class="section"><h2>③ 前推机械标定</h2><p class="hint">在上位使用机构区按钮定位，用尺子量夹持中心沿前推方向距轮边的距离。至少2个不同前推量的拟合点（跨度≥5mm），再独立实测1个验证点；统一从同一方向接近目标。所有距离是尺子实测，不是软件坐标。</p>
 <div class="inputs"><label>名义推出 mm<input id="samplePush" type="number" value="40" step="any"></label><label>夹持中心实际轮边距离 mm<input id="sampleDistance" type="number" step="any"></label></div><div class="row" style="margin-top:12px"><button id="useCurrentPush">填入当前名义推出</button><select id="mechanicalRole" style="padding:10px;background:#0d1622;color:#eaf1f9"><option value="train">拟合点</option><option value="check">独立验证点</option></select><button class="calibrationAction" id="recordMechanical">记录实测距离</button><button class="calibrationAction" id="fitMechanical">拟合并验证机械</button><button class="calibrationAction" id="clearMechanical">清空机械采样</button></div>
@@ -73,7 +75,7 @@
 <div class="note" style="margin-top:14px"><b>推荐：标签板自动标定</b><br><span class="hint">按100%打印套件并贴到硬平板。先拿起标定板采集12至25个不同位置和倾角的画面来计算镜头，再把板平放在地面、X箭头向右、Y箭头向前，自动计算四角、摄像头高度和倾角。</span>
 <div class="row" style="margin-top:10px"><a class="button" href="/download/calibration-kit.pdf" target="_blank" rel="noopener">下载标签标定套件 PDF</a><button class="calibrationAction" id="captureFiducial">采集一张标签板</button><button class="calibrationAction" id="fitFiducialLens">计算镜头参数</button></div>
 <p id="fiducialLensResult">尚未采集标签板。</p>
-<div class="inputs" style="margin-top:10px"><label>标定板原点车身 X<input id="fiducialOriginX" type="number" value="0" step="any"></label><label>标定板原点车身 Y<input id="fiducialOriginY" type="number" value="0" step="any"></label></div>
+<div class="inputs" style="margin-top:10px"><label>标定板原点车身 X<input id="fiducialOriginX" type="number" value="0" step="any"></label><label>标定板原点车身 Y<input id="fiducialOriginY" type="number" value="0" step="any"></label><label>打印后实测标签边长 mm<input id="fiducialTagMm" type="number" value="30" step="any"></label></div>
 <button class="calibrationAction primary" id="fitFiducialGround" style="margin-top:10px">识别地面标定板并自动填写</button><p id="fiducialGroundResult" class="hint">板左下角圆点为原点；标签ID 0至3在靠近原点的一排。</p></div>
 <div class="note" style="margin-top:14px"><b>第一步：填写地面四角</b><br><span class="hint">这里填真实地面坐标，不是像素。原点可以自定，但四角、相机和旋转轴必须使用同一个原点。</span></div>
 <div class="inputs">
@@ -84,15 +86,16 @@
 </div>
 <div class="section"><b>第二步：填写摄像头与物块高度</b><div class="inputs" style="margin-top:10px">
 <label>摄像头光心 X<input id="heightCameraX" type="number" step="any"></label><label>摄像头光心 Y<input id="heightCameraY" type="number" step="any"></label>
-<label>摄像头离地高度<input id="heightCameraH" type="number" min="1" step="any"></label><label>物块顶面离地高度<input id="heightTargetH" type="number" min="0" step="any"></label>
-</div><p class="hint">摄像头高度量到镜头光心。以后同一摄像头姿态下，只需改物块顶面高度，不需要重测四角。</p></div>
+<label>摄像头光心离地高度（实测）<input id="heightCameraH" type="number" step="any"></label><label>物块顶面离地高度<input id="heightTargetH" type="number" step="any"></label>
+<label>原料区固定下降软件量 mm<input id="heightGraspLift" type="number" step="any"></label>
+</div><p class="hint">相机光心 X/Y 是镜头垂直投影到地面后的车身坐标，必须与标定板和机械臂旋转轴使用同一原点。采用实测平面映射时，请用尺测量光心位置和离地高度；物块顶面高度变化后再修改目标高度。打印缩放会影响标签法自动高度。</p></div>
 <div class="section"><b>第三步：填写机械臂几何</b><div class="inputs" style="margin-top:10px">
 <label>旋转轴中心 X<input id="heightPivotX" type="number" step="any"></label><label>旋转轴中心 Y<input id="heightPivotY" type="number" step="any"></label>
 <label>推出 0 mm 时夹爪半径<input id="heightReachOffset" type="number" step="any"></label><label>每推出 1 mm 的半径变化<input id="heightReachPerPush" type="number" min="0" step="any"></label>
 <label>正前方实际旋转角<input id="heightYawCenter" type="number" step="any"></label><label>向右旋转时角度方向<select id="heightYawSign" style="display:block;margin-top:5px;width:100%;padding:9px;background:#0d1622;color:#eaf1f9;border:1px solid #3b4c61;border-radius:8px"><option value="1">角度增大（+1）</option><option value="-1">角度减小（−1）</option></select></label>
 <label>升降 0 mm 时夹爪接触高度<input id="heightLiftZero" type="number" step="any"></label><label>每下降 1 mm 的软件量<input id="heightLiftPerMm" type="number" min="0" step="any"></label>
 </div>
-<details open><summary>用地面靶点拟合机械臂平面位置</summary><p class="hint">先冻结画面并点击靶心，再手动把夹爪中心对准该靶点。填写此时推出量和实际旋转角后记录；靶点可移动到不同位置，不要求摄像头观察夹爪全部行程。</p>
+<details open><summary>用地面靶点拟合机械臂圆周参数</summary><p class="hint">先冻结画面并点击靶心，再手动把夹爪中心对准该靶点。记录此时主控回报的推出量和机械臂旋转角。拟合时会把旧靶点重新投到当前地面标定坐标，求旋转中心、零推出半径、每毫米推出的半径变化与角度方向；实际目标必须在已标定画面内。</p>
 <div class="inputs"><label>主控推出量 mm<input id="armTargetPush" type="number" readonly></label><label>机械臂PWM换算角 °<input id="armTargetYaw" type="number" readonly></label></div>
 <div class="row" style="margin-top:10px"><button id="useCurrentArmPush">读取主控当前姿态</button><button class="calibrationAction" id="captureArmTarget">记录当前对准点</button><button class="calibrationAction" id="fitArmTargets">拟合平面参数</button></div><p id="armTargetResult" class="hint">至少6点，并覆盖近端、远端、左侧、中间和右侧；记录时自动采用主控回报值。</p>
 <div class="section"><b>升降接触高度标定</b><p class="hint">让夹爪刚好接触地面或已知高度的平垫块，填写接触面实际离地高度和当前升降软件量。至少记录地面与一个高度相差10mm以上的垫块。</p><div class="inputs"><label>当前升降量 mm<input id="liftSampleSoftware" type="number" step="any"></label><label>接触面实际离地高度 mm<input id="liftSampleHeight" type="number" value="0" step="any"></label></div><div class="row" style="margin-top:10px"><button id="useCurrentLift">填入网页当前升降量</button><button class="calibrationAction" id="captureLiftSample">记录接触高度</button><button class="calibrationAction" id="fitLiftSamples">拟合升降参数</button><button class="calibrationAction" id="clearArmSamples">清空机械样本</button></div><p id="liftSampleResult" class="hint">尚未采样。</p></div></details>
@@ -105,7 +108,7 @@
 <label>推出最小值<input id="heightPushMin" type="number" step="any"></label><label>推出最大值<input id="heightPushMax" type="number" step="any"></label>
 <label>旋转最小角<input id="heightYawMin" type="number" step="any"></label><label>旋转最大角<input id="heightYawMax" type="number" step="any"></label>
 </div></details>
-<div class="row" style="margin-top:16px"><button class="primary" id="saveHeightConfig">保存标定</button><button id="heightPredict">计算冻结图选中目标</button><a class="button" href="/download/raw_height_config.h">导出固件配置 .h</a></div>
+<div class="row" style="margin-top:16px"><button class="primary" id="saveHeightConfig">保存标定</button><button id="heightPredict">按圆周模型推算冻结图目标</button><a class="button" href="/download/raw_height_config.h">导出固件配置 .h</a></div>
 <pre id="heightResult">尚未标定。所有必填项填写完成后保存；再冻结画面并点击多个目标，核对计算位置。</pre>
 <details><summary>高级：查看或导入原始 JSON</summary><textarea id="heightConfig" rows="14" style="width:100%;box-sizing:border-box;background:#0d1622;color:var(--text);border:1px solid #3b4c61;border-radius:8px;padding:12px"></textarea><button id="loadHeightJson" style="margin-top:10px">将 JSON 载入上方表单</button></details>
 </section>
@@ -131,7 +134,7 @@ el('yawTo').onclick=()=>action('yaw_to',Number(el('yawTarget').value));el('prepa
 el('cancel').onclick=()=>perform(()=>post('/api/cancel',{}));el('adopt').onclick=()=>perform(()=>post('/api/adopt',{push_mm:Number(el('adoptPush').value),lift_mm:Number(el('adoptLift').value),yaw_deg:Number(el('adoptYaw').value),confirmed:el('confirmed').checked}));
 el('video').onclick=event=>{const rect=event.target.getBoundingClientRect();selected={center_u:Math.round((event.clientX-rect.left)/rect.width*640),center_v:Math.round((event.clientY-rect.top)/rect.height*480)};selected.center_u=Math.min(639,Math.max(0,selected.center_u));selected.center_v=Math.min(479,Math.max(0,selected.center_v));el('clicked').textContent='选中 U='+selected.center_u+'，V='+selected.center_v;el('pickCenter').disabled=false};el('pickCenter').onclick=()=>{if(!selected)return;el('setting_center_u').value=selected.center_u;el('setting_center_v').value=selected.center_v;toast('目标已填入。请保存参数；STM32自动对齐需重新烧录。')};
 refresh();setInterval(refresh,1000);
-</script><script src="/calibration_ui.js?v=arm-pwm-v2"></script><script src="/navigation_ui.js"></script></body></html>
+</script><script src="/calibration_ui.js?v=raw-circle-v1"></script><script src="/navigation_ui.js"></script></body></html>
 
 
 
