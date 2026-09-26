@@ -24,7 +24,7 @@ sudo bash start_calibration_web.sh
 sudo systemctl status swust-calibration-web --no-pager
 ```
 
-浏览器打开 `http://10.198.6.168:8888`。启动脚本创建临时systemd服务，退出SSH后仍运行，重启Jetson后需要再次手动启动；不会设置开机自启，也不会自动打开相机或驱动机械。默认串口是 `/dev/ttyUSB0`。自定义端口与串口：`sudo bash start_calibration_web.sh 8889 /dev/ttyUSB1`，更换参数前先停止已有服务。
+浏览器打开 `http://10.198.6.168:8888`，首页是一屏精细试夹标定；基础镜头、平面、机械参数页面在 `/advanced`。小数点动需主控回报 `RAW GRAB V7`，旧 V6 只支持整数动作。启动脚本创建临时systemd服务，退出SSH后仍运行，重启Jetson后需要再次手动启动；不会设置开机自启，也不会自动打开相机或驱动机械。默认串口是 `/dev/ttyUSB0`。自定义端口与串口：`sudo bash start_calibration_web.sh 8889 /dev/ttyUSB1`，更换参数前先停止已有服务。
 
 ```bash
 sudo journalctl -u swust-calibration-web -n 50 --no-pager

@@ -16,7 +16,8 @@ typedef struct {
 
 Servo_t yuantai = {54.9f, 0.0f, 54.9f, 0, 0, 0, Servo_SetAngle4_yuntai};
 Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
-Servo_t wukuaipingtai = {20.0f, 20.0f, 20.0f, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
+/* PWM CCR3 starts at 944, which is 60 degrees for this servo mapping. */
+Servo_t wukuaipingtai = {60.0f, 60.0f, 60.0f, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
 
 void PWM_Init(void)
 {
@@ -185,6 +186,10 @@ void set_zhuashou_kai(void)
 void set_wukuaipingtai_Angle(float target, float time){
 	target -=0.0f; 
     Servo_t *servo = &wukuaipingtai;
+    /* Repeated commands keep position; retarget from the current PWM angle. */
+    if (servo->moving_flag == 0 && fabsf(target - servo->current_angle) < 0.1f) return;
+    servo->start_angle = servo->current_angle;
+    servo->t = 0;
     servo->target_angle = target;
 	servo->time = time;
     servo->moving_flag = 1;

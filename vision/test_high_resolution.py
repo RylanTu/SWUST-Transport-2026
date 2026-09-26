@@ -57,6 +57,19 @@ class HighResolutionTests(unittest.TestCase):
    self.assertIn('width=(int)3264, height=(int)2464',source)
    self.assertIn('sensor-mode=0',source)
    self.assertNotIn('width=(int)640',source)
+   with patch.dict(r.os.environ,{'SWUST_COLOR_CAMERA_RING':'csi:0'}):
+    r.open_camera('/dev/video0',group='ring',size=(640,480))
+   source,backend=opened.call_args.args
+   self.assertIn('sensor-mode=0',source)
+   self.assertIn('width=(int)3264, height=(int)2464',source)
+   self.assertEqual(backend,cv2.CAP_GSTREAMER)
+ def test_ring_view_uses_center_of_full_sensor(self):
+  frame=np.zeros((2464,3264),np.uint8)
+  frame[692+519,672+955]=255
+  fine=r.station_view(frame,True)
+  self.assertEqual(fine.shape,(1080,1920))
+  self.assertEqual(fine[519,955],255)
+  self.assertEqual(r.station_view(frame,False).shape,(480,640))
  def test_full_sensor_preserves_all_edges_and_circle_geometry(self):
   frame=np.zeros((2464,3264,3),np.uint8)
   frame[:20]=255;frame[-20:]=255;frame[:,:20]=255;frame[:,-20:]=255

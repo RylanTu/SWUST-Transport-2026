@@ -14,7 +14,12 @@ try:
 except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
-from height_grasp import solve as solve_height_grasp
+from height_grasp import (solve as solve_height_grasp,
+                          target_height_mm as resolve_height_grasp,
+                          pixel_at_reference_height, compensated_pose,
+                          pixel_for_body_xy_at_reference)
+from station_ring import (find_station_center, load_station_target,
+                          fine_station_crop, coarse_packet_center)
 
 # Recognition implementation is embedded for single-file deployment.
 import json
@@ -352,20 +357,24 @@ def open_camera(camera, backend=None, group='material', draft=False, size=(640, 
     # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
     if isinstance(camera, str) and camera.startswith('csi:'):
         sensor = int(camera.split(':', 1)[1])
-        # Full sensor mode preserves the material station's complete view.
-        width, height = (3264, 2464)
+        # Material and ring recognition share the full sensor. A standalone
+        # ungrouped 1080p request remains available for camera diagnostics.
+        mode, width, height, fps = ((2, 1920, 1080, 30) if
+                                    group is None and size == (1920, 1080)
+                                    else (0, 3264, 2464, 21))
         flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
         if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
             raise RecognitionError('CSI CONFIG ERROR')
         camera = (
-            'nvarguscamerasrc sensor-id=%d sensor-mode=0 exposurecompensation=%g ! '
-            'video/x-raw(memory:NVMM), width=(int)3264, height=(int)2464, '
-            'format=(string)NV12, framerate=(fraction)21/1 ! '
+            'nvarguscamerasrc sensor-id=%d sensor-mode=%d exposurecompensation=%g ! '
+            'video/x-raw(memory:NVMM), width=(int)%d, height=(int)%d, '
+            'format=(string)NV12, framerate=(fraction)%d/1 ! '
             'nvvidconv flip-method=%d ! '
             'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
             'videoconvert ! video/x-raw, format=(string)BGR ! '
             'appsink max-buffers=1 drop=true sync=false'
-        ) % (sensor, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')), flip, width, height)
+        ) % (sensor, mode, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')),
+             width, height, fps, flip, width, height)
         backend = cv2.CAP_GSTREAMER
     elif os.name == 'posix' and (isinstance(camera, int) or
             isinstance(camera, str) and camera.startswith('/dev/video')):
@@ -982,7 +991,6 @@ def prepare_raw_camera(reopen=False):
                 if not ok or frame is None: raise RecognitionError('FRAME ERROR')
     if not cap.isOpened():
         raise RecognitionError('CAMERA ERROR')
-    apply_camera_controls(cap, 'material')
 
 
 def read_raw_frame(capture):
@@ -1021,9 +1029,15 @@ def height_vision_pixel(u, v, config):
     return float(corrected[0]),float(corrected[1])
 
 
-def run_height_grasp_target(color):
-    """Return current target pixels after consecutive identity/position checks."""
+def run_height_grasp_target(color, height_mm=None):
+    """Locate a top circle and compensate its outgoing pixel for top height.
+
+    ``height_mm`` is the optional top height above ground. The STM32 packet and
+    its fixed 37 mm gripper position stay unchanged; only outgoing U/V move to
+    the equivalent pixel on the MCU's compiled reference-height plane.
+    """
     config=load_height_vision_config()
+    target_height=resolve_height_grasp(config,color,height_mm)
     prepare_raw_camera()
     capture=cap
     previous=None
@@ -1031,7 +1045,12 @@ def run_height_grasp_target(color):
     started=time.monotonic()
     while time.monotonic()-started < 10:
         frame=read_raw_frame(capture)
-        rows=[r for r in material_top_circles(frame,None) if str(r['color'])==str(color)]
+        # The yellow cylinder side can form a larger circle when the scene is dim.
+        # Keep yellow on the tested top-face radius; other colours retain their
+        # existing unconstrained radius search.
+        expected_radius=36 if str(color)=='2' else None
+        rows=[r for r in material_top_circles(frame,expected_radius,allow_black=str(color)=='5')
+              if str(r['color'])==str(color)]
         if not rows:
             previous=None;centers=[];continue
         if previous is not None:
@@ -1048,13 +1067,24 @@ def run_height_grasp_target(color):
         previous=uv
         if len(centers)>=4:
             averaged=np.mean(centers,axis=0)
-            solved=solve_height_grasp(config,float(averaged[0]),float(averaged[1]))
-            output_u,output_v=height_vision_pixel(averaged[0],averaged[1],config)
-            if not 0<=output_u<=639 or not 0<=output_v<=479:
+            solved=compensated_pose(config,float(averaged[0]),float(averaged[1]),height_mm=target_height)
+            raw_u,raw_v=height_vision_pixel(averaged[0],averaged[1],config)
+            if solved['correction_x_mm'] or solved['correction_y_mm']:
+                output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
+            else:
+                output_u,output_v=pixel_at_reference_height(config,raw_u,raw_v,target_height)
+            packet_u,packet_v=round(output_u),round(output_v)
+            if not 0<=packet_u<=639 or not 0<=packet_v<=479:
                 raise RecognitionError('HEIGHT PIXEL ERROR')
-            print('RAW circle: U=%.1f V=%.1f push=%.1f yaw=%.1f lift=%.1f' %
-                  (output_u,output_v,solved['push_mm'],solved['yaw_deg'],solved['lift_mm']),flush=True)
-            send_data('%04d%04d%s0'%(round(output_u),round(output_v),color),MSG_POSITION)
+            # Check what the unchanged MCU formula will calculate after pixel rounding.
+            encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
+            if error>2:
+                raise RecognitionError('HEIGHT MAP ERROR')
+            print('RAW circle: U=%.1f V=%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
+                  (raw_u,raw_v,target_height,packet_u,packet_v,error,
+                   encoded['push_mm'],encoded['yaw_deg'],encoded['lift_mm']),flush=True)
+            send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
             return
     send_data('RAW TARGET TIME',MSG_ERROR)
 
@@ -1178,9 +1208,9 @@ def run_wukuaiyuanxin_1():
         else:
             # Restart consecutive confirmation but retain identity/radius.
             stable_count = 0
-            if not any(point is not None for point in observations) or identity_jump:
-                color_history = []
-                final_color = None
+            observations = []
+            color_history = []
+            final_color = None
         
     
     pass  # Production runs without GUI.
@@ -2509,28 +2539,55 @@ def run_maduoyuanxin2_centered():  # 初赛放物块的时候，色环第二次�
 
 
 
+def station_view(frame, fine=False, target=(340.0, 140.0)):
+    """Use the shared 640-pixel target in both coarse and fine station views."""
+    if frame.shape[:2] == (2464, 3264):
+        if fine:
+            try:
+                return fine_station_crop(frame, target)
+            except ValueError:
+                raise RecognitionError('STATION TARGET')
+        return working_frame(frame,(640,480))
+    elif frame.shape[:2] != (1080, 1920):
+        raise RecognitionError('STATION SIZE')
+    return frame if fine else working_frame(frame,(640,480))
+
+
 def run_station_center(precision="coarse"):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
     """
-    global cap2
+    global cap, cap2
     fine = precision == "fine"
+    try:
+        target = load_station_target()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print('STATION target error:', exc)
+        send_data('STATION TARGET', MSG_ERROR)
+        return False
     width, height = (1920, 1080) if fine else (640, 480)
-    # A CSI pipeline must negotiate its size when opened, including fine alignment.
-    if cap2 is not None:
-        cap2.release()
-    cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring", size=(width, height))
+    material_source=os.getenv('SWUST_COLOR_CAMERA_MATERIAL','/dev/video0')
+    ring_source=os.getenv('SWUST_COLOR_CAMERA_RING','/dev/video0')
+    try:
+        if material_source==ring_source:
+            if cap2 is not None and cap2 is not cap and cap2.isOpened():
+                cap2.release()
+            prepare_raw_camera()
+            cap2=cap
+        else:
+            if cap is not None and cap.isOpened():
+                cap.release()
+            if cap2 is None or not cap2.isOpened():
+                cap2 = open_camera("/dev/video0", cv2.CAP_V4L2, group="ring", size=(width, height))
+    except (RecognitionError, OSError, ValueError, cv2.error):
+        send_data("camera_error", MSG_ERROR)
+        return False
     if not cap2.isOpened():
         send_data("camera_error", MSG_ERROR)
         return False
-    expected = np.array((955.0, 519.0) if fine else (316.0, 238.0))
-    apply_camera_controls(cap2, "ring")
-    min_radius, max_radius = ((45, 210) if fine else (14, 75))
-    cluster_tolerance = 35.0 if fine else 14.0
     stable_required = 5
-    stable_count = 0
-    last_center = None
+    center_samples = []
     started = time.time()
 
     while time.time() - started < 8.0:
@@ -2538,52 +2595,36 @@ def run_station_center(precision="coarse"):
         if not ok:
             time.sleep(0.03)
             continue
-        if frame.shape[:2] != (1080, 1920):
+        try:
+            frame=station_view(frame,fine,target)
+        except RecognitionError:
             send_data("STATION SIZE", MSG_ERROR)
             return False
-        frame = working_frame(frame, (width, height))
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.GaussianBlur(gray, (9, 9), 2)
-        circles = cv2.HoughCircles(
-            gray, cv2.HOUGH_GRADIENT, dp=1.4,
-            minDist=35 if fine else 18,
-            param1=90, param2=28,
-            minRadius=min_radius, maxRadius=max_radius
-        )
-        if circles is None:
-            stable_count = 0
+        result = find_station_center(frame, fine=fine, target=target)
+        if result is None:
+            center_samples = []
             continue
+        center = (int(round(result['u'])), int(round(result['v'])))
 
-        clusters = []
-        for x, y, _ in circles[0]:
-            point = np.array((float(x), float(y)))
-            for cluster in clusters:
-                if np.linalg.norm(point - cluster["center"]) < cluster_tolerance:
-                    cluster["points"].append(point)
-                    cluster["center"] = np.mean(cluster["points"], axis=0)
-                    break
-            else:
-                clusters.append({"points": [point], "center": point})
-
-        # 中间圆组在粗对正后最接近相机标定中心。
-        center = min(
-            clusters,
-            key=lambda cluster: (
-                np.linalg.norm(cluster["center"] - expected),
-                -len(cluster["points"])
-            )
-        )["center"]
-        center = (int(round(center[0])), int(round(center[1])))
-
-        if last_center is not None and np.linalg.norm(np.array(center) - np.array(last_center)) < 5:
-            stable_count += 1
-        else:
-            stable_count = 1
-        last_center = center
-        if stable_count >= stable_required:
-            send_data(f"{center[0]:04}{center[1]:04}2", MSG_POSITION)
+        # Several concentric edges can move the Hough centre by a few pixels.
+        # Confirm the same physical ring across frames and use its median.
+        if center_samples and np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (18 if fine else 10):
+            center_samples = []
+        center_samples.append(center)
+        center_samples = center_samples[-stable_required:]
+        if len(center_samples) >= stable_required:
+            center = tuple(int(round(value)) for value in np.median(center_samples, axis=0))
+            try:
+                packet_center = center if fine else coarse_packet_center(center, target)
+            except ValueError:
+                send_data('STATION RANGE', MSG_ERROR)
+                return False
+            print('STATION %s middle ring U=%d V=%d target=%.1f,%.1f packet=%d,%d' %
+                  (precision, center[0], center[1], target[0], target[1], packet_center[0], packet_center[1]))
+            send_data(f"{packet_center[0]:04}{packet_center[1]:04}2", MSG_POSITION)
             return True
 
+    print('STATION %s middle ring unavailable' % precision)
     send_data("000000004", MSG_POSITION)
     return False
 
@@ -2903,7 +2944,7 @@ class SerialInterruptHandler:
         elif data == "8":
             print(f"进行站点同心圆精定标")
             run_station_center("fine")
-            if cap2 and cap2.isOpened():
+            if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "9":
             print(f"进行码垛站点粗定标")
@@ -2911,7 +2952,7 @@ class SerialInterruptHandler:
         elif data == "0":
             print(f"进行码垛站点精定标")
             run_station_center("fine")
-            if cap2 and cap2.isOpened():
+            if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "r":
             ser.close()

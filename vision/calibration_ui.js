@@ -1,5 +1,7 @@
 // Shared TOKEN, post(), perform(), state and el() come from the main page.
 let frozenId=null,calibrationClick=null,targetPrediction=null;
+let fineTrialId=null;
+let finePlanData=null;
 let predictionGeometry=null;
 let pointSelectionInitialized=false;
 const calNumber=id=>{const s=el(id).value.trim();if(!s||!Number.isFinite(Number(s)))throw Error('请填写有效数值');return Number(s)};
@@ -23,6 +25,7 @@ function heightToForm(config){
 function heightFromForm(){
   const labels=['左上','右上','右下','左下'];
   const c={...heightTemplate,...heightAutoConfig};
+  delete c.fine_grasp_samples; // 实测试夹点由服务端保存，表单不回传旧副本。
   c.corners_xy_mm=heightCornerFields.map((ids,i)=>ids.map((id,j)=>heightValue(id,labels[i]+' '+(j?'Y':'X'))));
   c.corners_uv=heightPixelFields.map((ids,i)=>ids.map((id,j)=>heightValue(id,labels[i]+'像素 '+(j?'V':'U'))));
   const fixedLift=el('heightGraspLift').value.trim();
@@ -53,6 +56,49 @@ el('clearArmSamples').onclick=()=>perform(async()=>{if(!window.confirm('清空�
 el('saveHeightConfig').onclick=()=>perform(async()=>{await calibration('height_grasp',{config:heightFromForm()});calibrationText('heightResult','已保存。先用冻结画面验证多个位置，再导出配置编译烧录。')});
 el('loadHeightJson').onclick=()=>perform(async()=>{const config=JSON.parse(el('heightConfig').value);heightToForm(config);toast('JSON 已载入表单，检查后点击“保存标定”。')});
 el('heightPredict').onclick=()=>el('circularPredict').click();
+function drawFineGrid(){
+  const canvas=el('fineGridOverlay'),image=el('calibrationImage');
+  if(!finePlanData||!frozenId||image.style.display==='none'){canvas.style.display='none';return}
+  canvas.style.display='block';
+  const ctx=canvas.getContext('2d');ctx.clearRect(0,0,640,480);
+  for(const point of finePlanData.points){
+    ctx.beginPath();ctx.arc(point.u,point.v,point.index===finePlanData.suggested?10:5,0,2*Math.PI);
+    ctx.fillStyle=point.sampled?'#22c55e':point.reachable?'#f59e0b':'#718096';ctx.fill();
+    if(point.index===finePlanData.suggested){ctx.strokeStyle='#49a8ff';ctx.lineWidth=3;ctx.stroke()}
+  }
+}
+async function loadFinePlan(){
+  finePlanData=await calibration('fine_plan',{height_mm:calNumber('fineHeight')});
+  const p=finePlanData;
+  calibrationText('finePlanResult',`80 格中 ${p.reachable} 格位于地面标定覆盖且机械可达范围，已实测 ${p.sampled} 格；累计 ${p.sample_count}/80 个实测点。${p.suggested?`建议下一格：${p.suggested}，约 U=${p.points[p.suggested-1].u} V=${p.points[p.suggested-1].v}。请将物块放到附近后点击其真实圆心。`:'没有待采可达格。'}灰格不可用于自动试夹；要覆盖它们，需先扩大地面标定或机械可达范围。`);
+  drawFineGrid();
+}
+el('finePlan').onclick=()=>perform(loadFinePlan);
+el('fineHeight').onchange=()=>{finePlanData=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;drawFineGrid()};
+el('finePredict').onclick=()=>perform(async()=>{
+  if(!frozenId||!calibrationClick)throw Error('先冻结原料区画面并点击物块顶面圆心');
+  if(!state||state.vision_mode!=='material')throw Error('请切到原料物块模式');
+  const r=await calibration('fine_predict',{...calibrationClick,frame_id:frozenId,height_mm:calNumber('fineHeight')});
+  fineTrialId=r.id;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
+  calibrationText('fineResult',`目标 U=${r.u} V=${r.v}，顶面 ${r.height_mm} mm；解算推出 ${r.push_mm} mm、机械臂旋转 ${r.yaw_deg}°、下降 ${r.lift_mm} mm。当前精细修正 X=${r.correction_x_mm.toFixed(1)} Y=${r.correction_y_mm.toFixed(1)} mm。请现场确认运动路径。`);
+});
+el('fineMove').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_move',value:fineTrialId})});
+el('fineGrasp').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_grasp',value:fineTrialId})});
+el('fineVerify').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_verify',value:fineTrialId});calibrationText('fineVerifyState','正在上移20mm；请等主控回报后观察物块是否仍被夹住。')});
+el('fineRecord').onclick=()=>perform(async()=>{
+  if(!fineTrialId)throw Error('先选点解算试夹');
+  if(!state?.fine_trial?.verify_lift_done)throw Error('先一键上移20mm并确认物块仍被夹住');
+  const r=await calibration('fine_record',{trial_id:fineTrialId,confirmed:el('fineConfirmed').checked});
+  fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
+  calibrationText('fineResult',`已记录第 ${r.sample_count} 个实测点，修正量 ${r.residual_mm.toFixed(1)} mm。下次重新冻结并选点。`);
+  if(finePlanData)await loadFinePlan();
+});
+el('fineRemoveLast').onclick=()=>perform(async()=>{
+  if(!window.confirm('撤销最后一个精细试夹点？'))return;
+  await calibration('fine_remove_last');fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
+  calibrationText('fineResult','已撤销最后一个实测点，请重新选点解算。');
+  if(finePlanData)await loadFinePlan();
+});
 el('circularPredict').onclick=()=>perform(async()=>{
   if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击目标');
   const z=el('heightTargetH').value.trim()?calNumber('heightTargetH'):0;
@@ -73,13 +119,19 @@ async function refreshCalibration(){
   if(!state)return;
   const c=state.calibration;if(!c)return;
   if(!heightLoaded&&c.height_grasp){heightToForm(c.height_grasp);heightLoaded=true}
+  if(c.height_grasp){const rows=c.height_grasp.fine_grasp_samples||[];calibrationText('fineSamples',rows.length?rows.map((r,i)=>`${i+1}. U=${r.u} V=${r.v} 高=${r.height_mm}mm 修正 X=${(r.actual_x_mm-r.predicted_x_mm).toFixed(1)} Y=${(r.actual_y_mm-r.predicted_y_mm).toFixed(1)}mm`).join('\n'):'尚无实测点。')}
+  const verified=Boolean(fineTrialId&&state.fine_trial?.id===fineTrialId&&state.fine_trial.verify_lift_done&&!state.busy);
+  el('fineConfirmed').disabled=!verified;
+  if(!verified)el('fineConfirmed').checked=false;
+  calibrationText('fineVerifyState',verified?`主控已回报上移20mm，当前升降 ${state.fine_trial.verify_lift_mm}mm；请确认物块悬空仍被夹住后再勾选记录。`:'尚未完成上移验证；未验证的试夹不会保存。');
   if(c.fiducial_samples!==undefined&&!c.lens)calibrationText('fiducialLensResult',`已采集 ${c.fiducial_samples}/12 张标签板`);
   if(c.arm_xy_fit)calibrationText('armTargetResult',`已有 ${c.arm_xy_samples.length} 个对准点；XY最大残差 ${c.arm_xy_fit.metrics.max_xy_mm.toFixed(2)} mm${c.arm_xy_fit.mapping_source==='measured_plane'?`，使用当前地面坐标；旧样本越出边界最多 ${(c.arm_xy_fit.metrics.max_sample_extrapolation_px??0).toFixed(1)} px`:'，旧坐标系，需重新点“拟合平面参数”'}`);
   else if(c.arm_xy_samples&&c.arm_xy_samples.length)calibrationText('armTargetResult',`已记录 ${c.arm_xy_samples.length}/6 个夹爪对准点`);
   if(c.lift_fit)calibrationText('liftSampleResult',`已有 ${c.lift_samples.length} 个接触高度；最大误差 ${c.lift_fit.metrics.max_z_mm.toFixed(2)} mm`);
   else if(c.lift_samples&&c.lift_samples.length)calibrationText('liftSampleResult',`已记录 ${c.lift_samples.length}/2 个升降接触样本`);
-  calibrationText('rawAlignmentState',state.version==='RAW GRAB V6'?'独立机械臂标定：无需跑图或解锁；'+(state.pose_ready?'准备位已建立':'点击“转到夹取准备位”建立坐标基准'):'原料对齐状态：'+(state.raw_alignment||'尚未查询或旧固件不支持'));
-  const v6=state.version==='RAW GRAB V6';el('legacyUnlockCheck').style.display=v6?'none':'';el('rawUnlock').style.display=v6?'none':'';el('adoptBox').style.display=v6?'none':'';
+  const modernArm=['RAW GRAB V6','RAW GRAB V7'].includes(state.version);
+  calibrationText('rawAlignmentState',modernArm?'独立机械臂标定：无需跑图或解锁；'+(state.pose_ready?'准备位已建立':'点击“转到夹取准备位”建立坐标基准'):'原料对齐状态：'+(state.raw_alignment||'尚未查询或旧固件不支持'));
+  el('legacyUnlockCheck').style.display=modernArm?'none':'';el('rawUnlock').style.display=modernArm?'none':'';el('adoptBox').style.display=modernArm?'none':'';
   el('pwmQuery').disabled=state.busy;
   calibrationText('pwmState',state.claw_pwm?'夹爪PWM：'+state.claw_pwm.join(' / ')+'；P=比较脉宽，E=使能，M=引脚模式，A=复用；S=分频，N=周期，TICK=计数器变化':'尚未读取；需要本次RAW GRAB V4固件。读取寄存器不能代替测量实际信号线。');
   const geometry=JSON.stringify([c.plane,c.mechanical,c.origin_x_mm,c.origin_y_mm,c.height_mm,c.reference_confirmed]);
@@ -108,7 +160,7 @@ async function refreshCalibration(){
   if(frozenId&&window.lastCalMode!==undefined&&window.lastCalMode!==c.undistort){invalidateFreeze()}
   window.lastCalMode=c.undistort;
 }
-function invalidateFreeze(){frozenId=null;calibrationClick=null;targetPrediction=null;el('calibrationImage').removeAttribute('src');el('calibrationImage').style.display='none';el('fillPrediction').disabled=true}
+function invalidateFreeze(){frozenId=null;calibrationClick=null;targetPrediction=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;el('calibrationImage').removeAttribute('src');el('calibrationImage').style.display='none';el('fillPrediction').disabled=true;drawFineGrid()}
 function syncBoardOffset(c){
   const index=Number(el('pointIndex').value);
   const first=Math.floor((index-1)/15)*15+1;
@@ -119,8 +171,8 @@ function syncBoardOffset(c){
 }
 for(let n=1;n<=105;n++) {const o=document.createElement('option');o.value=n;const local=(n-1)%15;o.textContent=`第${Math.floor((n-1)/15)+1}次 P${String(n).padStart(2,'0')}（板内 P${String(local+1).padStart(2,'0')}，${(local%5)*40},${Math.floor(local/5)*40}）${local<10?'拟合':'验证'}`;el('pointIndex').append(o)}
 el('pointIndex').onchange=()=>{if(state?.calibration)syncBoardOffset(state.calibration)};
-el('freezeFrame').onclick=()=>perform(async()=>{const r=await calibration('freeze');frozenId=r.frame_id;calibrationClick=null;targetPrediction=null;el('fillPrediction').disabled=true;el('calibrationImage').src='/snapshot.jpg?t='+Date.now();el('calibrationImage').style.display='block';calibrationText('calibrationSelected','点击冻结图上的黑点中心或目标圆心。')});
-el('calibrationImage').onclick=e=>{const r=e.target.getBoundingClientRect();calibrationClick={u:Math.min(639,Math.max(0,Math.round((e.clientX-r.left)*640/r.width))),v:Math.min(479,Math.max(0,Math.round((e.clientY-r.top)*480/r.height)))};targetPrediction=null;el('fillPrediction').disabled=true;calibrationText('calibrationSelected',`选中 U=${calibrationClick.u}，V=${calibrationClick.v}`)};
+el('freezeFrame').onclick=()=>perform(async()=>{const r=await calibration('freeze');frozenId=r.frame_id;calibrationClick=null;targetPrediction=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;el('fillPrediction').disabled=true;el('calibrationImage').src='/snapshot.jpg?t='+Date.now();el('calibrationImage').style.display='block';drawFineGrid();calibrationText('calibrationSelected','点击冻结图上的黑点中心或目标圆心。')});
+el('calibrationImage').onclick=e=>{const r=e.target.getBoundingClientRect();calibrationClick={u:Math.min(639,Math.max(0,Math.round((e.clientX-r.left)*640/r.width))),v:Math.min(479,Math.max(0,Math.round((e.clientY-r.top)*480/r.height)))};targetPrediction=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;el('fillPrediction').disabled=true;calibrationText('calibrationSelected',`选中 U=${calibrationClick.u}，V=${calibrationClick.v}`)};
 el('recordPoint').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击黑点');const index=Number(el('pointIndex').value);await calibration('point',{index,...calibrationClick,board_offset_x_mm:calNumber('boardOffsetX'),board_offset_y_mm:calNumber('boardOffsetY'),frame_id:frozenId});el('pointIndex').value=Math.min(105,index+1);if(index<105&&index%15===0){el('boardOffsetX').value='';el('boardOffsetY').value='';calibrationText('boardOffsetHint','新的一次摆板：请先实测 P01 相对首次 P01 的 X/Y 偏移。')}});
 for(const [id,op] of [['fitPlane','fit_plane'],['clearPlane','clear_points'],['fitMechanical','fit_mechanical'],['clearMechanical','clear_mechanical'],['captureLens','lens_sample'],['fitLens','fit_lens'],['clearLens','clear_lens']])el(id).onclick=()=>perform(async()=>{if(op.startsWith('clear_')&&!window.confirm('清空对应采样和结果？'))return;await calibration(op);if(op==='fit_lens'||op==='clear_lens')invalidateFreeze()});
 el('saveReference').onclick=()=>perform(()=>calibration('reference',{origin_x_mm:calNumber('boardOriginX'),origin_y_mm:calNumber('boardOriginY'),height_mm:calNumber('planeHeight')}));

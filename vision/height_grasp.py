@@ -17,6 +17,151 @@ def polar_inverse(x_mm, y_mm, geometry):
                 push_mm=float(push),yaw_deg=float(yaw))
 
 
+def target_height_mm(config, color=None, height=None):
+    """Choose the top height for this visual observation.
+
+    A caller-supplied height wins; otherwise a saved per-color height (if any)
+    wins over the raw-zone height, then over the reference calibration height.
+    The gripper's fixed 37 mm motor position is separate from this geometry.
+    """
+    by_color=config.get('target_height_by_color_mm', {})
+    if not isinstance(by_color, dict):
+        raise ValueError('各颜色目标高度配置无效')
+    value=(height if height is not None else
+           by_color.get(str(color), config.get('raw_object_height_mm',
+                                              config['target_height_mm'])))
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError('目标顶面高度必须是有限数值')
+    camera_height=config['camera_height_mm']
+    if not 0 <= value < camera_height:
+        raise ValueError('目标顶面高度必须低于摄像头')
+    return float(value)
+
+
+def pixel_at_reference_height(config, u, v, actual_height_mm):
+    """Encode a top-center ray as a pixel for the existing STM32 mapping.
+
+    ``u,v`` are *undistorted* pixels. The MCU still projects them onto its
+    compiled ``target_height_mm`` plane. We therefore move the outgoing pixel
+    along the calibrated ground-plane ray so that this unchanged MCU mapping
+    reaches the XY belonging to ``actual_height_mm``. No motor command or
+    gripper descent is changed by this visual-only conversion.
+    """
+    if not all(math.isfinite(float(x)) for x in (u,v,actual_height_mm)):
+        raise ValueError('视觉坐标或目标高度无效')
+    camera_height=float(config['camera_height_mm'])
+    reference_height=float(config['target_height_mm'])
+    if not 0 <= actual_height_mm < camera_height or not 0 <= reference_height < camera_height:
+        raise ValueError('目标高度必须低于摄像头')
+    if actual_height_mm == reference_height:
+        return float(u),float(v)
+    ground_h=np.asarray(config['ground_h'],dtype=float)
+    point=ground_h @ [u,v,1]
+    if not np.isfinite(point).all() or abs(point[2])<1e-9:
+        raise ValueError('地面映射无效')
+    ground=point[:2]/point[2]
+    center=np.asarray([config['camera_x_mm'],config['camera_y_mm']],dtype=float)
+    # Same target XY at different heights: (G'-C)*(H-z_ref)=(G-C)*(H-z_actual).
+    equivalent_ground=center+(ground-center)*(camera_height-actual_height_mm)/(camera_height-reference_height)
+    inverse=np.linalg.inv(ground_h)
+    encoded=inverse @ [equivalent_ground[0],equivalent_ground[1],1]
+    if not np.isfinite(encoded).all() or abs(encoded[2])<1e-9:
+        raise ValueError('高度补偿像素无效')
+    return float(encoded[0]/encoded[2]),float(encoded[1]/encoded[2])
+
+
+def arm_xy_at_pose(config, push_mm, yaw_deg):
+    """夹爪中心按实测主控推出量和旋转角投影到车身 XY（mm）。"""
+    radius=config['reach_offset_mm']+config['reach_per_push']*push_mm
+    angle=math.radians((yaw_deg-config['yaw_center_deg'])/config['yaw_sign'])
+    return (config['pivot_x_mm']+radius*math.sin(angle),
+            config['pivot_y_mm']+radius*math.cos(angle))
+
+
+def fine_offset(config, x_mm, y_mm, height_mm):
+    """在密集实测区域内插值残差；边界外 100 mm 逐渐回到基础模型。"""
+    samples=config.get('fine_grasp_samples',[])
+    nearby=[]
+    for row in samples:
+        distance=math.sqrt((x_mm-row['predicted_x_mm'])**2+
+                           (y_mm-row['predicted_y_mm'])**2+
+                           (2*(height_mm-row['height_mm']))**2)
+        if distance<100:
+            nearby.append((distance,row))
+    if not nearby: return 0.0,0.0
+    nearby.sort(key=lambda pair:pair[0])
+    if nearby[0][0]<1e-6:
+        row=nearby[0][1]
+        return row['actual_x_mm']-row['predicted_x_mm'],row['actual_y_mm']-row['predicted_y_mm']
+    weighted=[((1-d/100)**2/max(d,1),row) for d,row in nearby[:4]]
+    total=sum(w for w,_ in weighted)
+    fade=1-nearby[0][0]/100
+    same_height=[r for r in samples if abs(height_mm-r['height_mm'])<=5]
+    if len(same_height)>=3:
+        hull=cv2.convexHull(np.asarray([[r['predicted_x_mm'],r['predicted_y_mm']]
+                                       for r in same_height],dtype=np.float32))
+        if cv2.contourArea(hull)>1:
+            boundary_distance=cv2.pointPolygonTest(hull,(float(x_mm),float(y_mm)),True)
+            fade=max(0.0,min(1.0,1+boundary_distance/100))
+    return (fade*sum(w*(r['actual_x_mm']-r['predicted_x_mm']) for w,r in weighted)/total,
+            fade*sum(w*(r['actual_y_mm']-r['predicted_y_mm']) for w,r in weighted)/total)
+
+
+def compensated_pose(config, u, v, height_mm, input_undistorted=False):
+    """先用物块顶面高度求 XY，再叠加附近成功试夹的实测修正。"""
+    base=solve(config,u,v,height_mm,input_undistorted=input_undistorted)
+    dx,dy=fine_offset(config,base['x_mm'],base['y_mm'],height_mm)
+    if not dx and not dy: return dict(base,correction_x_mm=0.0,correction_y_mm=0.0)
+    x,y=base['x_mm']+dx,base['y_mm']+dy
+    polar=polar_inverse(x,y,config)
+    if not config['push_min_mm']<=polar['push_mm']<=config['push_max_mm'] or not config['yaw_min_deg']<=polar['yaw_deg']<=config['yaw_max_deg']:
+        raise ValueError('精细补偿后目标超出机械臂范围')
+    return dict(base,x_mm=x,y_mm=y,**polar,correction_x_mm=dx,correction_y_mm=dy)
+
+
+def pixel_for_body_xy_at_reference(config, x_mm, y_mm):
+    """把修正后车身 XY 编成现有 STM32 固定高度解算所需的去畸变像素。"""
+    camera=np.asarray([config['camera_x_mm'],config['camera_y_mm']],dtype=float)
+    ground=camera+(np.asarray([x_mm,y_mm])-camera)*config['camera_height_mm']/(config['camera_height_mm']-config['target_height_mm'])
+    encoded=np.linalg.inv(np.asarray(config['ground_h'],dtype=float)) @ [ground[0],ground[1],1]
+    if not np.isfinite(encoded).all() or abs(encoded[2])<1e-9:
+        raise ValueError('精细补偿像素无效')
+    return float(encoded[0]/encoded[2]),float(encoded[1]/encoded[2])
+
+
+def fine_grid_plan(config, height_mm, input_undistorted=False):
+    """10×8 画面格：只有地面标定覆盖且机械臂可达的格子可试夹。"""
+    height_mm=target_height_mm(config,height=height_mm)
+    samples=[r for r in config.get('fine_grasp_samples',[])
+             if abs(r['height_mm']-height_mm)<=5]
+    occupied={(min(9,int(r['u']//64)),min(7,int(r['v']//60))) for r in samples}
+    rows=[]
+    for row in range(8):
+        for col in range(10):
+            u=32+64*col;v=30+60*row
+            try:
+                solve(config,u,v,height_mm,input_undistorted=input_undistorted)
+                reachable=True;reason=''
+            except ValueError as exc:
+                reachable=False;reason=str(exc)
+            rows.append(dict(index=row*10+col+1,u=u,v=v,reachable=reachable,
+                             sampled=reachable and (col,row) in occupied,reason=reason))
+    available=[r for r in rows if r['reachable']]
+    pending=[r for r in available if not r['sampled']]
+    if pending:
+        if samples:
+            # Prioritize the largest unmeasured image gap, not simply row order.
+            suggested=max(pending,key=lambda r:min((r['u']-s['u'])**2+
+                                                      (r['v']-s['v'])**2 for s in samples))
+        else:
+            suggested=min(pending,key=lambda r:(r['u']-320)**2+(r['v']-240)**2)
+    else: suggested=None
+    return dict(height_mm=height_mm,total=80,reachable=len(available),
+                sampled=sum(r['sampled'] for r in available),
+                sample_count=len(config.get('fine_grasp_samples',[])),
+                suggested=suggested['index'] if suggested else None,points=rows)
+
+
 def calibrate(data):
     """Corners TL,TR,BR,BL in body coordinates; z=0 ground, mm."""
     c = dict(data)
@@ -57,6 +202,14 @@ def calibrate(data):
         if c['lift_per_mm']<=0: raise ValueError('升降比例必须为正数')
     if not 0 <= c['target_height_mm'] < c['camera_height_mm'] or c['reach_per_push'] <= 0 or c['yaw_sign'] not in (-1,1):
         raise ValueError('相机/目标高度、机械比例或旋转方向无效')
+    if 'raw_object_height_mm' in c:
+        target_height_mm(c,height=c['raw_object_height_mm'])
+    if not isinstance(c.get('target_height_by_color_mm', {}), dict):
+        raise ValueError('各颜色目标高度配置无效')
+    for color, height in c.get('target_height_by_color_mm', {}).items():
+        if str(color) not in ('1','2','3','4','5','6'):
+            raise ValueError('目标高度颜色编号无效')
+        target_height_mm(c, color, height)
     if not c['push_min_mm'] < c['push_max_mm'] or not c['yaw_min_deg'] < c['yaw_max_deg']:
         raise ValueError('机械范围的最小值必须小于最大值')
     h=cv2.getPerspectiveTransform(pixels.astype(np.float32), corners.astype(np.float32))

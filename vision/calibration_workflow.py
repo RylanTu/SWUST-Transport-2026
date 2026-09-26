@@ -56,7 +56,16 @@ class Workflow:
             if op=='height_grasp':
                 if data['config'].get('mapping_source')=='measured_plane' and not self.data['plane']:
                     raise ValueError('实测平面点已变化，请重新拟合并采用地面映射')
-                self.data['height_grasp']=calibrate_height(data['config'])
+                requested=dict(data['config'])
+                requested.pop('fine_grasp_samples',None)
+                updated=calibrate_height(requested)
+                old=self.data['height_grasp'] or {}
+                geometry_keys=('ground_h','camera_x_mm','camera_y_mm','camera_height_mm',
+                               'pivot_x_mm','pivot_y_mm','reach_offset_mm','reach_per_push',
+                               'yaw_center_deg','yaw_sign','pixel_input','camera_matrix','distortion')
+                if not any(updated.get(key)!=old.get(key) for key in geometry_keys):
+                    updated['fine_grasp_samples']=copy.deepcopy(old.get('fine_grasp_samples',[]))
+                self.data['height_grasp']=updated
             elif op=='point':
                 index=data.get('index')
                 if isinstance(index,bool) or not isinstance(index,int) or not 1<=index<=105:
@@ -144,6 +153,30 @@ class Workflow:
                 self.data.update(arm_xy_samples=[],arm_xy_fit=None,lift_samples=[],lift_fit=None)
             else: raise ValueError('标定操作无效')
             self.save()
+
+    def add_fine_grasp_sample(self,row):
+        """Persist a confirmed physical grip pose in the current geometry."""
+        with self.lock:
+            config=self.data['height_grasp']
+            if not config: raise ValueError('夹取几何标定尚未保存')
+            samples=list(config.get('fine_grasp_samples',[]))
+            samples=[s for s in samples if math.hypot(s['predicted_x_mm']-row['predicted_x_mm'],
+                      s['predicted_y_mm']-row['predicted_y_mm'])>8 or abs(s['height_mm']-row['height_mm'])>5]
+            samples.append(row)
+            if len(samples)>80:
+                raise ValueError('已记录80个精细试夹点；请撤销错误样本或重新规划')
+            config['fine_grasp_samples']=samples
+            self.save()
+            return len(config['fine_grasp_samples'])
+
+    def remove_last_fine_grasp_sample(self):
+        with self.lock:
+            config=self.data['height_grasp']
+            if not config or not config.get('fine_grasp_samples'):
+                raise ValueError('没有可删除的精细试夹点')
+            removed=config['fine_grasp_samples'].pop()
+            self.save()
+            return removed
 
     def fiducial_sample(self,frame):
         obj,img,tags=board_correspondences(frame,minimum=6)

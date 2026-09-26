@@ -67,6 +67,7 @@ class RawWaitTests(unittest.TestCase):
         scope = self.scope()
         camera = Mock()
         camera.isOpened.return_value = True
+        camera.read.return_value = (True, object())
         scope['open_camera'].return_value = camera
         scope['prepare_raw_camera']()
         self.assertIs(scope['cap'], camera)
@@ -83,15 +84,16 @@ class RawWaitTests(unittest.TestCase):
         candidate = ('position', (320,160), '1')
         read = Mock(return_value=object())
         ticks = itertools.count(0,200)
-        scope = dict(cap=Mock(), apply_camera_controls=Mock(), read_raw_frame=read,
-                     np=SimpleNamespace(ones=Mock(),uint8=int,sqrt=math.sqrt),
+        scope = dict(cap=Mock(), time=time, apply_camera_controls=Mock(), read_raw_frame=read,
+                     np=SimpleNamespace(ones=Mock(),uint8=int,sqrt=math.sqrt,
+                                        median=lambda points,axis:(320,160)),
                      cv2=SimpleNamespace(CAP_PROP_FRAME_WIDTH=3,CAP_PROP_FRAME_HEIGHT=4,
                                          rectangle=Mock(),getTickCount=lambda: next(ticks),getTickFrequency=lambda:1000),
-                     detector=Mock(side_effect=[candidate]*16+[(None,None,None)]*2+[candidate]*30),
+                     detector=Mock(side_effect=[candidate]*2+[(None,None,None)]*2+[candidate]*4),
                      defaultdict=__import__('collections').defaultdict,send_data=Mock())
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])), '<material>', 'exec'), scope)
         self.assertEqual(scope['run_wukuaiyuanxin_1'](), '1')
-        self.assertEqual(read.call_count,48)
+        self.assertEqual(read.call_count,8)
         scope['send_data'].assert_called_once()
 
     def test_firmware_raw_waits_beyond_20_seconds_but_errors_stop(self):

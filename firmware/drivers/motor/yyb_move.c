@@ -223,7 +223,7 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 
 
 /*
-	dir = 0时，向前运动,距离不能超过60mm
+	dir = 0时，向前运动；标定后的绝对软件坐标允许到250mm
 	dir = 1时，向后运动,距离不能超过120mm
 	25.465脉冲大概对应1mm
 	以最高处为基准
@@ -231,7 +231,7 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 */
 double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
 {
-	if (target_pos > 65.0f || target_pos < -122.0f){
+    if (target_pos > 250.0f || target_pos < -122.0f){
         OLED_ShowString(1, 1, "error:OUT");
         while(1){}
     }

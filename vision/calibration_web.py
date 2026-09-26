@@ -18,10 +18,12 @@ from urllib.parse import urlparse
 import cv2
 import serial
 from recognition import open_camera, working_frame, material_top_circles
+from station_ring import find_station_center
 from mechanical_calibration_client import request
 from calibration_workflow import Workflow
 from navigation_calibration import Navigation
-from height_grasp import header as height_header, solve as height_solve
+from height_grasp import (header as height_header, solve as height_solve,
+                          compensated_pose, arm_xy_at_pose, fine_grid_plan)
 
 SPECS = {
     'center_u': (340,0,639,False,'RAW_IMAGE_CENTER_U'),
@@ -46,7 +48,80 @@ SPECS = {
     'yaw_actual_deg': (180,0,360,False,None),
     'push_pulses_per_mm': (25.465,1,200,False,'RAW_DEBUG_PUSH_PULSES_PER_MM'),
 }
-VERSIONS = ('CAL READY','CAL PUSH V2','CAL PUSH V3','CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','NAV POINT V1','NAV POINT V2')
+VERSIONS = ('CAL READY','CAL PUSH V2','CAL PUSH V3','CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','RAW GRAB V7','NAV POINT V1','NAV POINT V2')
+
+
+def tenth(value,label):
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+        raise ValueError(label+'必须是有限数值')
+    scaled=round(value*10)
+    if abs(value*10-scaled)>1e-6:
+        raise ValueError(label+'最多支持1位小数（0.1单位）')
+    return int(scaled)
+
+
+def push_commands(current,target,precise):
+    if precise:
+        now=tenth(current,'当前推出量');end=tenth(target,'目标推出量');result=[]
+        while now!=end:
+            step=max(-50,min(50,end-now));result.append(('f',step));now+=step
+        return result
+    if target!=int(target): raise ValueError('小数推出动作需要 RAW GRAB V7 固件')
+    now=int(current);end=int(target);result=[]
+    while now!=end:
+        step=max(-5,min(5,end-now));result.append(('F',step));now+=step
+    return result
+
+
+def yaw_commands(current,target,precise):
+    if precise:
+        now=tenth(current,'当前角度');end=tenth(target,'目标角度');result=[]
+        if abs(end-now)<=50:
+            if end!=now: result.append(('r',end-now))
+            return result
+        whole=int(round(target))
+        # R is checked against the PWM-derived angle, which can differ slightly
+        # from the requested integer. Leave one degree of margin per step.
+        while abs(whole*10-now)>40:
+            next_angle=(min(whole,math.floor(now/10+4)) if whole*10>now else
+                        max(whole,math.ceil(now/10-4)))
+            result.append(('R',next_angle));now=next_angle*10
+        if now!=whole*10:
+            result.append(('R',whole));now=whole*10
+        if now!=end: result.append(('r',end-now))
+        return result
+    if target!=int(target): raise ValueError('小数旋转动作需要 RAW GRAB V7 固件')
+    now=int(current);end=int(target);result=[]
+    while now!=end:
+        now+=max(-5,min(5,end-now));result.append(('R',now))
+    return result
+
+
+def fine_verify_commands(pose):
+    """升降软件量向上减小；每个主控 D 指令最多走 10 mm。"""
+    if pose['claw']!='闭爪':
+        raise ValueError('请先闭爪并确认夹住当前物块')
+    if pose['lift_mm'] is None or pose['lift_mm']<20:
+        raise ValueError('当前下降量不足20mm，不能执行上移20mm验证')
+    lift=pose['lift_mm']
+    return [('D',lift-10),('D',lift-20)],lift-20
+
+
+def check_fine_record(trial,pose,confirmed):
+    """悬空验证、人工确认、主控姿态三者都满足才允许保存样本。"""
+    if confirmed is not True:
+        raise ValueError('请上移20mm后现场确认物块仍被夹住')
+    if not trial.get('verify_lift_done'):
+        raise ValueError('请先点击“一键上移20mm”，完成悬空夹取验证')
+    if pose is None: return
+    if not pose['pose_ready'] or pose['pose_source']!='主控回报':
+        raise ValueError('主控姿态未建立')
+    if pose['claw']!='闭爪':
+        raise ValueError('夹爪已松开，不能记录夹取样本')
+    if (pose['lift_mm']!=trial['verify_lift_mm'] or
+            pose['push_mm']!=trial['verify_push_mm'] or
+            pose['yaw_deg']!=trial['verify_yaw_deg']):
+        raise ValueError('主控姿态在上提验证后发生变化，请重新上提验证')
 
 
 def validate_settings(changes, current=None):
@@ -104,7 +179,8 @@ class Panel:
         if self.settings_path.exists():
             self.settings=validate_settings(json.loads(self.settings_path.read_text()))
         self.state=dict(version=None,busy=False,job=None,error=None,uncertain=False,
-                        push_mm=None,lift_mm=None,yaw_deg=None,claw='未知',events=[],camera='关闭',candidates=[])
+                        push_mm=None,lift_mm=None,yaw_deg=None,claw='未知',events=[],camera='关闭',candidates=[],
+                        vision_mode='material')
         self.camera_stop=threading.Event()
         self.camera_thread=None
         self.jpeg=None
@@ -112,6 +188,7 @@ class Panel:
         self.raw_frame=None
         self.frozen=None
         self.frozen_id=None
+        self.fine_trial=None
         self.workflow=Workflow(self.settings_path.with_name('calibration_workflow.json'))
         self.navigation=Navigation(self.settings_path.with_name('navigation_calibration.json'))
         self.state.update(nav_node=None,nav_trim=None,nav_target=None,nav_stop_mode=None,
@@ -129,6 +206,7 @@ class Panel:
             data['settings']=dict(self.settings)
             data['frame_age_seconds']=None if not self.jpeg_at else round(time.monotonic()-self.jpeg_at,1)
             data['calibration']=self.workflow.snapshot()
+            data['fine_trial']=copy.deepcopy(self.fine_trial)
             data['navigation']=self.navigation.snapshot()
             return data
 
@@ -152,9 +230,23 @@ class Panel:
             self.camera_thread=threading.Thread(target=self.camera_worker,daemon=True)
             self.camera_thread.start()
 
+    def set_vision_mode(self, mode):
+        if mode not in ('material', 'ring'):
+            raise ValueError('视觉模式无效')
+        with self.lock:
+            if self.state['vision_mode'] != mode:
+                self.state['vision_mode'] = mode
+                self.state['candidates'] = []
+                self.fine_trial = None
+        self.event('视觉预览模式：' + ('原料物块' if mode == 'material' else '加工区圆环'))
+
     def stop_camera(self):
         self.camera_stop.set()
         if self.camera_thread: self.camera_thread.join(timeout=3)
+        with self.lock:
+            self.frozen=None
+            self.frozen_id=None
+            self.fine_trial=None
 
     def camera_worker(self):
         cap=None
@@ -167,18 +259,33 @@ class Panel:
                 if not ok: raise RuntimeError('相机读取失败')
                 raw=working_frame(native)
                 with self.lock: self.raw_frame=raw.copy()
-                frame=self.workflow.correct(raw)
-                with self.lock: s=dict(self.settings)
+                with self.lock:
+                    s=dict(self.settings)
+                    mode=self.state['vision_mode']
                 rows=[]
-                for candidate in material_top_circles(frame):
-                    u,v,r=candidate['u'],candidate['v'],candidate['r']
-                    rows.append(dict(u=round(u,1),v=round(v,1),r=round(r,1),color=candidate['color'],
-                                     du=round(u-s['center_u'],1),dv=round(v-s['center_v'],1)))
-                    cv2.circle(frame,(round(u),round(v)),round(r),(0,230,130),2)
-                cv2.line(frame,(round(s['center_u']),0),(round(s['center_u']),479),(0,220,255),1)
-                cv2.line(frame,(0,round(s['center_v'])),(639,round(s['center_v'])),(0,220,255),1)
+                if mode == 'ring':
+                    frame=raw.copy()
+                    target_u,target_v=s['center_u'],s['center_v']
+                    result=find_station_center(frame,target=(target_u,target_v))
+                    if result is not None:
+                        for u,v,r in result['circles']:
+                            cv2.circle(frame,(round(u),round(v)),round(r),(255,160,40),1)
+                        u,v,r=result['u'],result['v'],result['r']
+                        rows.append(dict(u=round(u,1),v=round(v,1),r=round(r,1),kind='ring',
+                                         du=round(u-target_u,1),dv=round(v-target_v,1)))
+                        cv2.circle(frame,(round(u),round(v)),round(r),(0,230,130),2)
+                else:
+                    frame=self.workflow.correct(raw)
+                    target_u,target_v=s['center_u'],s['center_v']
+                    for candidate in material_top_circles(frame):
+                        u,v,r=candidate['u'],candidate['v'],candidate['r']
+                        rows.append(dict(u=round(u,1),v=round(v,1),r=round(r,1),color=candidate['color'],kind='material',
+                                         du=round(u-target_u,1),dv=round(v-target_v,1)))
+                        cv2.circle(frame,(round(u),round(v)),round(r),(0,230,130),2)
+                cv2.line(frame,(round(target_u),0),(round(target_u),479),(0,220,255),1)
+                cv2.line(frame,(0,round(target_v)),(639,round(target_v)),(0,220,255),1)
                 cv2.rectangle(frame,(0,0),(639,479),(255,130,0),1)
-                cv2.putText(frame,'target U %.1f V %.1f'%(s['center_u'],s['center_v']),(12,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(0,220,255),1)
+                cv2.putText(frame,'%s target U %.1f V %.1f'%(mode,target_u,target_v),(12,25),cv2.FONT_HERSHEY_SIMPLEX,.6,(0,220,255),1)
                 if rows:
                     c=rows[0]
                     cv2.putText(frame,'circle %.1f %.1f  error %.1f %.1f'%(c['u'],c['v'],c['du'],c['dv']),(12,465),cv2.FONT_HERSHEY_SIMPLEX,.5,(0,230,130),1)
@@ -196,11 +303,19 @@ class Panel:
                 if not self.state['camera'].startswith('错误'): self.state['camera']='关闭'
                 self.jpeg=None;self.jpeg_at=0;self.state['candidates']=[]
                 self.raw_frame=None
+                self.frozen=None;self.frozen_id=None;self.fine_trial=None
 
     def calibration(self,data):
         if not self.motion_lock.acquire(False): raise ValueError('动作进行中，请等机构停稳再标定')
         try:
             op=data.get('operation')
+            if op not in ('height_predict','circular_predict','predict','fine_predict','fine_record','fine_plan'):
+                with self.lock: self.fine_trial=None
+            if op=='fine_clear':
+                with self.lock:
+                    self.frozen=None
+                    self.frozen_id=None
+                return dict(ok=True)
             if op in ('freeze','lens_sample','fiducial_sample','fiducial_ground'):
                 with self.lock:
                     if self.raw_frame is None or not self.jpeg_at or time.monotonic()-self.jpeg_at>2:
@@ -225,6 +340,67 @@ class Panel:
                 if not config: raise ValueError('先保存四角与机械参数')
                 return height_solve(config,data['u'],data['v'],data.get('height_mm'),
                                     input_undistorted=self.workflow.snapshot()['undistort'])
+            elif op=='fine_plan':
+                config=self.workflow.snapshot()['height_grasp']
+                if not config: raise ValueError('先保存四角与机械参数')
+                return fine_grid_plan(config,data.get('height_mm'),
+                                      input_undistorted=self.workflow.snapshot()['undistort'])
+            elif op=='fine_predict':
+                if self.state['vision_mode']!='material':
+                    raise ValueError('精细试夹只适用于原料物块模式')
+                if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
+                    raise ValueError('先冻结画面并点击目标圆心')
+                config=self.workflow.snapshot()['height_grasp']
+                if not config: raise ValueError('先保存四角与机械参数')
+                height=data.get('height_mm')
+                if isinstance(height,bool) or not isinstance(height,(int,float)) or not math.isfinite(height):
+                    raise ValueError('填写物块顶面离地高度 mm')
+                base=height_solve(config,data['u'],data['v'],height,
+                                  input_undistorted=self.workflow.snapshot()['undistort'])
+                solved=compensated_pose(config,data['u'],data['v'],height,
+                                        input_undistorted=self.workflow.snapshot()['undistort'])
+                trial=dict(id=secrets.token_hex(8),frame_id=self.frozen_id,u=data['u'],v=data['v'],
+                           height_mm=height,baseline_x_mm=base['x_mm'],baseline_y_mm=base['y_mm'],
+                           x_mm=solved['x_mm'],y_mm=solved['y_mm'],
+                           push_mm=round(solved['push_mm'],1),yaw_deg=round(solved['yaw_deg'],1),
+                           lift_mm=round(solved['lift_mm']),correction_x_mm=solved['correction_x_mm'],
+                           correction_y_mm=solved['correction_y_mm'],verify_lift_done=False)
+                with self.lock: self.fine_trial=trial
+                return copy.deepcopy(trial)
+            elif op=='fine_record':
+                with self.lock:
+                    trial=copy.deepcopy(self.fine_trial)
+                if not trial or data.get('trial_id')!=trial['id']:
+                    raise ValueError('试夹目标已失效，请重新选点解算')
+                check_fine_record(trial,None,data.get('confirmed'))
+                if uart_users(self.port): raise ValueError('串口被占用，无法核对主控实际姿态')
+                with serial.Serial(self.port,9600,timeout=.1,exclusive=True) as port:
+                    import fcntl,termios
+                    fcntl.ioctl(port.fileno(),termios.TIOCEXCL)
+                    port.reset_input_buffer()
+                    version=request(port,0,'Q',0)
+                    if version not in ('RAW GRAB V6','RAW GRAB V7'):
+                        raise ValueError('精细记录需要 RAW GRAB V6/V7 主控姿态回报')
+                    self.read_raw_v6_pose(port,1,version)
+                with self.lock: pose=copy.deepcopy(self.state)
+                check_fine_record(trial,pose,data.get('confirmed'))
+                config=self.workflow.snapshot()['height_grasp']
+                ax,ay=arm_xy_at_pose(config,pose['push_mm'],pose['yaw_deg'])
+                residual=math.hypot(ax-trial['baseline_x_mm'],ay-trial['baseline_y_mm'])
+                if residual>80: raise ValueError('实测修正超过80mm，请核对所选物块和机械臂位置')
+                row=dict(u=trial['u'],v=trial['v'],height_mm=trial['height_mm'],
+                         predicted_x_mm=trial['baseline_x_mm'],predicted_y_mm=trial['baseline_y_mm'],
+                         actual_x_mm=ax,actual_y_mm=ay,push_mm=pose['push_mm'],
+                         yaw_deg=pose['yaw_deg'],lift_mm=trial['grip_lift_mm'],
+                         verify_lift_mm=pose['lift_mm'])
+                count=self.workflow.add_fine_grasp_sample(row)
+                with self.lock: self.fine_trial=None
+                self.event('精细试夹记录：高度%.1f，XY修正%.1f mm，累计%d点'%(trial['height_mm'],residual,count))
+                return dict(sample=row,residual_mm=residual,sample_count=count)
+            elif op=='fine_remove_last':
+                removed=self.workflow.remove_last_fine_grasp_sample()
+                self.event('已撤销上一条精细试夹点 U=%.0f V=%.0f'%(removed['u'],removed['v']))
+                return dict(removed=removed)
             elif op=='circular_predict':
                 if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
                     raise ValueError('冻结画面已失效，请重新冻结并点击目标')
@@ -247,14 +423,17 @@ class Panel:
                 return self.workflow.lift_sample(data.get('lift_mm'),data.get('contact_height_mm'))
             elif op=='fit_lens': self.workflow.fit_lens()
             elif op=='fit_fiducial_lens': return self.workflow.fit_fiducial_lens()
-            elif op=='fit_arm_xy': return self.workflow.fit_arm_xy()
-            elif op=='use_plane_for_height_grasp': return self.workflow.use_plane_for_height_grasp()
+            elif op=='fit_arm_xy':
+                return self.workflow.fit_arm_xy()
+            elif op=='use_plane_for_height_grasp':
+                return self.workflow.use_plane_for_height_grasp()
             elif op=='configure_raw_grasp':
                 return self.workflow.configure_raw_grasp(
                     data.get('camera_x_mm'),data.get('camera_y_mm'),
                     data.get('camera_height_mm'),data.get('target_height_mm'),
                     data.get('grasp_lift_mm'))
-            elif op=='fit_lift': return self.workflow.fit_lift()
+            elif op=='fit_lift':
+                return self.workflow.fit_lift()
             else:
                 if op=='point' and (not self.frozen_id or data.get('frame_id')!=self.frozen_id):
                     raise ValueError('冻结画面已失效，请重新冻结并点击')
@@ -273,15 +452,24 @@ class Panel:
         try:
             with self.lock:
                 self.state.update(push_mm=push,lift_mm=lift,yaw_deg=yaw,uncertain=False,error=None)
+                if self.fine_trial: self.fine_trial['verify_lift_done']=False
             self.event('人工采用软件坐标：推出%d、升降%d、实际旋转%d°；不移动机构'%(push,lift,yaw))
         finally: self.motion_lock.release()
 
     def start_job(self,action,value=None):
-        if action not in ('query','pwm_query','push_step','push_to','lift_to','yaw_to','prepare','open','close','grasp','upper','raw_unlock','nav_query','nav_x','nav_y','nav_continue','nav_capture','nav_goto_step','nav_goto_target'):
+        if action not in ('query','pwm_query','push_step','push_to','lift_to','yaw_to','prepare','open','close','grasp','upper','fine_move','fine_grasp','fine_verify','raw_unlock','nav_query','nav_x','nav_y','nav_continue','nav_capture','nav_goto_step','nav_goto_target'):
             raise ValueError('动作无效')
-        if action in ('push_step','push_to','lift_to','yaw_to'):
-            if not isinstance(value,int) or isinstance(value,bool): raise ValueError('动作值必须是整数')
-        if action=='push_step' and (not -5<=value<=5 or value==0): raise ValueError('前推单步只允许±1～5mm')
+        if action in ('fine_move','fine_grasp','fine_verify'):
+            with self.lock: trial=copy.deepcopy(self.fine_trial)
+            if not trial or value!=trial['id']:
+                raise ValueError('先冻结原料区画面并选点建立试夹目标')
+            if self.state['vision_mode']!='material':
+                raise ValueError('精细试夹只适用于原料物块模式')
+        if action in ('push_step','push_to','yaw_to'):
+            tenth(value,'动作值')
+        if action=='lift_to' and (not isinstance(value,int) or isinstance(value,bool)):
+            raise ValueError('升降机构只支持整数毫米')
+        if action=='push_step' and (not -5<=value<=5 or value==0): raise ValueError('前推单步只允许±0.1～5mm')
         if action=='yaw_to' and not 0<=value<=360: raise ValueError('机械臂旋转角必须在0～360度PWM范围内')
         if action=='raw_unlock':
             if value!=1 or isinstance(value,bool): raise ValueError('需要明确确认进入手动标定')
@@ -300,33 +488,44 @@ class Panel:
         with self.lock:
             if self.state['uncertain'] and action not in ('query','pwm_query','nav_query'):
                 self.motion_lock.release();raise ValueError('上次动作无应答，先现场确认并重新采用坐标')
+            if self.fine_trial and action not in ('query','pwm_query','nav_query'):
+                self.fine_trial['verify_lift_done']=False
             self.state.update(busy=True,job=action,error=None)
         self.cancel.clear()
         threading.Thread(target=self.job_worker,args=(action,value),daemon=True).start()
 
-    def read_raw_v6_pose(self,port,sequence):
+    def read_raw_v6_pose(self,port,sequence,version='RAW GRAB V6'):
         pose=request(port,sequence,'V',0)
         pwm=request(port,sequence+1,'V',1)
         pwm_match=re.fullmatch(r'W(\d{4})Y(\d{3})',pwm)
         if not pwm_match: raise ValueError('机械臂旋转PWM应答无效：'+pwm)
         compare,yaw=map(int,pwm_match.groups())
+        if version=='RAW GRAB V7':
+            precise=request(port,sequence+2,'V',2)
+            precise_match=re.fullmatch(r'T([+-]\d{4})A(\d{4})',precise)
+            if not precise_match: raise ValueError('机械臂小数姿态应答无效：'+precise)
+            precise_push,precise_yaw=map(int,precise_match.groups())
         if pose=='NOT READY':
             with self.lock:
                 self.state.update(push_mm=None,lift_mm=None,yaw_deg=yaw,
                                   arm_yaw_pwm=compare,pose_ready=False,
                                   pose_source='主控PWM/尚未准备',uncertain=False)
             self.event('机械臂尚未建立准备位；旋转PWM=%d，换算角度=%d°'%(compare,yaw))
-            return sequence+2
+            return sequence+(3 if version=='RAW GRAB V7' else 2)
         match=re.fullmatch(r'P([+-]\d{3})L(\d{3})Y(\d{3})',pose)
         if not match: raise ValueError('机械臂姿态应答无效：'+pose)
         push,lift,pose_yaw=map(int,match.groups())
         if pose_yaw!=yaw: raise ValueError('机械臂姿态与PWM角度不一致')
+        if version=='RAW GRAB V7':
+            if abs(push-precise_push/10)>0.6 or abs(yaw-precise_yaw/10)>0.6:
+                raise ValueError('整数姿态与高精度PWM回报不一致')
+            push=precise_push/10.0;yaw=precise_yaw/10.0
         with self.lock:
             self.state.update(push_mm=push,lift_mm=lift,yaw_deg=yaw,
                               arm_yaw_pwm=compare,pose_ready=True,
                               pose_source='主控回报',uncertain=False)
-        self.event('机械臂姿态：推出%d mm，升降%d mm，旋转PWM=%d → %d°'%(push,lift,compare,yaw))
-        return sequence+2
+        self.event('机械臂姿态：推出%.1f mm，升降%d mm，旋转PWM=%d → %.1f°'%(push,lift,compare,yaw))
+        return sequence+(3 if version=='RAW GRAB V7' else 2)
 
     def job_worker(self,action,value):
         try:
@@ -346,17 +545,17 @@ class Panel:
                     if action!='query' and not action.startswith('nav_'): raise ValueError('导航固件不支持抓取机构动作')
                     self.navigation_job(port,action,value);return
                 sequence_start=1
-                if version in ('RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6'):
+                if version in ('RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','RAW GRAB V7'):
                     alignment=request(port,1,'A',0)
                     if alignment not in ('ALIGN OK','ALIGN VIS','ALIGN RANGE','ALIGN LIMIT','ALIGN PARAM','PAUSE ERROR','CAL MANUAL'):
                         raise ValueError('原料对齐状态应答无效：'+alignment)
                     with self.lock: self.state['raw_alignment']=alignment
                     self.event('原料对齐状态：'+alignment)
                     sequence_start=2
-                    if version=='RAW GRAB V6':
-                        sequence_start=self.read_raw_v6_pose(port,sequence_start)
+                    if version in ('RAW GRAB V6','RAW GRAB V7'):
+                        sequence_start=self.read_raw_v6_pose(port,sequence_start,version)
                     if action=='raw_unlock':
-                        if version=='RAW GRAB V6':
+                        if version in ('RAW GRAB V6','RAW GRAB V7'):
                             self.event('V6已处于独立机械臂标定模式，无需解锁');return
                         if alignment=='ALIGN OK': raise ValueError('自动对齐已成功，无需解锁失败标定')
                         result=request(port,sequence_start,'I',1)
@@ -367,7 +566,7 @@ class Panel:
                         raise ValueError('自动对齐失败：'+alignment+'；先确认姿态后进入手动标定')
                 elif action=='raw_unlock': raise ValueError('恢复失败标定需要新版RAW GRAB V3固件')
                 if action=='pwm_query':
-                    if version not in ('RAW GRAB V4','RAW GRAB V5','RAW GRAB V6'):raise ValueError('读取夹爪PWM需要RAW GRAB V4以上固件')
+                    if version not in ('RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','RAW GRAB V7'):raise ValueError('读取夹爪PWM需要RAW GRAB V4以上固件')
                     readings=[request(port,seq,'H',selector) for seq,selector in enumerate(range(3),sequence_start)]
                     if not re.fullmatch(r'P\d{4}E[01]M[0-3]A\d{1,2}',readings[0]) or not re.fullmatch(r'S\d{4}N\d{5}',readings[1]) or readings[2] not in ('TICK0','TICK1'):
                         raise ValueError('夹爪PWM诊断应答无效：'+str(readings))
@@ -375,7 +574,9 @@ class Panel:
                     self.event('夹爪PWM寄存器：'+' / '.join(readings)+'；寄存器不能证明引脚波形或舵机到位');return
                 if action=='query': self.event('主控版本：'+version);return
                 with self.lock: pose=copy.deepcopy(self.state);settings=dict(self.settings)
-                if version=='RAW GRAB V6' and not pose['pose_ready'] and action not in ('prepare','open'):
+                if action in ('fine_move','fine_grasp','fine_verify') and version not in ('RAW GRAB V6','RAW GRAB V7'):
+                    raise ValueError('精细试夹需要 RAW GRAB V6/V7 主控姿态回报')
+                if version in ('RAW GRAB V6','RAW GRAB V7') and not pose['pose_ready'] and action not in ('prepare','open'):
                     raise ValueError('机械臂尚未建立坐标基准，请先执行“转到夹取准备位”')
                 if action=='push_to' and not version.startswith('RAW GRAB'):
                     raise ValueError('指定前推位置需要RawGraspDebug固件；当前只能相对点动')
@@ -387,17 +588,20 @@ class Panel:
                     raise ValueError('旋转角未知，先现场确认并采用当前旋转角')
                 max_lift=135 if version.startswith('RAW GRAB') else 50
                 max_lift=min(max_lift,settings['lift_max_mm'])
-                if action in ('lift_to','grasp','upper') and version not in ('CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6'):
+                if action in ('lift_to','grasp','upper') and version not in ('CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','RAW GRAB V7'):
                     raise ValueError('当前固件不支持独立升降')
                 commands=[]
-                if action=='push_step': commands=[('F',value)]
+                verify_target=None
+                precise=version=='RAW GRAB V7'
+                if action=='push_step':
+                    if precise: commands=[('f',tenth(value,'前推单步'))]
+                    elif value==int(value): commands=[('F',int(value))]
+                    else: raise ValueError('小数推出动作需要 RAW GRAB V7 固件')
                 elif action=='push_to':
                     if pose['push_mm'] is None: raise ValueError('前推软件坐标未知，先确认准备位')
                     if not settings['ready_push_mm']-settings['push_limit_mm']<=value<=settings['ready_push_mm']+settings['push_limit_mm']:
                         raise ValueError('前推目标超出网页软范围；STM32也有独立限位')
-                    current=pose['push_mm']
-                    while current!=value:
-                        step=max(-5,min(5,value-current));commands.append(('F',step));current+=step
+                    commands=push_commands(pose['push_mm'],value,precise)
                 elif action in ('lift_to','grasp','upper'):
                     target=settings['grab_height_mm'] if action=='grasp' else (0 if action=='upper' else value)
                     if not 0<=target<=max_lift: raise ValueError('当前固件升降最大%dmm'%max_lift)
@@ -410,13 +614,41 @@ class Panel:
                 elif action=='yaw_to':
                     if not (version.startswith('RAW GRAB') or version.startswith('CAL PUSH')):
                         raise ValueError('当前固件不支持独立旋转')
-                    current=pose['yaw_deg']
-                    while current!=value:
-                        current+=max(-5,min(5,value-current));commands.append(('R',current))
+                    commands=yaw_commands(pose['yaw_deg'],value,precise)
+                elif action=='fine_move':
+                    with self.lock: trial=copy.deepcopy(self.fine_trial)
+                    if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
+                    if pose['push_mm'] is None or pose['lift_mm'] is None or pose['yaw_deg'] is None:
+                        raise ValueError('先执行机械臂准备位')
+                    if not settings['ready_push_mm']-settings['push_limit_mm']<=trial['push_mm']<=settings['ready_push_mm']+settings['push_limit_mm']:
+                        raise ValueError('目标推出超出网页软范围')
+                    commands=[('O',0)]
+                    current=pose['lift_mm']
+                    while current!=0:
+                        current+=max(-10,min(10,-current));commands.append(('D',current))
+                    ready=settings['ready_push_mm']
+                    commands+=push_commands(pose['push_mm'],ready,precise)
+                    commands+=yaw_commands(pose['yaw_deg'],trial['yaw_deg'],precise)
+                    commands+=push_commands(ready,trial['push_mm'],precise)
+                elif action=='fine_grasp':
+                    with self.lock: trial=copy.deepcopy(self.fine_trial)
+                    if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
+                    if pose['lift_mm']!=0 or abs(pose['push_mm']-trial['push_mm'])>2 or abs(pose['yaw_deg']-trial['yaw_deg'])>2:
+                        raise ValueError('请先移动到预测位，并确认夹爪对准物块')
+                    if not 0<=trial['lift_mm']<=max_lift: raise ValueError('试夹下降量超出机械范围')
+                    commands=[('O',0)]
+                    current=0
+                    while current!=trial['lift_mm']:
+                        current+=max(-10,min(10,trial['lift_mm']-current));commands.append(('D',current))
+                    commands.append(('C',0))
+                elif action=='fine_verify':
+                    with self.lock: trial=copy.deepcopy(self.fine_trial)
+                    if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
+                    commands,verify_target=fine_verify_commands(pose)
                 elif action=='prepare':
                     if version.startswith('CAL PUSH'):
                         commands=[('P',0)]
-                    elif version in ('RAW GRAB V5','RAW GRAB V6'):
+                    elif version in ('RAW GRAB V5','RAW GRAB V6','RAW GRAB V7'):
                         commands=[('P',0)]
                     elif version.startswith('RAW GRAB'):
                         if pose['push_mm'] is None or pose['lift_mm'] is None or pose['yaw_deg'] is None:
@@ -434,6 +666,8 @@ class Panel:
                     else: raise ValueError('当前固件不支持夹取准备位')
                 elif action=='open': commands=[('O',0)]
                 elif action=='close': commands=[('C',0)]
+                if sequence_start+len(commands)+(3 if version=='RAW GRAB V7' else 2 if version=='RAW GRAB V6' else 0)>100:
+                    raise ValueError('动作距离过大，单次串口序列不足；请先手动移近再试')
                 for seq,(op,number) in enumerate(commands,sequence_start):
                     if self.cancel.is_set(): self.event('已取消后续步骤，保持最后应答位置');break
                     if seq>99: raise ValueError('动作序列过长')
@@ -443,17 +677,17 @@ class Panel:
                     except TimeoutError:
                         with self.lock:
                             self.state['uncertain']=True
-                            if version=='RAW GRAB V6': self.state['pose_ready']=False
-                            if op=='F': self.state['push_mm']=None
+                            if version in ('RAW GRAB V6','RAW GRAB V7'): self.state['pose_ready']=False
+                            if op in ('F','f'): self.state['push_mm']=None
                             if op=='D': self.state['lift_mm']=None
-                            if op in ('R','P'): self.state['yaw_deg']=None
+                            if op in ('R','r','P'): self.state['yaw_deg']=None
                             if op=='P': self.state.update(push_mm=None,lift_mm=None)
                             if op in ('O','C'): self.state['claw']='未知'
                         raise
                     self.event('%s %+d → %s'%(op,number,result))
                     if result!='DONE': raise ValueError('主控拒绝动作：'+result)
                     with self.lock:
-                        if version!='RAW GRAB V6':
+                        if version not in ('RAW GRAB V6','RAW GRAB V7'):
                             if op=='F' and self.state['push_mm'] is not None: self.state['push_mm']+=number
                             if op=='D': self.state['lift_mm']=number
                             if op=='R': self.state['yaw_deg']=number
@@ -461,8 +695,22 @@ class Panel:
                         if op=='O': self.state['claw']='开爪'
                         if op=='C': self.state['claw']='闭爪'
                 else:
-                    if version=='RAW GRAB V6':
-                        self.read_raw_v6_pose(port,sequence_start+len(commands))
+                    if version in ('RAW GRAB V6','RAW GRAB V7'):
+                        self.read_raw_v6_pose(port,sequence_start+len(commands),version)
+                    if action=='fine_verify':
+                        with self.lock:
+                            actual=copy.deepcopy(self.state)
+                            if (actual['lift_mm']!=verify_target or
+                                    actual['push_mm']!=pose['push_mm'] or
+                                    actual['yaw_deg']!=pose['yaw_deg'] or
+                                    actual['claw']!='闭爪'):
+                                raise ValueError('上移后主控姿态不符，不能确认夹取')
+                            if not self.fine_trial or self.fine_trial['id']!=value:
+                                raise ValueError('试夹目标已失效')
+                            self.fine_trial.update(verify_lift_done=True,
+                                grip_lift_mm=pose['lift_mm'],verify_lift_mm=actual['lift_mm'],
+                                verify_push_mm=actual['push_mm'],verify_yaw_deg=actual['yaw_deg'])
+                        self.event('已上移20mm；请现场确认物块悬空仍被夹住，再记录实测点')
                     self.event('动作序列完成；主控状态已回读')
         except Exception as exc:
             with self.lock: self.state['error']=str(exc)
@@ -535,8 +783,13 @@ class Handler(BaseHTTPRequestHandler):
         panel=self.server.panel
         try:
             if path=='/':
+                page=Path(__file__).with_name('fine_calibration.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
+                self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/advanced':
                 page=Path(__file__).with_name('calibration_web.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
                 self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/fine_calibration_ui.js':
+                self.send(200,Path(__file__).with_name('fine_calibration_ui.js').read_text(encoding='utf-8'),'text/javascript; charset=utf-8')
             elif path=='/api/state': self.send(200,json.dumps(panel.snapshot(),ensure_ascii=False))
             elif path=='/calibration_ui.js':
                 self.send(200,Path(__file__).with_name('calibration_ui.js').read_text(encoding='utf-8'),'text/javascript; charset=utf-8')
@@ -601,6 +854,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally: panel.motion_lock.release()
                 panel.event('导航配置已保存；导出头文件并重新烧录后生效')
             elif path=='/api/settings': panel.save_settings(data)
+            elif path=='/api/vision-mode': panel.set_vision_mode(data.get('mode'))
             elif path=='/api/camera':
                 if data.get('start') is True: panel.start_camera()
                 elif data.get('start') is False: panel.stop_camera()

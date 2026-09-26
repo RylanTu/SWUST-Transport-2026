@@ -4,7 +4,10 @@ import subprocess
 import tempfile
 import unittest
 import numpy as np
-from height_grasp import calibrate, solve, header
+from height_grasp import (calibrate, solve, header, target_height_mm, pixel_at_reference_height,
+                          arm_xy_at_pose, fine_offset, compensated_pose, pixel_for_body_xy_at_reference)
+from height_grasp import fine_grid_plan
+from calibration_workflow import Workflow
 
 
 def fixture():
@@ -34,12 +37,100 @@ class HeightGraspTests(unittest.TestCase):
         self.assertAlmostEqual(solve(c,319.5,239.5,120)['y_mm'],140)
         self.assertAlmostEqual(solve(c,319.5,239.5)['yaw_deg'],180)
 
+    def test_height_input_prefers_explicit_then_color_then_common(self):
+        c=calibrate(dict(fixture(),raw_object_height_mm=140,target_height_by_color_mm={'2':120}))
+        self.assertEqual(target_height_mm(c,'1'),140)
+        self.assertEqual(target_height_mm(c,'2'),120)
+        self.assertEqual(target_height_mm(c,'2',140.04),140.04)
+        with self.assertRaises(ValueError): target_height_mm(c,'2',400)
+
+    def test_visual_height_pixel_matches_fixed_reference_solution(self):
+        c=calibrate(fixture())
+        c['pixel_input']='undistorted'
+        u,v=350,200
+        desired=solve(c,u,v,120,input_undistorted=True)
+        compensated=pixel_at_reference_height(c,u,v,120)
+        unchanged_mcu=solve(c,*compensated,input_undistorted=True)
+        self.assertAlmostEqual(desired['x_mm'],unchanged_mcu['x_mm'],places=5)
+        self.assertAlmostEqual(desired['y_mm'],unchanged_mcu['y_mm'],places=5)
+        self.assertEqual(pixel_at_reference_height(c,u,v,100),(u,v))
+
+    def test_fine_grasp_sample_corrects_nearby_top_at_measured_height(self):
+        c=calibrate(fixture());c['pixel_input']='undistorted'
+        base=solve(c,350,200,120,input_undistorted=True)
+        actual_x=base['x_mm']+5;actual_y=base['y_mm']-3
+        polar=__import__('height_grasp').polar_inverse(actual_x,actual_y,c)
+        recovered=arm_xy_at_pose(c,polar['push_mm'],polar['yaw_deg'])
+        self.assertAlmostEqual(recovered[0],actual_x,places=5)
+        self.assertAlmostEqual(recovered[1],actual_y,places=5)
+        c['fine_grasp_samples']=[dict(predicted_x_mm=base['x_mm'],predicted_y_mm=base['y_mm'],
+                                      actual_x_mm=actual_x,actual_y_mm=actual_y,height_mm=120)]
+        corrected=compensated_pose(c,350,200,120,input_undistorted=True)
+        self.assertAlmostEqual(corrected['x_mm'],actual_x)
+        self.assertAlmostEqual(corrected['y_mm'],actual_y)
+        u,v=pixel_for_body_xy_at_reference(c,corrected['x_mm'],corrected['y_mm'])
+        mcu=solve(c,u,v,input_undistorted=True)
+        self.assertAlmostEqual(mcu['x_mm'],actual_x,places=5)
+        self.assertAlmostEqual(mcu['y_mm'],actual_y,places=5)
+        self.assertEqual(fine_offset(c,base['x_mm']+200,base['y_mm'],120),(0,0))
+
+    def test_fine_grid_plans_80_cells_but_only_marks_reachable_cells(self):
+        c=calibrate(fixture());c['pixel_input']='undistorted'
+        plan=fine_grid_plan(c,120,input_undistorted=True)
+        self.assertEqual(len(plan['points']),80)
+        self.assertEqual(plan['total'],80)
+        self.assertGreater(plan['reachable'],0)
+        self.assertLess(plan['reachable'],80)
+        point=plan['points'][plan['suggested']-1]
+        c['fine_grasp_samples']=[dict(u=point['u'],v=point['v'],height_mm=120,
+                                      predicted_x_mm=0,predicted_y_mm=0,
+                                      actual_x_mm=0,actual_y_mm=0)]
+        next_plan=fine_grid_plan(c,120,input_undistorted=True)
+        self.assertEqual(next_plan['sampled'],1)
+        self.assertNotEqual(next_plan['suggested'],point['index'])
+
+    def test_fine_samples_persist_up_to_80(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'calibration.json'
+            workflow=Workflow(path)
+            workflow.data['height_grasp']={'target_height_mm':145}
+            for i in range(80):
+                row=dict(u=i,v=i,height_mm=140,predicted_x_mm=i*10,
+                         predicted_y_mm=20,actual_x_mm=i*10+2,actual_y_mm=20)
+                self.assertEqual(workflow.add_fine_grasp_sample(row),i+1)
+            self.assertEqual(len(Workflow(path).snapshot()['height_grasp']['fine_grasp_samples']),80)
+            with self.assertRaises(ValueError):
+                workflow.add_fine_grasp_sample(dict(u=99,v=99,height_mm=140,
+                    predicted_x_mm=900,predicted_y_mm=20,actual_x_mm=902,actual_y_mm=20))
+
+    def test_fine_record_requires_20mm_lift_and_operator_confirmation(self):
+        tree=ast.parse(Path(__file__).with_name('calibration_web.py').read_text(encoding='utf-8'))
+        functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and
+                   node.name in ('fine_verify_commands','check_fine_record')]
+        scope={}
+        exec(compile(ast.Module(body=functions,type_ignores=[]),'<fine>', 'exec'),scope)
+        commands,target=scope['fine_verify_commands'](dict(claw='闭爪',lift_mm=37))
+        self.assertEqual(commands,[('D',27),('D',17)])
+        self.assertEqual(target,17)
+        with self.assertRaises(ValueError):
+            scope['fine_verify_commands'](dict(claw='开爪',lift_mm=37))
+        with self.assertRaises(ValueError):
+            scope['fine_verify_commands'](dict(claw='闭爪',lift_mm=19))
+        trial=dict(verify_lift_done=True,verify_lift_mm=17,verify_push_mm=60,verify_yaw_deg=180)
+        pose=dict(pose_ready=True,pose_source='主控回报',claw='闭爪',lift_mm=17,push_mm=60,yaw_deg=180)
+        scope['check_fine_record'](trial,pose,True)
+        for changed_trial,changed_pose,confirmed in (
+                (trial,pose,False),(dict(trial,verify_lift_done=False),pose,True),
+                (trial,dict(pose,lift_mm=18),True),(trial,dict(pose,claw='开爪'),True)):
+            with self.assertRaises(ValueError):
+                scope['check_fine_record'](changed_trial,changed_pose,confirmed)
+
     def test_invalid_and_unreachable(self):
         c=calibrate(fixture())
         for uv in ((0,0),(319,479),(float('nan'),20)):
             with self.assertRaises(ValueError): solve(c,*uv)
         with self.assertRaises(ValueError): solve(c,319,200,400)
-        f=fixture();f['push_max_mm']=120
+        f=fixture();f['push_max_mm']=-123
         with self.assertRaises(ValueError): calibrate(f)
 
     def test_fixed_raw_grasp_lift_is_separate_from_object_height(self):
@@ -54,7 +145,7 @@ class HeightGraspTests(unittest.TestCase):
     def test_firmware_matches_python(self):
         root=Path(__file__).resolve().parents[1]
         src=(root/'firmware/app/raw_height_grasp.h').read_text()
-        src=src[:src.index('static uint8_t raw_height_collect')]+'\n#endif\n'
+        src=src[:src.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
         c=calibrate(fixture())
         expected=solve(c,350,200)
         with tempfile.TemporaryDirectory() as d:
@@ -73,14 +164,66 @@ class HeightGraspTests(unittest.TestCase):
         sent=[]; frames=iter([1,2,3,4])
         scope=dict(np=np,time=time,cap=object(),prepare_raw_camera=lambda:None,
                    read_raw_frame=lambda c:next(frames),MSG_POSITION=80,
-                   material_top_circles=lambda f,r:[dict(color='2',u=350,v=200,quality=.9),dict(color='1',u=10,v=10,quality=1)],
+                   material_top_circles=lambda f,r,allow_black=False:[dict(color='2',u=350,v=200,quality=.9),dict(color='1',u=10,v=10,quality=1)],
                    load_height_vision_config=lambda:{'mapping_source':'measured_plane'},
-                   solve_height_grasp=lambda c,u,v:{'push_mm':100,'yaw_deg':180,'lift_mm':37},
+                   resolve_height_grasp=lambda c,color,h:140 if h==140 else self.fail('height not passed'),
+                   solve_height_grasp=lambda c,u,v,height=None,input_undistorted=False:
+                       {'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37},
+                   compensated_pose=lambda c,u,v,height_mm:{'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37,'correction_x_mm':0,'correction_y_mm':0},
+                   pixel_at_reference_height=lambda c,u,v,h:(u+1,v+2),
                    height_vision_pixel=lambda u,v,c:(u,v),
                    send_data=lambda *args:sent.append(args))
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
-        scope['run_height_grasp_target']('2')
-        self.assertEqual(sent,[('0350020020',80)])
+        scope['run_height_grasp_target']('2',140)
+        self.assertEqual(sent,[('0351020220',80)])
+
+    def test_black_target_enables_black_top_detection(self):
+        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
+        seen=[];sent=[]
+        scope=dict(np=np,time=__import__('time'),cap=object(),prepare_raw_camera=lambda:None,
+                   read_raw_frame=lambda c:object(),MSG_POSITION=80,
+                   material_top_circles=lambda f,r,allow_black=False:
+                       (seen.append(allow_black) or [dict(color='5',u=350,v=200,quality=.9)]),
+                   load_height_vision_config=lambda:{'mapping_source':'measured_plane'},
+                   resolve_height_grasp=lambda c,color,h:140,
+                   solve_height_grasp=lambda c,u,v,height=None,input_undistorted=False:
+                       {'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37},
+                   compensated_pose=lambda c,u,v,height_mm:{'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37,'correction_x_mm':0,'correction_y_mm':0},
+                   pixel_at_reference_height=lambda c,u,v,h:(u+1,v+2),
+                   height_vision_pixel=lambda u,v,c:(u,v),
+                   send_data=lambda *args:sent.append(args))
+        exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
+        scope['run_height_grasp_target']('5')
+        self.assertEqual(seen,[True]*4)
+        self.assertEqual(sent,[('0351020250',80)])
+
+    def test_station_reuses_material_camera_for_fine_alignment(self):
+        from types import SimpleNamespace
+        import time
+        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and
+               n.name in ('station_view','run_station_center')]
+        class Capture:
+            def __init__(self): self.opened=True
+            def isOpened(self): return self.opened
+            def release(self): self.opened=False
+            def read(self): return True,SimpleNamespace(shape=(1,1,3))
+        raw,ring=Capture(),Capture()
+        sent=[]
+        scope=dict(cap=raw,cap2=ring,np=np,time=time,
+                   os=SimpleNamespace(getenv=lambda key,default=None:'csi:0'),
+                   RecognitionError=RuntimeError,prepare_raw_camera=lambda:None,
+                   MSG_ERROR=ord('E'),
+                   send_data=lambda *args:sent.append(args),
+                   open_camera=lambda *args,**kwargs:self.fail('fine alignment reopened camera'),
+                   cv2=SimpleNamespace(CAP_V4L2=200))
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),'<station>','exec'),scope)
+        self.assertFalse(scope['run_station_center']('fine'))
+        self.assertTrue(raw.opened)
+        self.assertFalse(ring.opened)
+        self.assertIs(scope['cap2'],raw)
+        self.assertEqual(sent,[('STATION SIZE',ord('E'))])
 
 
 if __name__=='__main__': unittest.main()

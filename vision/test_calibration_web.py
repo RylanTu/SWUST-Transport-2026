@@ -46,12 +46,12 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(self.panel.motion_lock.locked())
         return calls
 
-    def test_push_split_and_low_position_reject(self):
+    def test_push_split_and_low_position_allowed(self):
         self.assertEqual(self.run_job('push_to',50),[('Q',0),('F',5),('F',5)])
         self.assertEqual(self.panel.state['push_mm'],50)
         self.panel.state['lift_mm']=10
-        self.assertEqual(self.run_job('push_step',1),[('Q',0)])
-        self.assertIn('升回0',self.panel.state['error'])
+        self.assertEqual(self.run_job('push_step',1),[('Q',0),('F',1)])
+        self.assertEqual(self.panel.state['push_mm'],51)
 
     def test_timeout_marks_unknown_and_does_not_retry(self):
         def fail(op,number): raise TimeoutError('No acknowledgement')
@@ -118,6 +118,60 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.run_job('push_step',1,reply,'RAW GRAB V6'),
                          [('Q',0),('A',0),('V',0),('V',1)])
         self.assertIn('准备位',self.panel.state['error'])
+
+    def test_raw_v7_keeps_tenth_mm_and_tenth_degree_commands(self):
+        self.assertEqual(web.push_commands(40,42.3,True),[('f',23)])
+        self.assertEqual(web.yaw_commands(180.9,190.3,True),[('R',184),('R',188),('R',190),('r',3)])
+        for current,target in ((0,360),(360,0),(180.9,190.3),(190.3,180.9)):
+            previous=current
+            for op,value in web.yaw_commands(current,target,True):
+                endpoint=value if op=='R' else previous+value/10
+                self.assertLessEqual(abs(endpoint-previous),4.1 if op=='R' else 5)
+                previous=endpoint
+            self.assertAlmostEqual(previous,target)
+        with self.assertRaises(ValueError): web.tenth(42.35,'推出量')
+        with self.assertRaises(ValueError): web.push_commands(40,42.3,False)
+        pose=dict(push=400,yaw=1800,lift=0)
+        def reply(op,number):
+            if op=='A': return 'CAL MANUAL'
+            if op=='f': pose['push']+=number
+            if op=='r': pose['yaw']+=number
+            if op=='D': pose['lift']=number
+            if op=='V' and number==0:
+                return 'P%+04dL%03dY%03d'%(round(pose['push']/10),pose['lift'],round(pose['yaw']/10))
+            if op=='V' and number==1: return 'W1500Y%03d'%round(pose['yaw']/10)
+            if op=='V' and number==2: return 'T%+05dA%04d'%(pose['push'],pose['yaw'])
+            return 'DONE'
+        self.panel.state.update(pose_ready=True,pose_source='主控回报')
+        calls=self.run_job('push_to',42.3,reply,'RAW GRAB V7')
+        self.assertIn(('f',23),calls)
+        self.assertEqual(self.panel.state['push_mm'],42.3)
+        calls=self.run_job('yaw_to',180.3,reply,'RAW GRAB V7')
+        self.assertIn(('r',3),calls)
+        self.assertEqual(self.panel.state['yaw_deg'],180.3)
+        self.panel.state.update(claw='闭爪',lift_mm=37)
+        pose['lift']=37
+        self.panel.fine_trial=dict(id='trial',verify_lift_done=False)
+        calls=self.run_job('fine_verify','trial',reply,'RAW GRAB V7')
+        self.assertIn(('D',27),calls)
+        self.assertIn(('D',17),calls)
+        self.assertTrue(self.panel.fine_trial['verify_lift_done'])
+        self.assertEqual(self.panel.fine_trial['grip_lift_mm'],37)
+
+    def test_camera_session_clears_stale_trial_but_same_mode_preserves_it(self):
+        self.panel.fine_trial={'id':'trial'}
+        self.panel.frozen_id='frame'
+        self.panel.frozen=b'jpeg'
+        self.panel.set_vision_mode('material')
+        self.assertEqual(self.panel.fine_trial['id'],'trial')
+        self.panel.calibration({'operation':'fine_clear'})
+        self.assertIsNone(self.panel.fine_trial)
+        self.assertIsNone(self.panel.frozen_id)
+        self.panel.fine_trial={'id':'next'}
+        self.panel.frozen_id='next-frame'
+        self.panel.stop_camera()
+        self.assertIsNone(self.panel.fine_trial)
+        self.assertIsNone(self.panel.frozen_id)
 
     def test_rejection_or_incompatible_version_sends_no_followup(self):
         self.assertEqual(self.run_job('push_to',50,lambda op,n:'RANGE'),[('Q',0),('F',5)])

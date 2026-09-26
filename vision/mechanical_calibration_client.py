@@ -11,7 +11,7 @@ from recognition import make_frame
 
 
 def request(port, sequence, operation, value, timeout=30):
-    if operation not in 'QXYPROCSBFLDUTAEJKIHV' or abs(value)>999:
+    if operation not in 'QXYPROCSBFLDUTAEJKIHVfr' or abs(value)>999:
         raise ValueError('Invalid command')
     prefix = f'{sequence:02d}'
     payload = f'{prefix}{operation}{value:+04d}'

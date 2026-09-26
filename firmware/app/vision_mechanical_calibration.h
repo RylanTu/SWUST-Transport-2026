@@ -44,6 +44,16 @@ static int calibration_arm_yaw_from_pwm(void)
     return angle;
 }
 
+/* PWM compare has about 0.18 degree resolution; expose its actual tenths. */
+static int calibration_arm_yaw_tenths_from_pwm(void)
+{
+    int compare=(int)TIM2->CCR4;
+    int angle=((compare-500)*3600+1000)/2000;
+    if (angle<0) angle=0;
+    if (angle>3600) angle=3600;
+    return angle;
+}
+
 static const char *calibration_arm_pose_status(uint8_t prepared, uint8_t push_baseline,
                                                int push_offset_mm, int lift_mm)
 {
@@ -63,12 +73,39 @@ static const char *calibration_arm_pwm_status(void)
     return text;
 }
 
+static const char *calibration_arm_precise_status(int push_offset_tenths)
+{
+    static char text[14];
+    snprintf(text,sizeof(text),"T%+05dA%04d",
+             RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths,
+             calibration_arm_yaw_tenths_from_pwm());
+    return text;
+}
+
+/* Round the absolute pulse position, avoiding drift from repeated 0.1-mm jogs. */
+static void calibration_push_to_tenths(int *offset_tenths, int target_tenths)
+{
+    float old_pulses=(float)(*offset_tenths)*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
+    float new_pulses=(float)target_tenths*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
+    int old_rounded=(int)(old_pulses>=0?old_pulses+0.5f:old_pulses-0.5f);
+    int new_rounded=(int)(new_pulses>=0?new_pulses+0.5f:new_pulses-0.5f);
+    int delta=new_rounded-old_rounded;
+    uint32_t pulses=(uint32_t)(delta<0?-delta:delta);
+    if (pulses)
+    {
+        Emm_V5_Pos_Control(6,delta>0?0:1,300,100,pulses,0,0);
+        delay_ms1((int)shengjiang_move_delay((float)pulses,100,300));
+        delay_ms1(300);
+    }
+    *offset_tenths=target_tenths;
+}
+
 static void vision_mechanical_calibration_run(void)
 {
     uint8_t request[15], last_request[15], i;
     uint8_t have_last=0, prepared=0;
     char op;
-    int value, x_mm=0, y_mm=0, push_offset_mm=0;
+    int value, x_mm=0, y_mm=0, push_offset_tenths=0;
     int push_limit_mm=25;
     int lift_mm=0;
     uint8_t push_baseline=0;
@@ -106,7 +143,7 @@ static void vision_mechanical_calibration_run(void)
         if (op=='Q' && value==0)
         {
 #if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
-            status="RAW GRAB V6";
+            status="RAW GRAB V7";
 #else
             status="CAL PUSH V4";
 #endif
@@ -117,9 +154,12 @@ static void vision_mechanical_calibration_run(void)
         else if(op=='H'&&value>=0&&value<=2)
             status=grip_pwm_readback(value);
         else if(op=='V'&&value==0)
-            status=calibration_arm_pose_status(prepared,push_baseline,push_offset_mm,lift_mm);
+            status=calibration_arm_pose_status(prepared,push_baseline,
+                (push_offset_tenths>=0?(push_offset_tenths+5)/10:(push_offset_tenths-5)/10),lift_mm);
         else if(op=='V'&&value==1)
             status=calibration_arm_pwm_status();
+        else if(op=='V'&&value==2)
+            status=calibration_arm_precise_status(push_offset_tenths);
         else if(op=='I'&&value==1&&alignment_failed)
         {
             /* Explicit operator confirmation only; retain push/lift/yaw state.
@@ -131,18 +171,14 @@ static void vision_mechanical_calibration_run(void)
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
-            /* 仅此调试模式采用已知准备位的名义坐标，避开正式65mm上限。 */
-            int target=value-RAW_DEBUG_READY_PUSH_MM;
-            while (push_offset_mm!=target)
+            /* U remains whole-mm; f is the 0.1-mm calibration jog. */
+            int target=(value-RAW_DEBUG_READY_PUSH_MM)*10;
+            while (push_offset_tenths!=target)
             {
-                int step=target-push_offset_mm;
-                uint32_t pulses;
-                if (step>5) step=5;
-                if (step<-5) step=-5;
-                pulses=(uint32_t)((step<0?-step:step)*RAW_DEBUG_PUSH_PULSES_PER_MM);
-                Emm_V5_Pos_Control(6,step>0?0:1,300,100,pulses,0,0);
-                delay_ms1((int)shengjiang_move_delay((float)pulses,100,300));
-                delay_ms1(300); push_offset_mm+=step;
+                int step=target-push_offset_tenths;
+                if (step>50) step=50;
+                if (step<-50) step=-50;
+                calibration_push_to_tenths(&push_offset_tenths,push_offset_tenths+step);
             }
             status="DONE";
         }
@@ -166,36 +202,32 @@ static void vision_mechanical_calibration_run(void)
             /* 采用当前真实伸出位置，只设置旋转角，不调用绝对平推。 */
             if (!push_baseline)
             {
-                push_baseline=1; push_offset_mm=0;
+                push_baseline=1; push_offset_tenths=0;
                 set_yuantai_Angle(187.9f,1000);
                 delay_ms1(1200);
             }
             status="DONE";
         }
         else if (op=='L' && prepared && push_baseline && value>=0 && value<=999 &&
-                 push_offset_mm>=-value && push_offset_mm<=value)
+                 push_offset_tenths>=-value*10 && push_offset_tenths<=value*10)
         {
             /* 操作者确认实际剩余行程后设置；不移动，不重置累计偏移。 */
             push_limit_mm=value; status="DONE";
         }
         else if (op=='F' && push_baseline && value>=-5 && value<=5 &&
-                 push_offset_mm+value>=-push_limit_mm &&
-                 push_offset_mm+value<=push_limit_mm)
+                 push_offset_tenths+value*10>=-push_limit_mm*10 &&
+                 push_offset_tenths+value*10<=push_limit_mm*10)
         {
             /* 独立相对点动；不能将轮边距离当成pingtui_control绝对行程。 */
-            uint32_t pulses=(uint32_t)((value<0?-value:value)*
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
-                                     RAW_DEBUG_PUSH_PULSES_PER_MM);
-#else
-                                     25.465f);
-#endif
-            if (pulses)
-            {
-                Emm_V5_Pos_Control(6,value>0?0:1,300,100,pulses,0,0);
-                delay_ms1((int)shengjiang_move_delay((float)pulses,100,300));
-                delay_ms1(300);
-            }
-            push_offset_mm+=value; status="DONE";
+            calibration_push_to_tenths(&push_offset_tenths,push_offset_tenths+value*10);
+            status="DONE";
+        }
+        else if (op=='f' && push_baseline && value>=-50 && value<=50 && value!=0 &&
+                 push_offset_tenths+value>=-push_limit_mm*10 &&
+                 push_offset_tenths+value<=push_limit_mm*10)
+        {
+            calibration_push_to_tenths(&push_offset_tenths,push_offset_tenths+value);
+            status="DONE";
         }
         else if (op=='D' && push_baseline && value>=0 &&
 #if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
@@ -236,7 +268,7 @@ static void vision_mechanical_calibration_run(void)
             {
                 delay_ms1(move_all1((float)RAW_DEBUG_READY_PUSH_MM,1000,100,0,1000,100,
                                    RAW_DEBUG_YAW_COMMAND_DEG,13));
-                push_baseline=1;push_offset_mm=0;lift_mm=0;
+                push_baseline=1;push_offset_tenths=0;lift_mm=0;
             }
             else
             {
@@ -247,16 +279,12 @@ static void vision_mechanical_calibration_run(void)
                     delay_ms1((int)shengjiang_control(target,300,100));
                     delay_ms1(300);lift_mm=target;
                 }
-                while (push_offset_mm!=0)
+                while (push_offset_tenths!=0)
                 {
-                    int step=-push_offset_mm;
-                    uint32_t pulses;
-                    if (step>5) step=5;
-                    if (step<-5) step=-5;
-                    pulses=(uint32_t)((step<0?-step:step)*RAW_DEBUG_PUSH_PULSES_PER_MM);
-                    Emm_V5_Pos_Control(6,step>0?0:1,300,100,pulses,0,0);
-                    delay_ms1((int)shengjiang_move_delay((float)pulses,100,300));
-                    delay_ms1(300);push_offset_mm+=step;
+                    int step=-push_offset_tenths;
+                    if (step>50) step=50;
+                    if (step<-50) step=-50;
+                    calibration_push_to_tenths(&push_offset_tenths,push_offset_tenths+step);
                 }
                 set_yuantai_Angle(RAW_DEBUG_YAW_COMMAND_DEG,1000);
                 delay_ms1(1200);
@@ -271,6 +299,13 @@ static void vision_mechanical_calibration_run(void)
                  value-calibration_arm_yaw_from_pwm()<=5)
         {
             set_yuantai_Angle((float)value+7.9f,1000);
+            delay_ms1(1200); status="DONE";
+        }
+        else if (op=='r' && prepared && value>=-50 && value<=50 && value!=0 &&
+                 calibration_arm_yaw_tenths_from_pwm()+value>=0 &&
+                 calibration_arm_yaw_tenths_from_pwm()+value<=3600)
+        {
+            set_yuantai_Angle((float)(calibration_arm_yaw_tenths_from_pwm()+value)/10.0f+7.9f,1000);
             delay_ms1(1200); status="DONE";
         }
         else if (op=='O' && value==0)
