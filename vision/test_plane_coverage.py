@@ -10,7 +10,7 @@ from height_grasp import solve
 
 
 class PlaneCoverageTest(unittest.TestCase):
-    def test_seventh_board_position_accepts_point_105(self):
+    def test_twelve_board_positions_preserve_numeric_point_order(self):
         with tempfile.TemporaryDirectory() as folder:
             workflow = Workflow(Path(folder) / 'workflow.json')
             workflow.edit('point', {
@@ -21,8 +21,29 @@ class PlaneCoverageTest(unittest.TestCase):
             point = workflow.data['points'][0]
             self.assertEqual((point['id'], point['x_mm'], point['y_mm'], point['role']),
                              ('P105', 80, 380, 'check'))
-            with self.assertRaisesRegex(ValueError, '1至105'):
-                workflow.edit('point', {'index': 106, 'u': 500, 'v': 400})
+            workflow.edit('point', {'index': 180, 'u': 500, 'v': 400})
+            workflow.edit('point', {'index': 99, 'u': 500, 'v': 400})
+            self.assertEqual([p['id'] for p in workflow.data['points']], ['P99', 'P105', 'P180'])
+            with self.assertRaisesRegex(ValueError, '1至180'):
+                workflow.edit('point', {'index': 181, 'u': 500, 'v': 400})
+            workflow.edit('clear_board', {'board': 12})
+            self.assertEqual([p['id'] for p in workflow.data['points']], ['P99', 'P105'])
+
+    def test_inset_frame_requires_measured_corner_coverage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            workflow = Workflow(Path(folder) / 'workflow.json')
+            for placement, (offset_x, offset_y) in enumerate(((0, 0), (420, 0), (0, 340), (420, 340))):
+                for local in range(15):
+                    x = (local % 5) * 40 + offset_x
+                    y = (local // 5) * 40 + offset_y
+                    workflow.edit('point', {'index': placement * 15 + local + 1,
+                                            'u': x + 30, 'v': y + 30,
+                                            'board_offset_x_mm': offset_x,
+                                            'board_offset_y_mm': offset_y})
+                workflow.edit('fit_plane', {})
+                self.assertEqual(workflow.data['plane']['metrics']['inner_frame_ready'], placement == 3)
+            self.assertTrue(all(p['inside_sampled_hull'] for p in
+                                workflow.data['plane']['metrics']['frame_targets']))
 
     def test_plane_check_error_limit_is_ten_mm(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -90,8 +111,11 @@ class PlaneCoverageTest(unittest.TestCase):
                                              camera_height_mm=330)
             self.assertAlmostEqual(raised['x_mm'], 100 * 230 / 330)
             self.assertAlmostEqual(raised['y_mm'], -100 + 200 * 230 / 330)
-            with self.assertRaisesRegex(ValueError, '覆盖范围外'):
-                workflow.circular_solve(600, 450)
+            fitted = workflow.circular_solve(600, 450)
+            self.assertFalse(fitted['inside_sampled_hull'])
+            self.assertFalse(fitted['preview_only'])
+            with self.assertRaisesRegex(ValueError, '范围'):
+                workflow.circular_solve(640, 450)
             extrapolated = workflow.circular_solve(600, 450, preview_full_frame=True)
             self.assertFalse(extrapolated['inside_sampled_hull'])
             self.assertGreater(extrapolated['extrapolation_distance_px'], 0)
@@ -114,8 +138,14 @@ class PlaneCoverageTest(unittest.TestCase):
             config = workflow.use_plane_for_height_grasp()
             result = solve(config, 200, 200, input_undistorted=True)
             self.assertAlmostEqual(result['x_mm'], 230 / 330 * 100, places=2)
-            with self.assertRaisesRegex(ValueError, '标定点覆盖范围外'):
-                solve(config, 600, 450, input_undistorted=True)
+            workflow.data['arm_xy_fit'] = None
+            from_saved_geometry = workflow.circular_solve(600, 200)
+            self.assertFalse(from_saved_geometry['inside_sampled_hull'])
+            self.assertFalse(from_saved_geometry['measured_push_range_known'])
+            outside = solve(config, 600, 200, input_undistorted=True)
+            self.assertTrue(isinstance(outside['x_mm'], float))
+            with self.assertRaisesRegex(ValueError, '画面内'):
+                solve(config, 640, 200, input_undistorted=True)
             workflow.edit('point', {
                 'index': 1, 'u': 101, 'v': 100,
                 'board_offset_x_mm': 0, 'board_offset_y_mm': 0,

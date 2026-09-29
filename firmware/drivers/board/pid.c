@@ -10,6 +10,7 @@
 #include <math.h>
 #include "LED.h"
 #include "imu.h"
+#include "pid_angle_error.h"
 
 #define pi  3.1415926/180
 
@@ -61,13 +62,7 @@ void PID_Calc(PID *pid, float reference, float feedback)
 	//更新数据
     pid->lastError = pid->error; //将旧error存起来
     //计算新误差
-    if(reference - feedback < -180){
-		pid->error = reference - feedback + 360; //计算新error
-	}else if(reference - feedback > 180){
-		pid->error = reference - feedback - 360;
-	}else{
-		pid->error = reference - feedback;
-	}
+    pid->error = pid_angle_error(reference, feedback, pid->lastError);
     //计算微分
     float dout = (pid->error - pid->lastError) * pid->kd;
     //计算比例

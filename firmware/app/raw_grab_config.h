@@ -8,7 +8,7 @@
 #define RAW_IMAGE_CENTER_U 340.0f
 #define RAW_IMAGE_CENTER_V 140.0f
 #define RAW_DEBUG_READY_PUSH_MM 40
-#define RAW_DEBUG_GRAB_HEIGHT_MM 37
+#define RAW_DEBUG_GRAB_HEIGHT_MM 45
 #define RAW_DEBUG_LIFT_MAX_MM 135
 #define RAW_DEBUG_PUSH_LIMIT_MM 999 /* Relative to ready push40, not wheel edge. */
 #define RAW_DEBUG_YAW_COMMAND_DEG 187.9f /* Actual output180. */

@@ -85,6 +85,9 @@ static const char *calibration_arm_precise_status(int push_offset_tenths)
 /* Round the absolute pulse position, avoiding drift from repeated 0.1-mm jogs. */
 static void calibration_push_to_tenths(int *offset_tenths, int target_tenths)
 {
+    int absolute_tenths=RAW_DEBUG_READY_PUSH_MM*10+target_tenths;
+    if (absolute_tenths<0 || absolute_tenths>2500)
+    { hmi_show_vision_state("PUSH RANGE"); while(1){} }
     float old_pulses=(float)(*offset_tenths)*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
     float new_pulses=(float)target_tenths*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
     int old_rounded=(int)(old_pulses>=0?old_pulses+0.5f:old_pulses-0.5f);
@@ -167,7 +170,7 @@ static void vision_mechanical_calibration_run(void)
             manual_calibration=1;status="DONE";
         }
         else if(alignment_failed&&!manual_calibration&&op!='O'&&op!='S') status="ALIGN LOCK";
-        else if (op=='U' && prepared &&
+        else if (op=='U' && prepared && value>=0 && value<=250 &&
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
@@ -215,6 +218,8 @@ static void vision_mechanical_calibration_run(void)
             push_limit_mm=value; status="DONE";
         }
         else if (op=='F' && push_baseline && value>=-5 && value<=5 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10>=0 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10<=2500 &&
                  push_offset_tenths+value*10>=-push_limit_mm*10 &&
                  push_offset_tenths+value*10<=push_limit_mm*10)
         {
@@ -223,6 +228,8 @@ static void vision_mechanical_calibration_run(void)
             status="DONE";
         }
         else if (op=='f' && push_baseline && value>=-50 && value<=50 && value!=0 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value>=0 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value<=2500 &&
                  push_offset_tenths+value>=-push_limit_mm*10 &&
                  push_offset_tenths+value<=push_limit_mm*10)
         {

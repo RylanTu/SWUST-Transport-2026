@@ -3,6 +3,7 @@
 #include "delay.h"
 #include "board.h"
 #include "Emm_V5.h"
+#include <math.h>
 
 /* 跑图测试模式：1=按规划跑完整地图，不进行识别、抓取和放置；
  * 0=恢复完整比赛流程。 */
@@ -17,8 +18,14 @@
 
 /* 1=上电直接进入RAW GRAB V6独立机械臂标定，不跑图、不扫码。 */
 #define RAW_GRAB_DEBUG_MODE 0
+/* 1=normal run waits for the Jetson vision ready reply, then launches from
+ * start zone 2 with no blocked roads; 0=screen/physical start workflow. */
+#define AUTO_START_ZONE2_WHEN_VISION_READY 1
 #include "raw_grab_config.h"
 #include "navigation_config.h"
+#include "placement_config.h"
+#include "station_fine_geometry.h"
+#include "station_one_pass.h"
 /* 1=run map only, stop at each node for web X/Y trim and explicit E continue. */
 #define NAV_POINT_CALIBRATION_MODE 0
 
@@ -34,15 +41,17 @@
 /* set_yuantai_Angle内部会减7.9°；传入62.8°时实际输出54.9°，
  * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
 #define YAW_HOME_ANGLE_DEG 62.8f
-#define YAW_GROUND_CENTER_ANGLE_DEG (YAW_HOME_ANGLE_DEG + 120.0f)
 /* 原料抓取中心输出180°；接口会减7.9°，因此命令角为187.9°。 */
 #define YAW_RAW_CENTER_ANGLE_DEG (180.0f + 7.9f)
 #define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
 #define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
-#define PUSH_VEHICLE_PLATFORM_MM 65.0f
-#define PUSH_GROUND_CENTER_MM 55.0f
+/* Processing/storage slots are shifted +2 degrees from the old 180/150/210
+ * physical yaw references.  Keep the separately measured raw-grasp yaw. */
+#define YAW_PROCESS_CENTER_ANGLE_DEG (182.0f + 7.9f)
 #define GRIP_CLOSE_COMMAND_ANGLE 1.0f
-#define GRIP_CLOSE_SETTLE_MS 500
+#define PLACE_STAGE_ROUGH 0
+#define PLACE_STAGE_TEMP_FLAT 1
+#define PLACE_STAGE_TEMP_STACK 2
 
 #include "uart6_ckp.h"
 #include "Serial.h"
@@ -152,8 +161,10 @@ static void navigate_temp_to_raw(const RouteConfig *config);
 static void navigate_temp_to_start(const RouteConfig *config);
 static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command);
 static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats);
-static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stack);
+static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stage);
 static void retrieve_to_platform(uint8_t platform, uint8_t slot);
+static void place_slot(uint8_t slot, uint8_t stage);
+static uint8_t placement_stage_ready(uint8_t stage);
 static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats);
 static uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats);
 static uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats);
@@ -257,11 +268,13 @@ static void hmi_show_vision_point(const char *tag)
 static uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t timeout_ms)
 {
 	uint32_t waited = 0;
-	/* Recognition retries keep waiting; station alignment and health checks stay bounded. */
+	/* Recognition retries keep waiting, including raw colours j..o while the
+	 * material rotates into view. Station alignment/health checks stay bounded. */
 	uint8_t keep_waiting = (command == '1' || command == 'K' || command == 'B' ||
 		command == 'G' || command == 'D' || command == 'T' || command == 'C' || command == 'O' ||
 		command == '2' || command == 'a' || command == '3' || command == '4' ||
-		command == '5' || command == '6' || command == 'b' || command == 'c');
+		command == '5' || command == '6' || command == 'b' || command == 'c' ||
+		(command >= 'j' && command <= 'o'));
 	Serial_ClearRxPacket();
 	Serial_SendByte(command);
 	while (keep_waiting || waited < timeout_ms)
@@ -751,6 +764,25 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
     return 1;
 }
 
+#if AUTO_START_ZONE2_WHEN_VISION_READY && !BASIC_MOTION_ONLY
+static uint8_t wait_vision_and_start_zone2(RouteConfig *config)
+{
+    car_move(0,0,0);
+    hmi_show_stats(&match_stats,"WAIT VISION");
+    /* Keep the chassis parked until the running vision service answers h.
+     * A missing or late Jetson must never turn into an automatic launch. */
+    while (!vision_query(3000U)) delay_ms1(200);
+    if (!nav_prepare_mission(2,0,0)) return 0;
+    config->start_zone=2;
+    config->obstacle_mask=0;
+    config->locked=1;
+    HMI_LockRouteConfig();
+    hmi_show_route_config(config);
+    hmi_show_stats(&match_stats,"STARTING");
+    return 1;
+}
+#endif
+
 /* REAL-CAR CALIBRATION GATE. Leave 0 until signs, yaw, start offsets,
  * docking, camera correction recovery and swept footprint are field-tested.
  * A graph route is NOT proof that the physical vehicle can safely execute it.
@@ -765,6 +797,19 @@ static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;
 static float nav_heading_target = 0; /* 平移时保持最近一次nav_turn的目标角度。 */
 static float nav_trim_x = 0, nav_trim_y = 0;
+#define STATION_HEADING_TOLERANCE_DEG 2.0f
+#define STATION_COARSE_TOLERANCE_MM 10.0f
+#define STATION_FINE_TOLERANCE_MM 5.0f
+#define STATION_COARSE_STEP_MM 80.0f
+#define STATION_FINE_STEP_MM 60.0f
+#define STATION_FINE_RETRY_STEP_MM 20.0f
+#define STATION_FINE_RETRY_TOTAL_MM 80.0f
+#define STATION_FINE_RETRY_MAX 6
+#define STATION_LINE_TOLERANCE_DEG 1.0f
+#define STATION_LINE_STEP_DEG 2.5f
+#define STATION_LINE_TOTAL_DEG 12.0f
+static float station_heading_error(float measured);
+static uint8_t station_heading_ready(void);
 #if NAV_POINT_CALIBRATION_MODE
 static void nav_point_calibration_pause(uint8_t node);
 #endif
@@ -790,46 +835,161 @@ static void nav_apply_node_trim(uint8_t node)
 static void nav_turn(float yaw)
 {
     float turn_delta = yaw - nav_heading_target;
+    float error;
     if (turn_delta > 180.0f) turn_delta -= 360.0f;
     else if (turn_delta < -180.0f) turn_delta += 360.0f;
     nav_heading_target = yaw;
     mypid.integral = 0;
-    /* Translation already holds nav_heading_target.  Re-running both 2 s
-     * stationary PID phases for an unchanged heading delayed QR scanning by
-     * about 4 s after the chassis had visibly stopped. */
+    /* Translation already holds nav_heading_target. */
     if (turn_delta > -0.5f && turn_delta < 0.5f) return;
     if (turn_delta >= 179.5f || turn_delta <= -179.5f)
     {
-        /* 按本次角度差识别180度旋转，同时覆盖0到180和180回到0。 */
+        /* Both directions of a 180 degree turn use the same first phase. */
         mypid.error = 0;
         mypid.lastError = 0;
         PID_move(0, 0, 0, 2000, yaw, 5);
-        mypid.integral = 0;
-        mypid.error = 0;
-        mypid.lastError = 0;
-        PID_move(0, 0, 0, 2000, yaw, 6);
     }
     else
     {
         PID_move(0, 0, 0, 2000, yaw, 0);
-        PID_move(0, 0, 0, 2000, yaw, 3);
     }
+    /* Only run the second full PID phase when the first remains more than
+     * 15 degrees from its target. */
+    USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+    delay_ms1(50);
+    imu_scan(fAcc, fGyro, fAngle);
+    error = station_heading_error(fAngle[2]);
+    if (fabsf(error) > 15.0f)
+        PID_move(0, 0, 0, 2000, yaw,
+                 (turn_delta >= 179.5f || turn_delta <= -179.5f) ? 6 : 3);
+    if (!station_heading_ready()) safe_stop(&match_stats, "TURN NOT READY");
 }
 
-static void nav_camera_adjust(float x, float y, int speed)
+static float station_heading_error(float measured)
 {
-    /* 分轴小步纠偏；本轮结束后重新识别再决定下一步。 */
-    PID_car_move_distance(x, 0, nav_heading_target, speed);
-    PID_car_move_distance(0, y, nav_heading_target, speed);
+    float error = nav_heading_target - measured;
+    while (error > 180.0f) error -= 360.0f;
+    while (error < -180.0f) error += 360.0f;
+    return error;
+}
+
+static uint8_t station_heading_ready(void)
+{
+    uint8_t attempt, sample, stable;
+    for (attempt = 0; attempt < 3; ++attempt)
+    {
+        stable = 0;
+        for (sample = 0; sample < 5; ++sample)
+        {
+            float error;
+            imu_scan(fAcc, fGyro, fAngle);
+            if (fAngle[2] != fAngle[2] || fabsf(fAngle[2]) > 360.0f)
+            { hmi_show_vision_state("IMU INVALID"); return 0; }
+            error = station_heading_error(fAngle[2]);
+            if (fabsf(error) > 15.0f)
+            { hmi_show_vision_state("YAW TOO FAR"); return 0; }
+            if (fabsf(error) <= STATION_HEADING_TOLERANCE_DEG)
+            {
+                if (++stable >= 3) return 1;
+            }
+            else stable = 0;
+            delay_ms1(50);
+        }
+        if (attempt < 2)
+        {
+            PID_move(0, 0, 0, 650, nav_heading_target, 6);
+            USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+            delay_ms1(50);
+        }
+    }
+    hmi_show_vision_state("YAW NOT READY");
+    return 0;
+}
+
+static float station_step(float error, float limit)
+{
+    if (error > limit) return limit;
+    if (error < -limit) return -limit;
+    return error;
+}
+
+static uint8_t station_line_angle(float *angle)
+{
+    uint8_t i;
+    unsigned int tenths = 0;
+    /* Coarse packet: UUUUVVVV2A+dddd. The angle is in tenths of degrees. */
+    if (!vision_position_valid() || Serial_RxPacket[8] != '2' ||
+        Serial_RxPacket[9] != 'A' ||
+        (Serial_RxPacket[10] != '+' && Serial_RxPacket[10] != '-')) return 0;
+    for (i = 11; i < 15; ++i)
+    {
+        if (Serial_RxPacket[i] < '0' || Serial_RxPacket[i] > '9') return 0;
+        tenths = tenths * 10U + (unsigned int)(Serial_RxPacket[i] - '0');
+    }
+    *angle = (Serial_RxPacket[10] == '-' ? -1.0f : 1.0f) * tenths / 10.0f;
+    return 1;
+}
+
+static uint8_t station_align_line(uint8_t coarse_command)
+{
+    uint8_t round, confirmed = 0;
+    float last_angle = 0.0f, last_turn = 0.0f, slope = 1.0f, total = 0.0f;
+    for (round = 0; round < 10; ++round)
+    {
+        float angle, turn;
+        if (!station_heading_ready()) return 0;
+        if (!wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
+        if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("LINE NOT FOUND"); return 0; }
+        if (Serial_RxPacket[9] != 'A')
+        { hmi_show_vision_state("LINE VIS VERSION"); return 0; }
+        if (!station_line_angle(&angle)) { hmi_show_vision_state("LINE DATA ERR"); return 0; }
+        if (fabsf(angle) > 15.0f)
+        {
+            snprintf(tjcstr, sizeof(tjcstr), "LINE %.1f TOO FAR", angle);
+            hmi_show_vision_state(tjcstr);
+            return 0;
+        }
+        if (last_turn != 0.0f)
+        {
+            float response = (angle - last_angle) / last_turn;
+            if (fabsf(response) >= 0.15f && fabsf(response) <= 4.0f)
+                slope = response;
+            else { hmi_show_vision_state("LINE NO RESPONSE"); return 0; }
+        }
+        if (fabsf(angle) <= STATION_LINE_TOLERANCE_DEG)
+        {
+            if (++confirmed >= 2) return station_heading_ready();
+            last_turn = 0.0f;
+            continue;
+        }
+        confirmed = 0;
+        turn = station_step(-angle / slope,
+                            round == 0 ? 1.0f : STATION_LINE_STEP_DEG);
+        if (total + fabsf(turn) > STATION_LINE_TOTAL_DEG)
+        { hmi_show_vision_state("LINE LIMIT"); return 0; }
+        last_angle = angle;
+        last_turn = turn;
+        total += fabsf(turn);
+        nav_turn(nav_heading_target + turn);
+    }
+    hmi_show_vision_state("LINE NOT READY");
+    return 0;
+}
+
+static uint8_t nav_camera_adjust(float x, float y, int speed)
+{
+    if (x == 0.0f && y == 0.0f) return 1;
+    if (!station_heading_ready()) return 0;
+    car_move_xy_position(x, y, 70, (uint16_t)speed);
     nav_camera_x += x;
     nav_camera_y += y;
+    return station_heading_ready();
 }
 
 static void nav_leave_station(void)
 {
-    /* Reverse visual translations before returning from dock to road centre. */
-    PID_car_move_distance(0, -nav_camera_y, nav_heading_target, 40);
-    PID_car_move_distance(-nav_camera_x, 0, nav_heading_target, 40);
+    /* Local camera corrections end at this station. The next graph leg uses
+     * its configured distance unchanged, without reversing the correction. */
     nav_camera_x = nav_camera_y = 0;
 #if !NAV_POINT_CALIBRATION_MODE
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, 40);
@@ -853,7 +1013,8 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     if (!(current_station == ST_QR && nav_heading_target == 0 &&
           nav_camera_x == 0 && nav_camera_y == 0 && nav_dock_mm[ST_QR] == 0))
     {
-        if (current_station != ST_START) nav_leave_station();
+        if (current_station != ST_START)
+            nav_leave_station();
         nav_turn(0);
     }
     i = 1;
@@ -884,8 +1045,10 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
             hmi_set_text("t3",tjcstr);
             snprintf(tjcstr,sizeof(tjcstr),"b%u.bco=1183",(unsigned)edge+12);hmi_command(tjcstr);
         }
-        if (dx != 0) PID_car_move_distance(0, -NAV_WORLD_X_SIGN * dx, nav_heading_target, NAV_ROUTE_SPEED);
-        if (dy != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy, 0, nav_heading_target, NAV_ROUTE_SPEED);
+        if (dx != 0 || dy != 0)
+            PID_car_move_distance(-NAV_WORLD_Y_SIGN * dy,
+                                  -NAV_WORLD_X_SIGN * dx,
+                                  nav_heading_target, NAV_ROUTE_SPEED);
         for (k = i; k <= j; ++k)
         {
             uint8_t edge=nav_edge_index(leg->nodes[k-1],leg->nodes[k]);
@@ -902,8 +1065,39 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     current_station = target;
 #if !NAV_POINT_CALIBRATION_MODE
     nav_apply_node_trim(target_node);
+#if !BASIC_MOTION_ONLY
+    if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
+    {
+        float arm_yaw = target == ST_RAW ? YAW_RAW_CENTER_ANGLE_DEG :
+                        YAW_PROCESS_CENTER_ANGLE_DEG;
+        /* Every preceding station leaves slide 10/lift 0/home yaw; the first
+         * QR-to-raw trip starts at slide/lift 0 and home yaw. Start the folded
+         * arm's station yaw before the chassis' final IMU-controlled turn. */
+        set_yuantai_Angle(arm_yaw, 900.0f);
+    }
+#endif
     nav_turn(nav_station_yaw[target]);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, 40);
+#if !BASIC_MOTION_ONLY
+    if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
+    {
+        uint16_t waited = 0;
+        if (target == ST_RAW)
+        {
+            /* Docking is complete. Start the safe 40 mm approach now, while
+             * any remaining arm-yaw motion continues; move_all waits for the
+             * slower axis instead of serializing yaw and slide movement. */
+            move_all(40.0f, 1000, 200, 0, 2000, 200,
+                     YAW_RAW_CENTER_ANGLE_DEG, 13);
+        }
+        while (!yuantai_motion_done() && waited < 1500)
+        {
+            delay_ms1(20);
+            waited += 20;
+        }
+        if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
+    }
+#endif
 #endif
 }
 
@@ -936,40 +1130,75 @@ static void navigate_temp_to_start(const RouteConfig *config)
 
 static uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
 {
-	uint8_t retry;
-	for (retry = 0; retry < 2; retry ++)
-	{
-		if (wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
-		{
-			continue;
-		}
-		if (Serial_RxPacket[8] == '4')
-		{
-			hmi_show_vision_state("COARSE FAIL");
-			continue;
-		}
-		hmi_show_vision_point("C");
-		transfer_position_sehuan(0x01, 0x02);
-		nav_camera_adjust(direct_x, direct_y, 60);
-		break;
-	}
-	if (retry >= 2)
-	{
-		return 0;
-	}
-	if (wait_serial_message(fine_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS) == 0)
-	{
-		return 0;
-	}
-	if (Serial_RxPacket[8] == '4')
-	{
-		hmi_show_vision_state("FINE FAIL");
-		return 0;
-	}
+	float coarse_x, coarse_y, coarse_move_x, coarse_move_y;
+	float fine_x, fine_y, fine_move_x, fine_move_y;
+	float gain_x, gain_y;
+	float retry_total_x = 0.0f, retry_total_y = 0.0f;
+	uint8_t fine_retry = 0, fine_confirmed = 0;
+	if (!station_heading_ready()) return 0;
+	if (!station_align_line(coarse_command)) return 0;
+	/* The Jetson validates two consecutive ring centres per response. */
+	if (!wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
+	if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("COARSE FAIL"); return 0; }
+	hmi_show_vision_point("C");
+	transfer_position_sehuan(0x01, 0x02);
+	coarse_x = direct_x; coarse_y = direct_y;
+	coarse_move_x = station_one_pass_command(coarse_x,
+	    STATION_INITIAL_MOTION_GAIN, STATION_COARSE_TOLERANCE_MM,
+	    STATION_COARSE_STEP_MM);
+	coarse_move_y = station_one_pass_command(coarse_y,
+	    STATION_INITIAL_MOTION_GAIN, STATION_COARSE_TOLERANCE_MM,
+	    STATION_COARSE_STEP_MM);
+	if (!nav_camera_adjust(coarse_move_x, coarse_move_y, 60)) return 0;
+
+	if (!wait_serial_message(fine_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
+	if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("FINE FAIL"); return 0; }
 	hmi_show_vision_point("F");
 	transfer_position_sehuan(0x02, 0x02);
-	nav_camera_adjust(direct_x, direct_y, 40);
-	return 1;
+	fine_x = station_fine_x_mm(x_origin);
+	fine_y = station_fine_y_mm(y_origin);
+	gain_x = station_one_pass_gain(coarse_x, fine_x, coarse_move_x);
+	gain_y = station_one_pass_gain(coarse_y, fine_y, coarse_move_y);
+	if (gain_x == 0.0f || gain_y == 0.0f)
+	{ hmi_show_vision_state("COARSE DIVERGE"); return 0; }
+	fine_move_x = station_one_pass_command(fine_x, gain_x,
+	    STATION_FINE_TOLERANCE_MM, STATION_FINE_STEP_MM);
+	fine_move_y = station_one_pass_command(fine_y, gain_y,
+	    STATION_FINE_TOLERANCE_MM, STATION_FINE_STEP_MM);
+	if (!nav_camera_adjust(fine_move_x, fine_move_y, 40)) return 0;
+	while (1)
+	{
+		if (!wait_serial_message(fine_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
+		if (Serial_RxPacket[8] == '4')
+		{ hmi_show_vision_state("FINE CHECK FAIL"); return 0; }
+		hmi_show_vision_point("F");
+		transfer_position_sehuan(0x02, 0x02);
+		fine_x = station_fine_x_mm(x_origin);
+		fine_y = station_fine_y_mm(y_origin);
+		if (fabsf(fine_x) <= STATION_FINE_TOLERANCE_MM &&
+		    fabsf(fine_y) <= STATION_FINE_TOLERANCE_MM)
+		{
+			if (++fine_confirmed >= 2) return station_heading_ready();
+			continue;
+		}
+		fine_confirmed = 0;
+		if (fine_retry >= STATION_FINE_RETRY_MAX)
+		{ hmi_show_vision_state("FINE MAX GO"); return station_heading_ready(); }
+		fine_move_x = station_one_pass_command(fine_x, gain_x,
+		    STATION_FINE_TOLERANCE_MM, STATION_FINE_RETRY_STEP_MM);
+		fine_move_y = station_one_pass_command(fine_y, gain_y,
+		    STATION_FINE_TOLERANCE_MM, STATION_FINE_RETRY_STEP_MM);
+		fine_move_x = retry_total_x >= STATION_FINE_RETRY_TOTAL_MM ? 0.0f :
+		    station_step(fine_move_x, STATION_FINE_RETRY_TOTAL_MM - retry_total_x);
+		fine_move_y = retry_total_y >= STATION_FINE_RETRY_TOTAL_MM ? 0.0f :
+		    station_step(fine_move_y, STATION_FINE_RETRY_TOTAL_MM - retry_total_y);
+		if (fine_move_x == 0.0f && fine_move_y == 0.0f)
+		{ hmi_show_vision_state("FINE MAX GO"); return station_heading_ready(); }
+		retry_total_x += fabsf(fine_move_x);
+		retry_total_y += fabsf(fine_move_y);
+		if (!nav_camera_adjust(fine_move_x, fine_move_y, 40)) return 0;
+		++fine_retry;
+	}
 }
 
 static uint8_t raw_position_failed(void)
@@ -991,25 +1220,27 @@ static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *st
 
 }
 
-static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stack)
+static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stage)
 {
+	/* The preceding operation must leave the arm raised and retracted. */
+	/* After the previous slot was raised and retracted, turn straight to the
+	 * tray pickup angle instead of visiting home yaw in between. */
+	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
+	         placement_tray.yaw_command_deg, 13);
 	set_wukuaipingtai_weizhi(platform);
-	delay_ms1((int)shengjiang_control(33, 2000, 240));
-	move_all(PUSH_VEHICLE_PLATFORM_MM, 1000, 200, 33, 1000, 200, YAW_HOME_ANGLE_DEG, 13);
+	delay_ms1(400); /* Do not reach into the tray before its index servo settles. */
+	move_all(placement_tray.push_mm, 1000, 200, 0, 1000, 200,
+	         placement_tray.yaw_command_deg, 13);
+	move_all(placement_tray.push_mm, 1000, 200, TRAY_PICKUP_LIFT_MM, 1000, 200,
+	         placement_tray.yaw_command_deg, 13);
 	grip_close_and_wait();
-	if (stack != 0)
-	{
-		fangzhi_maduo(slot);
-	}
-	else
-	{
-		fangzhi(slot);
-	}
+	place_slot(slot, stage);
 }
 
 static void retrieve_to_platform(uint8_t platform, uint8_t slot)
 {
 	set_wukuaipingtai_weizhi(platform);
+	delay_ms1(400);
 	na(slot);
 }
 
@@ -1017,13 +1248,19 @@ static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *st
 {
 	uint8_t i;
 	hmi_show_stats(stats, (batch == 0) ? "ROUGH B1" : "ROUGH B2");
-	if (align_station('7', '8') == 0)
-	{
-		return 0;
-	}
+	if (align_station('7', '8') == 0) return 0;
+	/* Normal navigation already completed the folded-arm turn while docking.
+	 * In node calibration mode navigation does not pre-turn the arm. */
+#if NAV_POINT_CALIBRATION_MODE
+	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
+	         YAW_PROCESS_CENTER_ANGLE_DEG, 13);
+#endif
+	/* Slot poses still require physical confirmation before automatic use. */
+	if (!placement_stage_ready(PLACE_STAGE_ROUGH))
+	{ hmi_show_vision_state("ROUGH POSE UNSET"); return 0; }
 	for (i = 0; i < 3; i ++)
 	{
-		place_from_platform(i + 1, plan->rough_slot[batch][i], 0);
+		place_from_platform(i + 1, plan->rough_slot[batch][i], PLACE_STAGE_ROUGH);
 		stats->rough_place_ok ++;
 		hmi_show_stats(stats, 0);
 	}
@@ -1034,7 +1271,8 @@ static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *st
 		hmi_show_stats(stats, 0);
 	}
 	set_wukuaipingtai_weizhi(1);
-	move_all1(-120.0f, 1000, 200, 0, 1000, 200, 278, 13);
+	/* Leave rough processing with the claw folded before chassis departure. */
+	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200, YAW_HOME_ANGLE_DEG, 13);
 	set_zhuashou_kai();
 	return 1;
 }
@@ -1042,36 +1280,39 @@ static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *st
 static uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 {
 	uint8_t i;
+	if (!placement_stage_ready(PLACE_STAGE_TEMP_FLAT))
+	{ hmi_show_vision_state("TEMP POSE UNSET"); return 0; }
 	hmi_show_stats(stats, "TEMP FLAT");
-	if (align_station('7', '8') == 0)
-	{
-		return 0;
-	}
+	if (align_station('7', '8') == 0) return 0;
 	for (i = 0; i < 3; i ++)
 	{
-		place_from_platform(i + 1, plan->temp_slot[i], 0);
+		place_from_platform(i + 1, plan->temp_slot[i], PLACE_STAGE_TEMP_FLAT);
 		stats->temp_flat_ok ++;
 		hmi_show_stats(stats, 0);
 	}
+	/* Only fold home once before driving away from temporary storage. */
+	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
+	         YAW_HOME_ANGLE_DEG, 13);
 	return 1;
 }
 
 static uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats)
 {
 	uint8_t i;
+	if (!placement_stage_ready(PLACE_STAGE_TEMP_STACK))
+	{ hmi_show_vision_state("STACK POSE UNSET"); return 0; }
 	hmi_show_stats(stats, "TEMP STACK");
-	if (align_station('9', '0') == 0)
-	{
-		return 0;
-	}
+	if (align_station('9', '0') == 0) return 0;
 	for (i = 0; i < 3; i ++)
 	{
 		uint8_t color = plan->color_order[1][i];
 		uint8_t slot = plan->temp_slot_by_color[color];
-		place_from_platform(i + 1, slot, 1);
+		place_from_platform(i + 1, slot, PLACE_STAGE_TEMP_STACK);
 		stats->stack_ok ++;
 		hmi_show_stats(stats, 0);
 	}
+	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
+	         YAW_HOME_ANGLE_DEG, 13);
 	return 1;
 }
 
@@ -1091,7 +1332,6 @@ static void grip_close_and_wait(void)
 {
 	/* set_zhuashou_Angle内部减1°：传入1°得到原始0°，即PWM=500。 */
 	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, 300);
-	delay_ms1(GRIP_CLOSE_SETTLE_MS);
 }
 
 /* Register diagnostics only: never change the PWM or GPIO configuration. */
@@ -1185,7 +1425,13 @@ int main(void)
 #error "WHEEL_CALIBRATION_AXIS must be 1 or 2"
 #endif
 #else
-	if (wait_route_config(&route_config, 1) == 0)
+	if (
+#if AUTO_START_ZONE2_WHEN_VISION_READY && !BASIC_MOTION_ONLY && !NAV_POINT_CALIBRATION_MODE
+		wait_vision_and_start_zone2(&route_config)
+#else
+		wait_route_config(&route_config, 1)
+#endif
+		== 0)
 	{
 		safe_stop(&match_stats, "CONFIG ERR");
 	}
@@ -1206,7 +1452,13 @@ int main(void)
 	navigate_temp_to_start(&route_config);
 	safe_stop(&match_stats, "MOTION DONE");
 #else
-	if (!vision_query(3000U))
+	if (
+#if AUTO_START_ZONE2_WHEN_VISION_READY
+		!vision_online
+#else
+		!vision_query(3000U)
+#endif
+		)
 	{
 		safe_stop(&match_stats, "VISION OFFLINE");
 	}
@@ -1308,7 +1560,7 @@ static int legacy_main(void)
 		LED_Toggle2();
 		delay_ms1(50);
 	}//树莓派已经准备好，按下开关即可启动
-	move_all(-120.0f,1000,200   ,0,2000,200   ,278.0f,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,278.0f,13);
 	set_zhuashou_kai();
 	jixie_reset();
 	while(1){}
@@ -1350,7 +1602,7 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,300);
 //********************第二部分，识别物块颜色，按照指定的顺序搬运**************************//
 	//复位到识别的位置
-	move_all1(-120.0f,1000,200   ,0,2000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,278,13);
 	set_zhuashou_kai();
 
 	car_move1(0,-1000+90,150,200);
@@ -1407,7 +1659,7 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,0); //关闭补光灯
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(-120.0f,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
 	set_zhuashou_kai();
 //***************************到下一个区域**************************//
 	//到粗加工区
@@ -1448,14 +1700,14 @@ static int legacy_main(void)
 	}//至此第二次定标完成
 
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
 	set_zhuashou_he();
 	//色换放置第一个
 	fangzhi(task[0]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
 	set_zhuashou_he();
 
 	//色环放置第二个
@@ -1463,7 +1715,7 @@ static int legacy_main(void)
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,2000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);
 	set_zhuashou_he();
 
 	//色环放置第三个
@@ -1479,7 +1731,7 @@ static int legacy_main(void)
 	na(task[2]);
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(-120.0f,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
 	set_zhuashou_kai();
 //*************************到下一个区域***************************//
 	PID_move(-30,0,0,300,-180,1);//在粗加工区回退
@@ -1517,7 +1769,7 @@ static int legacy_main(void)
 	}//至此第二次定标完成
 
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
 	set_zhuashou_he();
 	//色环放置第一个
 	fangzhi(task[0]);
@@ -1525,7 +1777,7 @@ static int legacy_main(void)
 	delay_ms1((int)shengjiang_control(33,2000,240));
 
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
 	set_zhuashou_he();
 	//色环放置第二个
 	fangzhi(task[1]);
@@ -1533,14 +1785,14 @@ static int legacy_main(void)
 	delay_ms1((int)shengjiang_control(33,2000,240));
 
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,2000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);
 	set_zhuashou_he();
 	//放置第三个
 	fangzhi(task[2]);
 
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(-120.0f,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
 	set_zhuashou_kai();
 //*************************第五部分，回到圆盘**********************//
 	PID_move(-30,0,0,300,90,1);//回退
@@ -1609,7 +1861,7 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,0); //关闭补光灯
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(-120.0f,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
 	set_zhuashou_kai();
 //***************************到下一个区域**************************//
 	//到粗加工区
@@ -1649,20 +1901,20 @@ static int legacy_main(void)
 		}
 	}//至此第二次定标完成
 	//物块平台抓物块
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
 	set_zhuashou_he();
 	//色环放置第一个
 	fangzhi(task[3]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//色环放置第二个
 	fangzhi(task[4]);
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(-48.0f,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//色环放置第二个
@@ -1678,7 +1930,7 @@ static int legacy_main(void)
 	na(task[5]);
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(-120.0f,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
 	set_zhuashou_kai();
 //*************************到下一个区域***************************//
 	PID_move(-30,0,0,300,-180,1);//在粗加工区回退
@@ -1711,20 +1963,20 @@ static int legacy_main(void)
 			car_move_distance(direct_x,direct_y,180,150);//至此第二次定标完成
 		}
 	}
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
 	set_zhuashou_he();
 	//放置第一个
 	fangzhi_maduo(task[3]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(-48.0f,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//放置第二个
 	fangzhi_maduo(task[4]);
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(-48.0f,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//放置第三个
@@ -1745,131 +1997,113 @@ static int legacy_main(void)
 }
 #endif
 
-void fangzhi_green(void)
+static const PlacementPose *placement_slots(uint8_t stage)
 {
-	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,25,1000,200   ,YAW_HOME_ANGLE_DEG,13);
-	move_all(20.0f,1000,200   ,25,1000,200   ,YAW_HOME_ANGLE_DEG,13);
-	move_all(20.0f,1000,200   ,10,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,120,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-	set_zhuashou_kai();
+	if (stage == PLACE_STAGE_ROUGH) return placement_rough_flat;
+	if (stage == PLACE_STAGE_TEMP_FLAT) return placement_temp_flat;
+	if (stage == PLACE_STAGE_TEMP_STACK) return placement_temp_stack;
+	return 0;
 }
 
-void fangzhi_red(void)
+static uint8_t placement_pose_ready(const PlacementPose *pose)
 {
-	move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(3.0f+1.0f,1000,200   ,10,1000,200   ,236.0f,13);
-	move_all(3.0f+1.0f,1000,200   ,132,1000,200   ,236.0f,13);
-
-	set_zhuashou_kai();
-}
-void fangzhi_blue(void)
-{
-	move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-	move_all(3.0f+5.8f,1000,200   ,10,1000,200   ,317.0f+1.4f,13);
-	move_all(3.0f+5.8f,1000,200   ,132,1000,200   ,317.0f+1.4f,13);
-	set_zhuashou_kai();
+	return pose && pose->confirmed == 1 &&
+	       pose->push_mm >= 1.0f && pose->push_mm <= 250.0f &&
+	       pose->lift_mm >= 0 && pose->lift_mm <= 135 &&
+	       pose->yaw_command_deg >= 7.9f && pose->yaw_command_deg <= 367.9f &&
+	       pose->push_mm == pose->push_mm &&
+	       pose->yaw_command_deg == pose->yaw_command_deg;
 }
 
-void fangzhi(uint8_t task)
+static uint8_t placement_stage_ready(uint8_t stage)
 {
-	if(task == 0x01){
-		fangzhi_red();
-	}else if(task == 0x02){
-		fangzhi_green();
-	}else if(task == 0x03){
-		fangzhi_blue();
+	const PlacementPose *poses = placement_slots(stage);
+	uint8_t slot;
+	if (!placement_pose_ready(&placement_tray) || !poses ||
+	    TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135) return 0;
+	for (slot = 0; slot < 3; ++slot)
+	{
+		if (!placement_pose_ready(&poses[slot])) return 0;
+		if (stage == PLACE_STAGE_ROUGH &&
+		    !placement_pose_ready(&placement_rough_pickup[slot])) return 0;
 	}
+	return 1;
 }
 
-void fangzhi_maduo(uint8_t task)
+static void place_slot(uint8_t slot, uint8_t stage)
 {
-	if(task == 0x01){
-		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(3.0f,1000,200   ,10,1000,200   ,236,13);
-		move_all(3.0f,1000,200   ,130-70,1000,200   ,236,13);
-		set_zhuashou_kai();
-	}else if(task == 0x02){
-		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(-48.0f,1000,200   ,10,1000,200   ,180,13);
-		move_all(-120.0f,1000,200   ,10,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-		move_all(-50.0f,1000,200   ,130-70,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-		set_zhuashou_kai();
-	}else if(task == 0x03){
-		move_all(-48.0f,1000,200   ,25,1000,200   ,135,13);
-		move_all(-48.0f,1000,200   ,10,1000,200   ,180,13);
-		move_all(-120.0f,1000,200   ,10,1000,200   ,317,13);
-		move_all(3.0f,1000,200   ,130-70,1000,200   ,317,13);
-		set_zhuashou_kai();
-	}
-}
-
-void na_green(void)
-{
-	move_all(10.0f,1000,200   ,118,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,130,1000,200   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-	grip_close_and_wait();
-	move_all(PUSH_GROUND_CENTER_MM,1000,200   ,50,1000,220   ,YAW_GROUND_CENTER_ANGLE_DEG,13);
-	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,10,1000,220   ,YAW_HOME_ANGLE_DEG,13);
-	move_all(PUSH_VEHICLE_PLATFORM_MM,1000,200   ,33,1000,220   ,YAW_HOME_ANGLE_DEG,13);
+	const PlacementPose *poses = placement_slots(stage);
+	const PlacementPose *pose;
+	if (!poses || slot < 1 || slot > 3 || !placement_stage_ready(stage))
+		safe_stop(&match_stats, "PLACE POSE UNSET");
+	pose = &poses[slot - 1];
+	/* Never rotate while extended or lowered near the platform or slots. */
+	move_all(placement_tray.push_mm,1000,200,0,1000,200,
+	         placement_tray.yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,placement_tray.yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(pose->push_mm,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(pose->push_mm,1000,200,pose->lift_mm,1000,200,pose->yaw_command_deg,13);
 	set_zhuashou_kai();
+	delay_ms1(400);
+	move_all(pose->push_mm,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	/* Stay folded at the slot angle; the next tray/slot turn starts directly
+	 * from here without an intermediate home-yaw excursion. */
 }
 
-void na_blue(void)
-{
-	move_all(3.0f,1000,200   ,110,1000,200   ,317,13);
-	move_all(3.0f,1000,200   ,130,1000,200   ,317,13);
-	set_zhuashou_he();
-	move_all(8.0f,1000,200   ,25,1000,220   ,317,13);
-	move_all(-48.0f,1000,200   ,10,1000,220   ,135,13);
-	move_all(-48.0f,1000,200   ,21,1000,220   ,135,13);
-	set_zhuashou_kai();
-}
-
-void na_red(void)
-{
-	move_all(3.0f,1000,200   ,130,1000,200   ,236,13);
-	set_zhuashou_he();
-	move_all(-50.0f,1000,200   ,50,1000,220   ,236,13);
-	move_all(-48.0f,1000,200   ,10,1000,220   ,135,13);
-	move_all(-48.0f,1000,200   ,33,1000,220   ,135,13);
-	set_zhuashou_kai();
-}
+void fangzhi(uint8_t task) { place_slot(task,PLACE_STAGE_ROUGH); }
+void fangzhi_maduo(uint8_t task) { place_slot(task,PLACE_STAGE_TEMP_STACK); }
 
 void na(uint8_t task)
 {
-	if(task == 0x01){
-		na_red();
-	}else if(task == 0x02){
-		na_green();
-	}else if(task == 0x03){
-		na_blue();
-	}
+	const PlacementPose *pose;
+	if (task < 1 || task > 3 || !placement_stage_ready(PLACE_STAGE_ROUGH))
+		safe_stop(&match_stats, "PICK POSE UNSET");
+	pose = &placement_rough_pickup[task - 1];
+	/* Rough-zone retrieval uses the same slot yaw as placement. */
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(pose->push_mm,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(pose->push_mm,1000,200,pose->lift_mm,1000,200,pose->yaw_command_deg,13);
+	grip_close_and_wait();
+	move_all(pose->push_mm,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,pose->yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,placement_tray.yaw_command_deg,13);
+	move_all(placement_tray.push_mm,1000,200,0,1000,200,
+	         placement_tray.yaw_command_deg,13);
+	move_all(placement_tray.push_mm,1000,200,TRAY_DROPOFF_LIFT_MM,1000,200,
+	         placement_tray.yaw_command_deg,13);
+	set_zhuashou_kai();
+	delay_ms1(400);
+	move_all(placement_tray.push_mm,1000,200,0,1000,200,
+	         placement_tray.yaw_command_deg,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,placement_tray.yaw_command_deg,13);
 }
 
 void yuantai_na(uint8_t task)
 {
 	if(task == 0x01){
 		set_zhuashou_kai();
-		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
 		set_zhuashou_kai();
 		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
 		set_zhuashou_he();
 		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
 		set_zhuashou_kai();
 		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}
 }
@@ -1891,24 +2125,24 @@ void yuantai_na1(uint8_t task)
 void yuantai_na2(uint8_t task)
 {
 	if(task == 0x01){
-		move_all(-100.0f,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,220   ,50,2000,220   ,YAW_RAW_CENTER_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x02){
 		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);
 		set_zhuashou_he();
 		move_all(20.0f,1000,200   ,25,2000,220   ,YAW_RAW_POSITION2_ANGLE_DEG,13);//**********多一个回收的动作
-		move_all(-20.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,25,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}else if(task == 0x03){
 		move_all(63.0f,1000,200   ,48,2000,220   ,YAW_RAW_POSITION3_ANGLE_DEG,13);
 		set_zhuashou_he();
-		move_all(-48.0f,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
-		move_all(-48.0f,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,10,2000,220   ,YAW_HOME_ANGLE_DEG,13);
+		move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,220   ,YAW_HOME_ANGLE_DEG,13);
 		set_zhuashou_kai();
 	}
 }

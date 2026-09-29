@@ -91,7 +91,7 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET):
             first, second = middle[0] - left[0], right[0] - middle[0]
             if not (120 <= first <= 280 and 120 <= second <= 280):
                 continue
-            if abs(first - second) > 45 or max(left[1], middle[1], right[1]) - min(left[1], middle[1], right[1]) > 45:
+            if abs(first - second) > 45 or max(left[1], middle[1], right[1]) - min(left[1], middle[1], right[1]) > 100:
                 continue
             score = abs(first - second) + 2 * (max(left[1], middle[1], right[1]) - min(left[1], middle[1], right[1])) + 0.25 * abs(middle[0] - target[0])
             triples.append((score, (left, middle, right)))
@@ -100,5 +100,24 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET):
         _, selected = min(triples, key=lambda row: row[0])
         circles = list(selected)
         center = selected[1]
-    return dict(u=center[0] * scale, v=center[1] * scale, r=center[2] * scale,
-                circles=[(x * scale, y * scale, r * scale) for x, y, r in circles])
+    result = dict(u=center[0] * scale, v=center[1] * scale, r=center[2] * scale,
+                  circles=[(x * scale, y * scale, r * scale) for x, y, r in circles])
+    if not fine:
+        left, _, right = circles
+        # Image y grows downwards.  The signed slope is transmitted to the
+        # chassis, which closes the loop using both camera and IMU readings.
+        result['line_angle_deg'] = math.degrees(
+            math.atan2(right[1] - left[1], right[0] - left[0]))
+    return result
+
+
+def station_coarse_packet(center, target=DEFAULT_TARGET):
+    """Nine legacy position digits plus a signed, tenth-degree ring-line angle."""
+    u, v = coarse_packet_center((center['u'], center['v']), target)
+    angle = float(center['line_angle_deg'])
+    if not math.isfinite(angle):
+        raise ValueError('station line angle')
+    tenths = round(abs(angle) * 10)
+    if tenths > 9999:
+        raise ValueError('station line angle')
+    return f'{u:04}{v:04}2A{"-" if angle < 0 else "+"}{tenths:04}'

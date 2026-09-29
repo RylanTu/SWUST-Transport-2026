@@ -22,7 +22,7 @@ def target_height_mm(config, color=None, height=None):
 
     A caller-supplied height wins; otherwise a saved per-color height (if any)
     wins over the raw-zone height, then over the reference calibration height.
-    The gripper's fixed 37 mm motor position is separate from this geometry.
+    The gripper's configured motor descent is separate from this geometry.
     """
     by_color=config.get('target_height_by_color_mm', {})
     if not isinstance(by_color, dict):
@@ -130,7 +130,7 @@ def pixel_for_body_xy_at_reference(config, x_mm, y_mm):
 
 
 def fine_grid_plan(config, height_mm, input_undistorted=False):
-    """10×8 画面格：只有地面标定覆盖且机械臂可达的格子可试夹。"""
+    """10×8 画面格：全画面映射或旧凸包映射内机械可达的格子可试夹。"""
     height_mm=target_height_mm(config,height=height_mm)
     samples=[r for r in config.get('fine_grasp_samples',[])
              if abs(r['height_mm']-height_mm)<=5]
@@ -238,7 +238,9 @@ def solve(c, u, v, height=None, input_undistorted=False):
         point=cv2.undistortPoints(np.array([[[u,v]]],dtype=float),matrix,distortion,P=matrix)[0,0]
         u,v=float(point[0]),float(point[1])
     hull=np.asarray(c.get('sampled_pixel_hull',c['corners_uv']),np.float32)
-    if cv2.pointPolygonTest(hull,(float(u),float(v)),False)<0:
+    if not 0<=u<=639 or not 0<=v<=479:
+        raise ValueError('目标不在640×480画面内')
+    if not c.get('full_frame_fit') and cv2.pointPolygonTest(hull,(float(u),float(v)),False)<0:
         raise ValueError('目标在标定点覆盖范围外；请将标定板移到该区域采集并验证')
     z=c['target_height_mm'] if height is None else height
     if not math.isfinite(z) or not 0 <= z < c['camera_height_mm']:
@@ -267,6 +269,8 @@ def header(c):
     rows=['#ifndef RAW_HEIGHT_CONFIG_H','#define RAW_HEIGHT_CONFIG_H',
           '#define RAW_HEIGHT_CALIBRATED 1',
           'static const float raw_ground_h[9] = {'+','.join('%.9ef'%x for x in np.asarray(c['ground_h']).flat)+'};']
+    if c.get('full_frame_fit'):
+        rows.append('#define RAW_FULL_FRAME_FIT 1')
     for key in ('camera_x_mm','camera_y_mm','camera_height_mm','target_height_mm','pivot_x_mm','pivot_y_mm','reach_offset_mm','reach_per_push','yaw_center_deg','yaw_sign','lift_zero_height_mm','lift_per_mm','grasp_lift_mm','push_min_mm','push_max_mm','yaw_min_deg','yaw_max_deg'):
         if key not in c: continue
         rows.append('#define RH_%s %.9ef'%(key.upper(),c[key]))

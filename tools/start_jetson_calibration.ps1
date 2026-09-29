@@ -13,7 +13,7 @@ function Test-CalibrationWeb {
     param([string]$Url)
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
-        return $response.StatusCode -eq 200 -and $response.Content.Contains('rawAlignmentState')
+        return $response.StatusCode -eq 200 -and $response.Content.Contains('物块顶面 · 精细试夹标定')
     } catch {
         return $false
     }
@@ -107,7 +107,7 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (-not $ready) {
-            throw 'The web service did not respond. Check swust-calibration-web logs on Jetson.'
+            throw 'The current calibration page did not respond. Deploy the latest vision files, then check swust-calibration-web logs on Jetson.'
         }
     }
 

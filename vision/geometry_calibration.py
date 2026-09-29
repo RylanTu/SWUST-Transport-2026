@@ -27,7 +27,7 @@ def fit_motion(samples, target_uv, camera_profile):
     if any(not (np.any(commands[:, i] > 0) and np.any(commands[:, i] < 0)) for i in range(2)):
         raise ValueError('Measure both directions of each motion axis')
     shifts = rows[:, 4:6] - rows[:, 2:4]
-    coefficient, _, _, _ = np.linalg.lstsq(commands, shifts, rcond=None)
+    coefficient, _, _, _ = np.linalg.lstsq(commands, shifts, rcond=-1)
     jacobian = coefficient.T
     if np.linalg.matrix_rank(jacobian) != 2 or np.linalg.cond(jacobian) > 15:
         raise ValueError('Image response is degenerate or poorly conditioned')
@@ -39,7 +39,7 @@ def fit_motion(samples, target_uv, camera_profile):
         keep = np.arange(len(rows)) != index
         if np.linalg.matrix_rank(commands[keep]) != 2:
             raise ValueError('Need redundant independent measurements')
-        fit, _, _, _ = np.linalg.lstsq(commands[keep], shifts[keep], rcond=None)
+        fit, _, _, _ = np.linalg.lstsq(commands[keep], shifts[keep], rcond=-1)
         held_out.append(float(np.linalg.norm(commands[index] @ fit - shifts[index])))
     if rms > 2 or max(held_out) > 5:
         raise ValueError('Inconsistent measurements: check target identity, motion and camera pose')

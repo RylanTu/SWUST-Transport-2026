@@ -159,6 +159,11 @@ void set_yuantai_Angle(float target, float time){
 //2.7度为初始位置
 //10度为抓物块的位置
 //60度张开夹爪
+int yuantai_motion_done(void)
+{
+    return yuantai.moving_flag == 0;
+}
+
 void set_zhuashou_Angle(float target, float time){
 	target -=1.0f; 
     Servo_t *servo = &zhuashou;
@@ -235,57 +240,60 @@ void TIM2_IRQHandler(void) {
 	云台的转速：13左右
 
 */
-int move_all(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai)
-{	
-	accel1 = 240;
-	accel = 230;
-	speed1 = 2000;
-	double time1 = pingtui_control(target_pos,speed,accel);
-	double time2 = shengjiang_control(target_pos1,speed1,accel1);
-	double time;
-	if(fabs(target - yuantai.current_angle) <= 28){
-		time = 120 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 50){
-		time = 100 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 100){
-		time = 85 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 150){
-		time = 70 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 250){
-		time = 60 * fabs(target - yuantai.current_angle)/13.0f;
-	}else{
-		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
-	}
-	set_yuantai_Angle(target,time);
-	double max = fmax(time, fmax(time1, time2));
-	delay_ms1((int)max);
-	return (int)max;
+static double yuantai_move_time(float command_angle)
+{
+    float physical_angle = command_angle - 7.9f;
+    float difference;
+    double time;
+    if (physical_angle < 25.8f) physical_angle = 25.8f;
+    difference = fabsf(physical_angle - yuantai.current_angle);
+    if (yuantai.moving_flag &&
+        fabsf(physical_angle - yuantai.target_angle) < 0.1f)
+        return yuantai.time > yuantai.t ? yuantai.time - yuantai.t : 0.0;
+    if (difference < 0.1f) return 0.0;
+    if (difference <= 28.0f) time = 120.0 * difference / 13.0;
+    else if (difference <= 50.0f) time = 100.0 * difference / 13.0;
+    else if (difference <= 100.0f) time = 85.0 * difference / 13.0;
+    else if (difference <= 150.0f) time = 70.0 * difference / 13.0;
+    else if (difference <= 250.0f) time = 60.0 * difference / 13.0;
+    else time = 50.0 * difference / 13.0;
+    /* A new target starts from the current PWM angle, without a dead pause. */
+    yuantai.start_angle = yuantai.current_angle;
+    yuantai.t = 0;
+    set_yuantai_Angle(command_angle, (float)time);
+    return time;
 }
 
-
-int move_all1(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai)
-{	
-	accel1 = 240;
-	accel = 230;
-	speed1 = 2000;
-	double time1 = pingtui_control(target_pos,speed,accel);
-	double time2 = shengjiang_control(target_pos1,speed1,accel1);
-	double time;
-	if(fabs(target - yuantai.current_angle) <= 28){
-		time = 120 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 50){
-		time = 100 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 100){
-		time = 85 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 150){
-		time = 70 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 250){
-		time = 60 * fabs(target - yuantai.current_angle)/13.0f;
-	}else{
-		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
-	}
-	set_yuantai_Angle(target,time);
-	double max = fmax(time, fmax(time1, time2));
-	return (int)max;
+int move_all(float target_pos, uint16_t speed, uint8_t accel,
+             float target_pos1, uint16_t speed1, uint8_t accel1,
+             float target, float speed_of_yuntai)
+{
+    double time1, time2, time, longest;
+    (void)speed_of_yuntai;
+    accel1 = 240;
+    accel = 230;
+    speed1 = 2000;
+    /* An unchanged axis returns a nominal 200 ms from its delay estimator.
+     * Skip that no-op so the next real slide/lift/grip action can begin. */
+    time1 = pingtui_control(target_pos,speed,accel);
+    time2 = shengjiang_control(target_pos1,speed1,accel1);
+    time = yuantai_move_time(target);
+    longest = fmax(time, fmax(time1, time2));
+    if (longest > 0.0) delay_ms1((int)longest);
+    return (int)longest;
 }
 
+int move_all1(float target_pos, uint16_t speed, uint8_t accel,
+              float target_pos1, uint16_t speed1, uint8_t accel1,
+              float target, float speed_of_yuntai)
+{
+    double time1, time2, time;
+    (void)speed_of_yuntai;
+    accel1 = 240;
+    accel = 230;
+    speed1 = 2000;
+    time1 = pingtui_control(target_pos,speed,accel);
+    time2 = shengjiang_control(target_pos1,speed1,accel1);
+    time = yuantai_move_time(target);
+    return (int)fmax(time, fmax(time1, time2));
+}

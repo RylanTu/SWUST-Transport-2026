@@ -249,11 +249,12 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
-def material_top_circles(frame, expected_radius=36, allow_black=False):
+def material_top_circles(frame, expected_radius=36, allow_black=False,
+                         hough_param2=25):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
-    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=25,minRadius=18,maxRadius=65)
+    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=hough_param2,minRadius=18,maxRadius=65)
     if circles is None:return []
     edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
@@ -283,21 +284,31 @@ def material_top_circles(frame, expected_radius=36, allow_black=False):
         moments=cv2.moments(cv2.bitwise_and(masks[code],face))
         cu,cv=moments['m10']/moments['m00'],moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
-        # Red side walls/shadow bases are darker than their surrounding ring.
+        # Compare a red face with its surroundings only when that ring is also
+        # mostly red. A white calibration board can be brighter than a valid
+        # dark-red top, so comparing against the whole ring rejects real tops.
         if code=='1':
             ring=np.zeros(gray.shape,np.uint8)
             cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.16),255,-1)
             cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.02),0,-1)
-            if not np.any(ring) or np.median(hsv[:,:,2][face>0])<=np.percentile(hsv[:,:,2][ring>0],25)+5:continue
+            red_ring=cv2.bitwise_and(masks[code],ring)
+            face_brightness=np.median(hsv[:,:,2][face>0])
+            # The darker cylinder base can otherwise form a strong full circle.
+            if face_brightness<68:continue
+            if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
+                    face_brightness<=
+                    np.percentile(hsv[:,:,2][red_ring>0],25)+5):continue
         rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
         for other in coloured)]
-    # One physical top can produce several nearby Hough centres; choose its best perimeter.
+    # A top face and the larger base rim may have almost the same centre.
+    # Keep substantially different radii for the geometry selector below.
     selected=[]
     for row in sorted(rows,key=lambda row:row['quality'],reverse=True):
         if any(row['color']==other['color'] and
+            min(row['r'],other['r'])/max(row['r'],other['r'])>=.82 and
             (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (min(row['r'],other['r'])*.75)**2
             for other in selected):continue
         selected.append(row)

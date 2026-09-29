@@ -16,7 +16,7 @@ if [[ ${SCRIPT_DIR} == *' '* || ${SERIAL_PORT} != /dev/* ]]; then
     echo "程序目录不能有空格，串口必须位于/dev下。" >&2
     exit 1
 fi
-for FILE in calibration_web.py calibration_web.html calibration_ui.js calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_ui.js navigation_calibration.py recognition.py mechanical_calibration_client.py; do
+for FILE in calibration_web.py calibration_web.html calibration_ui.js fine_calibration.html fine_calibration_ui.js station_ring.py material_center_calibration.py calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_ui.js navigation_calibration.py recognition.py mechanical_calibration_client.py; do
     if [[ ! -f ${SCRIPT_DIR}/${FILE} ]]; then
         echo "缺少文件：${SCRIPT_DIR}/${FILE}" >&2
         exit 1

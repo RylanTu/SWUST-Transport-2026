@@ -43,6 +43,12 @@ def fit(rows):
     h,_=cv2.findHomography(uv,xy,method=0)
     if h is None or not np.isfinite(h).all() or np.linalg.matrix_rank(h)<3:
         raise ValueError('映射无效，请重新检查点位')
+    # The fitted homography defines coordinates for every pixel, including
+    # regions outside the measured convex hull. Reject a pole in the image.
+    frame_corners=np.array([[0,0],[639,0],[639,479],[0,479]],dtype=float)
+    denominators=np.column_stack((frame_corners,np.ones(4))).dot(h[2])
+    if np.any(np.abs(denominators)<1e-9) or np.any(np.sign(denominators)!=np.sign(denominators[0])):
+        raise ValueError('整幅画面内存在平面映射奇点，不能外推')
     metrics={}
     for name,points in [('train',train),('check',check)]:
         src,dst=arrays(points)
@@ -52,8 +58,25 @@ def fit(rows):
                        'points':[{'id':r['id'],'error_mm':float(e)} for r,e in zip(points,errors)]}
     hull=cv2.convexHull(np.array([[float(r['u']),float(r['v'])] for r in rows],dtype=np.float32)).reshape(-1,2)
     metrics['coverage_percent']=float(100*cv2.contourArea(hull)/(640*480))
+    metrics['frame_corner_extrapolation_px']=[
+        float(max(0,-cv2.pointPolygonTest(hull,tuple(corner),True)))
+        for corner in frame_corners]
+    # Exact sensor edges cannot be certified by a board whose point centres remain
+    # inside the image. Track a practical 30 px inset separately from extrapolation.
+    corner_targets=[('左上',30,30),('右上',609,30),('右下',609,449),('左下',30,449)]
+    check_uv,_=arrays(check)
+    metrics['frame_targets']=[
+        {'name':name,'u':u,'v':v,
+         'inside_sampled_hull':bool(cv2.pointPolygonTest(hull,(float(u),float(v)),False)>=0),
+         'nearest_check_px':float(np.min(np.linalg.norm(check_uv-np.array([u,v]),axis=1)))}
+        for name,u,v in corner_targets]
+    metrics['inner_frame_ready']=bool(
+        metrics['check']['max_mm']<=10 and
+        all(target['inside_sampled_hull'] and target['nearest_check_px']<=140
+            for target in metrics['frame_targets']))
     return {'coordinate_system':'board P01 origin; X right; Y toward board top',
             'image_size':[640,480],'fixed_plane_only':True,
+            'full_frame_fit':True,
             'pixel_to_board_mm':h.tolist(),'metrics':metrics,
             'sampled_pixel_hull':hull.tolist()}
 

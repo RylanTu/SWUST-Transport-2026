@@ -17,13 +17,15 @@ from urllib.parse import urlparse
 
 import cv2
 import serial
-from recognition import open_camera, working_frame, material_top_circles
+from recognition import open_camera, working_frame, material_top_circles, color_mask
 from station_ring import find_station_center
 from mechanical_calibration_client import request
 from calibration_workflow import Workflow
 from navigation_calibration import Navigation
 from height_grasp import (header as height_header, solve as height_solve,
                           compensated_pose, arm_xy_at_pose, fine_grid_plan)
+from material_center_calibration import (match_center, select_top_candidate,
+                                         candidate_region_is_full)
 
 SPECS = {
     'center_u': (340,0,639,False,'RAW_IMAGE_CENTER_U'),
@@ -41,14 +43,36 @@ SPECS = {
     'settle_ms': (500,100,3000,True,'RAW_ALIGN_SETTLE_MS'),
     'vision_timeout_ms': (5000,1000,30000,True,'RAW_ALIGN_VISION_TIMEOUT_MS'),
     'pause_timeout_ms': (3000,1000,10000,True,'RAW_ALIGN_PAUSE_TIMEOUT_MS'),
-    'ready_push_mm': (40,-999,999,True,'RAW_DEBUG_READY_PUSH_MM'),
-    'grab_height_mm': (37,1,135,True,'RAW_DEBUG_GRAB_HEIGHT_MM'),
+    'ready_push_mm': (40,0,250,True,'RAW_DEBUG_READY_PUSH_MM'),
+    'grab_height_mm': (45,1,135,True,'RAW_DEBUG_GRAB_HEIGHT_MM'),
     'lift_max_mm': (135,1,135,True,'RAW_DEBUG_LIFT_MAX_MM'),
     'push_limit_mm': (999,0,999,True,'RAW_DEBUG_PUSH_LIMIT_MM'),
     'yaw_actual_deg': (180,0,360,False,None),
     'push_pulses_per_mm': (25.465,1,200,False,'RAW_DEBUG_PUSH_PULSES_PER_MM'),
 }
 VERSIONS = ('CAL READY','CAL PUSH V2','CAL PUSH V3','CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3','RAW GRAB V4','RAW GRAB V5','RAW GRAB V6','RAW GRAB V7','NAV POINT V1','NAV POINT V2')
+
+
+def material_candidates(frame, config=None):
+    """Show the same complete top caps that formal raw-area grasp can select."""
+    rows=[row for row in material_top_circles(frame,None,hough_param2=15)
+          if row['color']!='2' or abs(row['r']-36)<=36*.2]
+    rows.extend(row for row in material_top_circles(frame,None,allow_black=True,
+                                                    hough_param2=15)
+                if row['color']=='5')
+    if frame is None or not config:
+        return rows
+    rows=[row for row in rows if candidate_region_is_full(frame,row,row['color'],color_mask)]
+    selected=[]
+    for row in sorted(rows,key=lambda item:item['quality'],reverse=True):
+        if any(row['color']==other['color'] and
+               math.hypot(row['u']-other['u'],row['v']-other['v'])<
+               max(row['r'],other['r'])*1.3 for other in selected):
+            continue
+        cluster=[other for other in rows if other['color']==row['color'] and
+                 math.hypot(row['u']-other['u'],row['v']-other['v'])<row['r']*1.3]
+        selected.append(select_top_candidate(cluster,config))
+    return selected
 
 
 def tenth(value,label):
@@ -188,6 +212,7 @@ class Panel:
         self.raw_frame=None
         self.frozen=None
         self.frozen_id=None
+        self.frozen_candidates=[]
         self.fine_trial=None
         self.workflow=Workflow(self.settings_path.with_name('calibration_workflow.json'))
         self.navigation=Navigation(self.settings_path.with_name('navigation_calibration.json'))
@@ -246,6 +271,7 @@ class Panel:
         with self.lock:
             self.frozen=None
             self.frozen_id=None
+            self.frozen_candidates=[]
             self.fine_trial=None
 
     def camera_worker(self):
@@ -277,7 +303,9 @@ class Panel:
                 else:
                     frame=self.workflow.correct(raw)
                     target_u,target_v=s['center_u'],s['center_v']
-                    for candidate in material_top_circles(frame):
+                    # Show the same colour-specific candidates as the frozen
+                    # frame; the old fixed 36 px preview radius hid larger tops.
+                    for candidate in material_candidates(frame,self.workflow.snapshot().get('height_grasp')):
                         u,v,r=candidate['u'],candidate['v'],candidate['r']
                         rows.append(dict(u=round(u,1),v=round(v,1),r=round(r,1),color=candidate['color'],kind='material',
                                          du=round(u-target_u,1),dv=round(v-target_v,1)))
@@ -303,7 +331,7 @@ class Panel:
                 if not self.state['camera'].startswith('错误'): self.state['camera']='关闭'
                 self.jpeg=None;self.jpeg_at=0;self.state['candidates']=[]
                 self.raw_frame=None
-                self.frozen=None;self.frozen_id=None;self.fine_trial=None
+                self.frozen=None;self.frozen_id=None;self.frozen_candidates=[];self.fine_trial=None
 
     def calibration(self,data):
         if not self.motion_lock.acquire(False): raise ValueError('动作进行中，请等机构停稳再标定')
@@ -315,6 +343,7 @@ class Panel:
                 with self.lock:
                     self.frozen=None
                     self.frozen_id=None
+                    self.frozen_candidates=[]
                 return dict(ok=True)
             if op in ('freeze','lens_sample','fiducial_sample','fiducial_ground'):
                 with self.lock:
@@ -328,11 +357,18 @@ class Panel:
                     return self.workflow.fit_fiducial_ground(frame,data.get('origin_x_mm'),data.get('origin_y_mm'),data.get('tag_mm',30))
                 else:
                     corrected=self.workflow.correct(frame)
+                    candidates=[]
+                    # Detect on the same corrected pixels shown to the operator.
+                    for row in material_candidates(corrected,self.workflow.snapshot().get('height_grasp')):
+                        candidates.append(dict(u=float(row['u']),v=float(row['v']),
+                                               r=float(row['r']),color=row['color'],
+                                               quality=float(row['quality'])))
                     ok,jpg=cv2.imencode('.jpg',corrected)
                     if not ok: raise ValueError('冻结画面失败')
                     with self.lock:
                         self.frozen=jpg.tobytes();self.frozen_id=secrets.token_hex(12)
-                    return dict(frame_id=self.frozen_id)
+                        self.frozen_candidates=candidates
+                    return dict(frame_id=self.frozen_id,candidates=copy.deepcopy(candidates))
             elif op=='height_predict':
                 if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
                     raise ValueError('冻结画面已失效')
@@ -353,13 +389,19 @@ class Panel:
                 config=self.workflow.snapshot()['height_grasp']
                 if not config: raise ValueError('先保存四角与机械参数')
                 height=data.get('height_mm')
+                color=str(data.get('color',''))
+                if color not in ('1','2','3','4','5','6'):
+                    raise ValueError('请先选择当前物块颜色')
                 if isinstance(height,bool) or not isinstance(height,(int,float)) or not math.isfinite(height):
                     raise ValueError('填写物块顶面离地高度 mm')
                 base=height_solve(config,data['u'],data['v'],height,
                                   input_undistorted=self.workflow.snapshot()['undistort'])
                 solved=compensated_pose(config,data['u'],data['v'],height,
                                         input_undistorted=self.workflow.snapshot()['undistort'])
+                with self.lock: candidates=copy.deepcopy(self.frozen_candidates)
+                center_match=match_center(candidates,data['u'],data['v'],color)
                 trial=dict(id=secrets.token_hex(8),frame_id=self.frozen_id,u=data['u'],v=data['v'],
+                           color=color,center_match=center_match,
                            height_mm=height,baseline_x_mm=base['x_mm'],baseline_y_mm=base['y_mm'],
                            x_mm=solved['x_mm'],y_mm=solved['y_mm'],
                            push_mm=round(solved['push_mm'],1),yaw_deg=round(solved['yaw_deg'],1),
@@ -388,12 +430,15 @@ class Panel:
                 ax,ay=arm_xy_at_pose(config,pose['push_mm'],pose['yaw_deg'])
                 residual=math.hypot(ax-trial['baseline_x_mm'],ay-trial['baseline_y_mm'])
                 if residual>80: raise ValueError('实测修正超过80mm，请核对所选物块和机械臂位置')
-                row=dict(u=trial['u'],v=trial['v'],height_mm=trial['height_mm'],
+                row=dict(id=trial['id'],u=trial['u'],v=trial['v'],height_mm=trial['height_mm'],
                          predicted_x_mm=trial['baseline_x_mm'],predicted_y_mm=trial['baseline_y_mm'],
                          actual_x_mm=ax,actual_y_mm=ay,push_mm=pose['push_mm'],
                          yaw_deg=pose['yaw_deg'],lift_mm=trial['grip_lift_mm'],
                          verify_lift_mm=pose['lift_mm'])
-                count=self.workflow.add_fine_grasp_sample(row)
+                matched=trial['center_match']
+                circle_row=dict(id=trial['id'],color=trial['color'],height_mm=trial['height_mm'],
+                                manual_u=trial['u'],manual_v=trial['v'],**matched)
+                count=self.workflow.add_fine_grasp_sample(row,circle_row)
                 with self.lock: self.fine_trial=None
                 self.event('精细试夹记录：高度%.1f，XY修正%.1f mm，累计%d点'%(trial['height_mm'],residual,count))
                 return dict(sample=row,residual_mm=residual,sample_count=count)
@@ -439,7 +484,7 @@ class Panel:
                     raise ValueError('冻结画面已失效，请重新冻结并点击')
                 self.workflow.edit(op,data)
             if op in ('undistort','clear_lens','fit_lens','fit_fiducial_lens'):
-                with self.lock: self.frozen=None;self.frozen_id=None
+                with self.lock: self.frozen=None;self.frozen_id=None;self.frozen_candidates=[]
             self.event('标定操作完成：'+str(op))
             return dict(ok=True)
         finally: self.motion_lock.release()
@@ -594,11 +639,14 @@ class Panel:
                 verify_target=None
                 precise=version=='RAW GRAB V7'
                 if action=='push_step':
+                    if pose['push_mm'] is not None and not 0<=pose['push_mm']+value<=250:
+                        raise ValueError('前推绝对目标必须在0～250mm')
                     if precise: commands=[('f',tenth(value,'前推单步'))]
                     elif value==int(value): commands=[('F',int(value))]
                     else: raise ValueError('小数推出动作需要 RAW GRAB V7 固件')
                 elif action=='push_to':
                     if pose['push_mm'] is None: raise ValueError('前推软件坐标未知，先确认准备位')
+                    if not 0<=value<=250: raise ValueError('前推绝对目标必须在0～250mm')
                     if not settings['ready_push_mm']-settings['push_limit_mm']<=value<=settings['ready_push_mm']+settings['push_limit_mm']:
                         raise ValueError('前推目标超出网页软范围；STM32也有独立限位')
                     commands=push_commands(pose['push_mm'],value,precise)
@@ -620,6 +668,8 @@ class Panel:
                     if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
                     if pose['push_mm'] is None or pose['lift_mm'] is None or pose['yaw_deg'] is None:
                         raise ValueError('先执行机械臂准备位')
+                    if not 0<=trial['push_mm']<=250:
+                        raise ValueError('目标推出必须在0～250mm')
                     if not settings['ready_push_mm']-settings['push_limit_mm']<=trial['push_mm']<=settings['ready_push_mm']+settings['push_limit_mm']:
                         raise ValueError('目标推出超出网页软范围')
                     commands=[('O',0)]
@@ -633,14 +683,27 @@ class Panel:
                 elif action=='fine_grasp':
                     with self.lock: trial=copy.deepcopy(self.fine_trial)
                     if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
-                    if pose['lift_mm']!=0 or abs(pose['push_mm']-trial['push_mm'])>2 or abs(pose['yaw_deg']-trial['yaw_deg'])>2:
-                        raise ValueError('请先移动到预测位，并确认夹爪对准物块')
+                    # The operator may refine push/yaw after the predicted move.
+                    # Grasp at the MCU-reported final pose; the 20 mm lift and
+                    # explicit confirmation later decide whether to save it.
                     if not 0<=trial['lift_mm']<=max_lift: raise ValueError('试夹下降量超出机械范围')
-                    commands=[('O',0)]
-                    current=0
-                    while current!=trial['lift_mm']:
-                        current+=max(-10,min(10,trial['lift_mm']-current));commands.append(('D',current))
-                    commands.append(('C',0))
+                    if pose['lift_mm'] is None or not 0<=pose['lift_mm']<=max_lift:
+                        raise ValueError('当前升降姿态无效，请先查询主控')
+                    if pose['lift_mm']:
+                        if pose['lift_mm']<20:
+                            raise ValueError('手动下降量不足20mm，无法上移验证；请先调整升降位置')
+                        # A manually chosen grip height is already physically in
+                        # place. Never overwrite it with the predicted lift.
+                        commands=[] if pose['claw']=='闭爪' else [('C',0)]
+                    else:
+                        commands=[('O',0)]
+                        current=0
+                        while current!=trial['lift_mm']:
+                            current+=max(-10,min(10,trial['lift_mm']-current));commands.append(('D',current))
+                        commands.append(('C',0))
+                    self.event('按主控实际姿态试夹：推出%.1f mm，旋转%.1f°，下降%d mm；预测为%.1f mm、%.1f°、%d mm'%(
+                        pose['push_mm'],pose['yaw_deg'],pose['lift_mm'] or trial['lift_mm'],
+                        trial['push_mm'],trial['yaw_deg'],trial['lift_mm']))
                 elif action=='fine_verify':
                     with self.lock: trial=copy.deepcopy(self.fine_trial)
                     if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')

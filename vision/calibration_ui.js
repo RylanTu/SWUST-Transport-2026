@@ -1,12 +1,15 @@
 // Shared TOKEN, post(), perform(), state and el() come from the main page.
 let frozenId=null,calibrationClick=null,targetPrediction=null;
 let fineTrialId=null;
+let fineTrialRestored=false;
 let finePlanData=null;
 let predictionGeometry=null;
 let pointSelectionInitialized=false;
+let planeCoverage=null;
+const MAX_PLANE_POINTS=180;
 const calNumber=id=>{const s=el(id).value.trim();if(!s||!Number.isFinite(Number(s)))throw Error('请填写有效数值');return Number(s)};
 const calibration=(operation,data={})=>post('/api/calibration',{operation,...data});
-const heightTemplate={corners_xy_mm:[[null,null],[null,null],[null,null],[null,null]],corners_uv:[[2,0],[637,0],[637,479],[2,479]],camera_x_mm:0,camera_y_mm:200,camera_height_mm:330,target_height_mm:145,grasp_lift_mm:37,pivot_x_mm:null,pivot_y_mm:null,reach_offset_mm:null,reach_per_push:null,yaw_center_deg:null,yaw_sign:null,lift_zero_height_mm:null,lift_per_mm:null,push_min_mm:1,push_max_mm:250,yaw_min_deg:0,yaw_max_deg:360};
+const heightTemplate={corners_xy_mm:[[null,null],[null,null],[null,null],[null,null]],corners_uv:[[2,0],[637,0],[637,479],[2,479]],camera_x_mm:0,camera_y_mm:200,camera_height_mm:330,target_height_mm:145,grasp_lift_mm:45,pivot_x_mm:null,pivot_y_mm:null,reach_offset_mm:null,reach_per_push:null,yaw_center_deg:null,yaw_sign:null,lift_zero_height_mm:null,lift_per_mm:null,push_min_mm:1,push_max_mm:250,yaw_min_deg:0,yaw_max_deg:360};
 const heightScalarFields={camera_x_mm:'heightCameraX',camera_y_mm:'heightCameraY',camera_height_mm:'heightCameraH',target_height_mm:'heightTargetH',pivot_x_mm:'heightPivotX',pivot_y_mm:'heightPivotY',reach_offset_mm:'heightReachOffset',reach_per_push:'heightReachPerPush',yaw_center_deg:'heightYawCenter',lift_zero_height_mm:'heightLiftZero',lift_per_mm:'heightLiftPerMm',push_min_mm:'heightPushMin',push_max_mm:'heightPushMax',yaw_min_deg:'heightYawMin',yaw_max_deg:'heightYawMax'};
 const heightCornerFields=[['heightTlX','heightTlY'],['heightTrX','heightTrY'],['heightBrX','heightBrY'],['heightBlX','heightBlY']];
 const heightPixelFields=[['heightTlU','heightTlV'],['heightTrU','heightTrV'],['heightBrU','heightBrV'],['heightBlU','heightBlV']];
@@ -58,13 +61,21 @@ el('loadHeightJson').onclick=()=>perform(async()=>{const config=JSON.parse(el('h
 el('heightPredict').onclick=()=>el('circularPredict').click();
 function drawFineGrid(){
   const canvas=el('fineGridOverlay'),image=el('calibrationImage');
-  if(!finePlanData||!frozenId||image.style.display==='none'){canvas.style.display='none';return}
+  if((!finePlanData&&!planeCoverage)||!frozenId||image.style.display==='none'){canvas.style.display='none';return}
   canvas.style.display='block';
   const ctx=canvas.getContext('2d');ctx.clearRect(0,0,640,480);
-  for(const point of finePlanData.points){
+  if(planeCoverage){
+    const hull=planeCoverage.sampled_pixel_hull||[];
+    if(hull.length){ctx.beginPath();ctx.moveTo(hull[0][0],hull[0][1]);for(const p of hull.slice(1))ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.strokeStyle='#22c55e';ctx.lineWidth=2;ctx.stroke()}
+    for(const p of planeCoverage.metrics.frame_targets||[]){
+      ctx.beginPath();ctx.arc(p.u,p.v,8,0,2*Math.PI);ctx.strokeStyle=p.inside_sampled_hull&&p.nearest_check_px<=140?'#22c55e':'#ef4444';ctx.lineWidth=3;ctx.stroke();
+    }
+  }
+  if(finePlanData){for(const point of finePlanData.points){
     ctx.beginPath();ctx.arc(point.u,point.v,point.index===finePlanData.suggested?10:5,0,2*Math.PI);
     ctx.fillStyle=point.sampled?'#22c55e':point.reachable?'#f59e0b':'#718096';ctx.fill();
     if(point.index===finePlanData.suggested){ctx.strokeStyle='#49a8ff';ctx.lineWidth=3;ctx.stroke()}
+  }
   }
 }
 async function loadFinePlan(){
@@ -80,7 +91,7 @@ el('finePredict').onclick=()=>perform(async()=>{
   if(!state||state.vision_mode!=='material')throw Error('请切到原料物块模式');
   const r=await calibration('fine_predict',{...calibrationClick,frame_id:frozenId,height_mm:calNumber('fineHeight')});
   fineTrialId=r.id;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
-  calibrationText('fineResult',`目标 U=${r.u} V=${r.v}，顶面 ${r.height_mm} mm；解算推出 ${r.push_mm} mm、机械臂旋转 ${r.yaw_deg}°、下降 ${r.lift_mm} mm。当前精细修正 X=${r.correction_x_mm.toFixed(1)} Y=${r.correction_y_mm.toFixed(1)} mm。请现场确认运动路径。`);
+  calibrationText('fineResult',`目标 U=${r.u} V=${r.v}，顶面 ${r.height_mm} mm；解算推出 ${r.push_mm} mm、机械臂旋转 ${r.yaw_deg}°、下降 ${r.lift_mm} mm。当前精细修正 X=${r.correction_x_mm.toFixed(1)} Y=${r.correction_y_mm.toFixed(1)} mm。可手动微调推出和旋转；试夹后上移20mm并确认，保存的是主控实际姿态。`);
 });
 el('fineMove').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_move',value:fineTrialId})});
 el('fineGrasp').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_grasp',value:fineTrialId})});
@@ -90,7 +101,7 @@ el('fineRecord').onclick=()=>perform(async()=>{
   if(!state?.fine_trial?.verify_lift_done)throw Error('先一键上移20mm并确认物块仍被夹住');
   const r=await calibration('fine_record',{trial_id:fineTrialId,confirmed:el('fineConfirmed').checked});
   fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
-  calibrationText('fineResult',`已记录第 ${r.sample_count} 个实测点，修正量 ${r.residual_mm.toFixed(1)} mm。下次重新冻结并选点。`);
+  calibrationText('fineResult',`已记录第 ${r.sample_count} 个实测点：主控实际推出 ${Number(r.sample.push_mm).toFixed(1)} mm、旋转 ${Number(r.sample.yaw_deg).toFixed(1)}°、夹取下降 ${r.sample.lift_mm} mm；XY 修正 ${r.residual_mm.toFixed(1)} mm。`);
   if(finePlanData)await loadFinePlan();
 });
 el('fineRemoveLast').onclick=()=>perform(async()=>{
@@ -110,7 +121,8 @@ el('circularPredict').onclick=()=>perform(async()=>{
   }
   const r=await calibration('circular_predict',params);
   const region=r.inside_sampled_hull?'位于已采样画面范围':`在已采样范围外 ${r.extrapolation_distance_px.toFixed(1)} px，属于未经验证的外推`;
-  const message=`车身 X=${r.x_mm.toFixed(1)}, Y=${r.y_mm.toFixed(1)} mm；相对旋转轴 dx=${r.relative_x_mm.toFixed(1)}, dy=${r.relative_y_mm.toFixed(1)} mm；圆周半径=${r.radius_mm.toFixed(1)} mm；推出=${r.push_mm.toFixed(1)} mm；旋转=${r.yaw_deg.toFixed(1)}°${r.lift_mm===undefined?'':`；下降=${r.lift_mm.toFixed(1)} mm`}。${region}；${r.within_measured_push_range?'在机械实测推出区间内':'超出机械实测推出区间'}。仅供预览，未移动。`;
+  const rangeName=r.measured_push_range_known?'机械实测推出区间':'配置推出区间';
+  const message=`车身 X=${r.x_mm.toFixed(1)}, Y=${r.y_mm.toFixed(1)} mm；相对旋转轴 dx=${r.relative_x_mm.toFixed(1)}, dy=${r.relative_y_mm.toFixed(1)} mm；圆周半径=${r.radius_mm.toFixed(1)} mm；推出=${r.push_mm.toFixed(1)} mm；旋转=${r.yaw_deg.toFixed(1)}°${r.lift_mm===undefined?'':`；下降=${r.lift_mm.toFixed(1)} mm`}。${region}；${r.within_measured_push_range?'在':'超出'}${rangeName}。仅供预览，未移动。`;
   calibrationText('circularResult',message);
   calibrationText('heightResult',message);
 });
@@ -118,8 +130,9 @@ function calibrationText(id,text){el(id).textContent=text}
 async function refreshCalibration(){
   if(!state)return;
   const c=state.calibration;if(!c)return;
+  if(!fineTrialRestored){fineTrialRestored=true;if(state.fine_trial?.id)fineTrialId=state.fine_trial.id}
   if(!heightLoaded&&c.height_grasp){heightToForm(c.height_grasp);heightLoaded=true}
-  if(c.height_grasp){const rows=c.height_grasp.fine_grasp_samples||[];calibrationText('fineSamples',rows.length?rows.map((r,i)=>`${i+1}. U=${r.u} V=${r.v} 高=${r.height_mm}mm 修正 X=${(r.actual_x_mm-r.predicted_x_mm).toFixed(1)} Y=${(r.actual_y_mm-r.predicted_y_mm).toFixed(1)}mm`).join('\n'):'尚无实测点。')}
+  if(c.height_grasp){const rows=c.height_grasp.fine_grasp_samples||[];calibrationText('fineSamples',rows.length?rows.map((r,i)=>`${i+1}. U=${r.u} V=${r.v} 高=${r.height_mm}mm 实际推出=${r.push_mm??'旧样本'} 旋转=${r.yaw_deg??'旧样本'}° 下降=${r.lift_mm??'旧样本'}mm 修正 X=${(r.actual_x_mm-r.predicted_x_mm).toFixed(1)} Y=${(r.actual_y_mm-r.predicted_y_mm).toFixed(1)}mm`).join('\n'):'尚无实测点。')}
   const verified=Boolean(fineTrialId&&state.fine_trial?.id===fineTrialId&&state.fine_trial.verify_lift_done&&!state.busy);
   el('fineConfirmed').disabled=!verified;
   if(!verified)el('fineConfirmed').checked=false;
@@ -140,18 +153,24 @@ async function refreshCalibration(){
   calibrationText('pointRows',c.points.map(p=>`${p.id}  U=${p.u} V=${p.v}  板坐标(${p.x_mm},${p.y_mm}) ${p.role==='train'?'拟合':'验证'}`).join('\n')||'尚未采样');
   if(!pointSelectionInitialized){
     const saved=new Set(c.points.map(p=>Number(p.id.slice(1))));
-    let next=1;while(next<=105&&saved.has(next))next++;
-    el('pointIndex').value=String(Math.min(next,105));
+    let next=1;while(next<=MAX_PLANE_POINTS&&saved.has(next))next++;
+    el('pointIndex').value=String(Math.min(next,MAX_PLANE_POINTS));
     pointSelectionInitialized=true;
     syncBoardOffset(c);
   }
-  calibrationText('planeResult',c.plane?`平面验证：RMS ${c.plane.metrics.check.rms_mm.toFixed(2)} mm，最大 ${c.plane.metrics.check.max_mm.toFixed(2)} mm；采样凸包覆盖 ${(c.plane.metrics.coverage_percent??0).toFixed(1)}% 画面。凸包以外仅供外推预览，不能用于动作。`:'尚未建立合格的平面映射');
+  calibrationText('planeResult',c.plane?`平面验证：RMS ${c.plane.metrics.check.rms_mm.toFixed(2)} mm，最大 ${c.plane.metrics.check.max_mm.toFixed(2)} mm；实测点覆盖 ${(c.plane.metrics.coverage_percent??0).toFixed(1)}% 画面。${c.plane.full_frame_fit?'现有点已拟合整幅画面的坐标映射；实测区外为外推，误差未经独立验证。':'旧映射仅允许实测凸包内目标。'}`:'尚未建立合格的平面映射');
+  planeCoverage=c.plane;
+  drawFineGrid();
   if(c.plane){
     const h=c.plane.pixel_to_board_mm;
+    const targets=c.plane.metrics.frame_targets||[];
+    const complete=targets.filter(p=>p.inside_sampled_hull&&p.nearest_check_px<=140);
+    const missing=targets.filter(p=>!p.inside_sampled_hull||p.nearest_check_px>140);
+    calibrationText('coveragePlan',`现有数据已推算整幅画面。有效画面内圈四角中 ${complete.length}/4 有邻近的独立验证点；${missing.length?'其余 '+missing.map(p=>p.name).join('、')+' 属于外推。':'四角均有附近验证点。'}绿色线是实测边界，红圈标出外推区域。外推点可解算，但当前位置误差不能由现有采样直接证明。`);
     const corners=[['左上',2,0],['右上',637,0],['右下',637,479],['左下',2,479]];
     const mapped=corners.map(([name,u,v])=>{const w=h[2][0]*u+h[2][1]*v+h[2][2];if(Math.abs(w)<1e-9)return `${name}：映射奇点`;const x=(h[0][0]*u+h[0][1]*v+h[0][2])/w+c.origin_x_mm;const y=(h[1][0]*u+h[1][1]*v+h[1][2])/w+c.origin_y_mm;return `${name}(${u},${v})→车身(${x.toFixed(1)},${y.toFixed(1)}) mm`});
-    calibrationText('fullFramePreview',`全画面地面坐标推算：${mapped.join('；')}。已采样覆盖 ${(c.plane.metrics.coverage_percent??0).toFixed(1)}%；四边角未独立验证，仅供预览。`);
-  }else calibrationText('fullFramePreview','拟合平面后显示全画面四角的推算坐标。');
+    calibrationText('fullFramePreview',`全画面地面坐标推算：${mapped.join('；')}。四角距实测范围约 ${(c.plane.metrics.frame_corner_extrapolation_px||[]).map(v=>v.toFixed(0)).join('、')} px（左上、右上、右下、左下）；这些坐标是现有点拟合的外推值。`);
+  }else{calibrationText('fullFramePreview','拟合平面后显示全画面四角的推算坐标。');calibrationText('coveragePlan','拟合平面后显示实测覆盖与外推区域。')}
   calibrationText('mechanicalRows',c.mechanical_points.map(p=>`推出 ${p.push_mm} mm → 轮边距离 ${p.distance_mm} mm (${p.role==='train'?'拟合':'验证'})`).join('\n')||'尚未采样');
   calibrationText('mechanicalResult',c.mechanical?`轮边距离 = ${c.mechanical.scale.toFixed(4)} × 名义推出 + ${c.mechanical.offset_mm.toFixed(2)} mm；验证最大误差 ${c.mechanical.max_check_error_mm.toFixed(2)} mm`:'尚未建立合格的机械映射');
   calibrationText('lensResult',`本次样本 ${c.lens_samples}/25；${c.lens?`已保存内参，RMS ${c.lens.rms_px.toFixed(3)} px (${c.lens.sample_count}张)`:'尚未标定'}；网页去畸变${c.undistort?'开启':'关闭'}`);
@@ -169,11 +188,12 @@ function syncBoardOffset(c){
   el('boardOffsetY').value=saved?.board_offset_y_mm??'';
   calibrationText('boardOffsetHint',saved?'已载入这次摆板保存的偏移。':'新的一次摆板：请先实测 P01 相对首次 P01 的 X/Y 偏移。');
 }
-for(let n=1;n<=105;n++) {const o=document.createElement('option');o.value=n;const local=(n-1)%15;o.textContent=`第${Math.floor((n-1)/15)+1}次 P${String(n).padStart(2,'0')}（板内 P${String(local+1).padStart(2,'0')}，${(local%5)*40},${Math.floor(local/5)*40}）${local<10?'拟合':'验证'}`;el('pointIndex').append(o)}
+for(let n=1;n<=MAX_PLANE_POINTS;n++) {const o=document.createElement('option');o.value=n;const local=(n-1)%15;o.textContent=`第${Math.floor((n-1)/15)+1}次 P${String(n).padStart(2,'0')}（板内 P${String(local+1).padStart(2,'0')}，${(local%5)*40},${Math.floor(local/5)*40}）${local<10?'拟合':'验证'}`;el('pointIndex').append(o)}
 el('pointIndex').onchange=()=>{if(state?.calibration)syncBoardOffset(state.calibration)};
 el('freezeFrame').onclick=()=>perform(async()=>{const r=await calibration('freeze');frozenId=r.frame_id;calibrationClick=null;targetPrediction=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;el('fillPrediction').disabled=true;el('calibrationImage').src='/snapshot.jpg?t='+Date.now();el('calibrationImage').style.display='block';drawFineGrid();calibrationText('calibrationSelected','点击冻结图上的黑点中心或目标圆心。')});
 el('calibrationImage').onclick=e=>{const r=e.target.getBoundingClientRect();calibrationClick={u:Math.min(639,Math.max(0,Math.round((e.clientX-r.left)*640/r.width))),v:Math.min(479,Math.max(0,Math.round((e.clientY-r.top)*480/r.height)))};targetPrediction=null;fineTrialId=null;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;el('fillPrediction').disabled=true;calibrationText('calibrationSelected',`选中 U=${calibrationClick.u}，V=${calibrationClick.v}`)};
-el('recordPoint').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击黑点');const index=Number(el('pointIndex').value);await calibration('point',{index,...calibrationClick,board_offset_x_mm:calNumber('boardOffsetX'),board_offset_y_mm:calNumber('boardOffsetY'),frame_id:frozenId});el('pointIndex').value=Math.min(105,index+1);if(index<105&&index%15===0){el('boardOffsetX').value='';el('boardOffsetY').value='';calibrationText('boardOffsetHint','新的一次摆板：请先实测 P01 相对首次 P01 的 X/Y 偏移。')}});
+el('recordPoint').onclick=()=>perform(async()=>{if(!frozenId||!calibrationClick)throw Error('先冻结画面并点击黑点');const index=Number(el('pointIndex').value);await calibration('point',{index,...calibrationClick,board_offset_x_mm:calNumber('boardOffsetX'),board_offset_y_mm:calNumber('boardOffsetY'),frame_id:frozenId});el('pointIndex').value=Math.min(MAX_PLANE_POINTS,index+1);if(index<MAX_PLANE_POINTS&&index%15===0){el('boardOffsetX').value='';el('boardOffsetY').value='';calibrationText('boardOffsetHint','新的一次摆板：请先实测 P01 相对首次 P01 的 X/Y 偏移。')}});
+el('clearSelectedBoard').onclick=()=>perform(async()=>{const board=Math.floor((Number(el('pointIndex').value)-1)/15)+1;const first=(board-1)*15+1;if(!window.confirm(`清空第 ${board} 次摆板的 P${first}–P${first+14}？其余次数保留，平面须重新拟合。`))return;await calibration('clear_board',{board});pointSelectionInitialized=false;invalidateFreeze()});
 for(const [id,op] of [['fitPlane','fit_plane'],['clearPlane','clear_points'],['fitMechanical','fit_mechanical'],['clearMechanical','clear_mechanical'],['captureLens','lens_sample'],['fitLens','fit_lens'],['clearLens','clear_lens']])el(id).onclick=()=>perform(async()=>{if(op.startsWith('clear_')&&!window.confirm('清空对应采样和结果？'))return;await calibration(op);if(op==='fit_lens'||op==='clear_lens')invalidateFreeze()});
 el('saveReference').onclick=()=>perform(()=>calibration('reference',{origin_x_mm:calNumber('boardOriginX'),origin_y_mm:calNumber('boardOriginY'),height_mm:calNumber('planeHeight')}));
 el('recordMechanical').onclick=()=>perform(()=>calibration('mechanical_point',{push_mm:calNumber('samplePush'),distance_mm:calNumber('sampleDistance'),role:el('mechanicalRole').value}));

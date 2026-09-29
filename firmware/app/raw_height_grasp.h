@@ -8,9 +8,16 @@ static uint8_t raw_height_finite(float x) { return x==x && x<=FLT_MAX && x>=-FLT
 static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *lift)
 {
 #if RAW_HEIGHT_CALIBRATED
-    float denominator,ground_x,ground_y,x,y,cross,previous=0;
+    float denominator,ground_x,ground_y,x,y;
+#if !defined(RAW_FULL_FRAME_FIT)
+    float cross,previous=0;
     int i,j;
+#endif
     if (!raw_height_finite(u)||!raw_height_finite(v)) return 0;
+#if defined(RAW_FULL_FRAME_FIT)
+    /* The measured homography is extrapolated over the camera frame. */
+    if (u<0.0f||u>639.0f||v<0.0f||v>479.0f) return 0;
+#else
     for(i=0;i<
 #if defined(RAW_SAMPLED_HULL_POINTS)
         RAW_SAMPLED_HULL_POINTS
@@ -29,6 +36,7 @@ static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *li
 #endif
         if(cross!=0) { if(previous*cross<0) return 0; previous=cross; }
     }
+#endif
     denominator=raw_ground_h[6]*u+raw_ground_h[7]*v+raw_ground_h[8];
     if(fabsf(denominator)<1e-9f) return 0;
     ground_x=(raw_ground_h[0]*u+raw_ground_h[1]*v+raw_ground_h[2])/denominator;
@@ -54,10 +62,9 @@ static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *li
 
 /* The next position can arrive while the arm returns; leave the UART packet
  * untouched until the arm is ready for another grasp. */
-static uint8_t raw_height_wait_prefetched(uint32_t timeout_ms)
+static uint8_t raw_height_wait_prefetched(void)
 {
-    uint32_t waited=0;
-    while(waited<timeout_ms) {
+    while(1) {
         if(Serial_GetRxMessage(SERIAL_MSG_POSITION)) return 1;
         if(Serial_RxFlag && Serial_RxType==SERIAL_MSG_ERROR) {
             Serial_GetRxFlag();
@@ -65,24 +72,28 @@ static uint8_t raw_height_wait_prefetched(uint32_t timeout_ms)
             return 0;
         }
         delay_ms1(10);
-        waited+=10;
     }
-    hmi_show_vision_state("VIS TIMEOUT");
-    return 0;
 }
 
 static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
     uint8_t slot,i,expected; float u,v,push,yaw,lift;
     if(!RAW_HEIGHT_CALIBRATED) { hmi_show_vision_state("RAW NEED CAL");return 0; }
+    if (!placement_tray.confirmed || placement_tray.push_mm < 1.0f ||
+        placement_tray.push_mm > 250.0f ||
+        TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
+    { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
     set_zhuashou_kai();
+    /* The chassis is already docked. Start looking for the first colour while
+     * the arm moves to its safe raw-area approach pose. The UART receive ISR
+     * retains the position packet until raw_height_wait_prefetched consumes it. */
+    Serial_ClearRxPacket();
+    Serial_SendByte((uint8_t)('j'+batch*3));
     move_all(40,1000,200,0,2000,200,YAW_RAW_CENTER_ANGLE_DEG,13);
     for(slot=0;slot<3;slot++) {
         /* j/k/l first task triplet; m/n/o second task triplet. */
         set_wukuaipingtai_weizhi(slot+1);
-        if(slot==0) {
-            if(!wait_serial_message((uint8_t)('j'+batch*3),SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) return 0;
-        } else if(!raw_height_wait_prefetched(VISION_TIMEOUT_MS)) return 0;
+        if(!raw_height_wait_prefetched()) return 0;
         if(raw_position_failed()) return 0;
         for(i=0;i<8;i++) if(Serial_RxPacket[i]<'0'||Serial_RxPacket[i]>'9') return 0;
         expected=plan->color_order[batch][slot];
@@ -96,8 +107,10 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         move_all(push,1000,200,(int)lift,2000,200,yaw,13);
         grip_close_and_wait();
         move_all(push,1000,200,0,2000,200,yaw,13);
-        move_all(-48,1000,200,10,2000,220,YAW_HOME_ANGLE_DEG,13);
-        move_all(-48,1000,200,33,2000,220,YAW_HOME_ANGLE_DEG,13);
+        move_all(ARM_RETRACT_PUSH_MM,1000,200,0,2000,220,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,1000,200,0,2000,220,YAW_HOME_ANGLE_DEG,13);
+        move_all(placement_tray.push_mm,1000,200,0,2000,220,YAW_HOME_ANGLE_DEG,13);
+        move_all(placement_tray.push_mm,1000,200,TRAY_DROPOFF_LIFT_MM,2000,220,YAW_HOME_ANGLE_DEG,13);
         set_zhuashou_kai();stats->grasp_ok++;hmi_show_stats(stats,0);
         if(slot<2) {
             /* Start the next colour search after release, before the return
@@ -105,10 +118,16 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
             Serial_ClearRxPacket();
             Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
         }
-        move_all(40,1000,200,0,2000,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        if(slot<2) {
+            move_all(placement_tray.push_mm,1000,200,0,2000,200,YAW_HOME_ANGLE_DEG,13);
+            move_all(40,1000,200,0,2000,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        }
     }
+    /* Raw-to-rough travel pose. Keep the slide at 10 mm after the driver
+     * reported protection during the old -120 mm / 1 mm sequence. The last
+     * release is already at the tray yaw; do not turn back to raw again. */
+    move_all(ARM_RETRACT_PUSH_MM,1000,200,0,1000,200,YAW_HOME_ANGLE_DEG,13);
     set_wukuaipingtai_weizhi(1);
-    move_all(-120,1000,200,0,1000,200,YAW_RAW_CENTER_ANGLE_DEG,13);
     return 1;
 }
 #endif

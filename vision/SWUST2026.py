@@ -19,7 +19,10 @@ from height_grasp import (solve as solve_height_grasp,
                           pixel_at_reference_height, compensated_pose,
                           pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target,
-                          fine_station_crop, coarse_packet_center)
+                          fine_station_crop, coarse_packet_center,
+                          station_coarse_packet)
+from material_center_calibration import (center_bias, select_top_candidate,
+                                         candidate_region_is_full)
 
 # Recognition implementation is embedded for single-file deployment.
 import json
@@ -266,11 +269,12 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
-def material_top_circles(frame, expected_radius=36, allow_black=False):
+def material_top_circles(frame, expected_radius=36, allow_black=False,
+                         hough_param2=25):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
-    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=25,minRadius=18,maxRadius=65)
+    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=hough_param2,minRadius=18,maxRadius=65)
     if circles is None:return []
     edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
@@ -300,21 +304,30 @@ def material_top_circles(frame, expected_radius=36, allow_black=False):
         moments=cv2.moments(cv2.bitwise_and(masks[code],face))
         cu,cv=moments['m10']/moments['m00'],moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
-        # Red side walls/shadow bases are darker than their surrounding ring.
+        # Compare brightness only with a mostly red surrounding ring. A white
+        # processing board can be brighter than a valid dark-red top.
         if code=='1':
             ring=np.zeros(gray.shape,np.uint8)
             cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.16),255,-1)
             cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.02),0,-1)
-            if not np.any(ring) or np.median(hsv[:,:,2][face>0])<=np.percentile(hsv[:,:,2][ring>0],25)+5:continue
+            red_ring=cv2.bitwise_and(masks[code],ring)
+            face_brightness=np.median(hsv[:,:,2][face>0])
+            # The darker cylinder base can otherwise form a strong full circle.
+            if face_brightness<68:continue
+            if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
+                    face_brightness<=
+                    np.percentile(hsv[:,:,2][red_ring>0],25)+5):continue
         rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
         for other in coloured)]
-    # One physical top can produce several nearby Hough centres; choose its best perimeter.
+    # A top face and the larger base rim may have almost the same centre.
+    # Keep substantially different radii for the geometry selector below.
     selected=[]
     for row in sorted(rows,key=lambda row:row['quality'],reverse=True):
         if any(row['color']==other['color'] and
+            min(row['r'],other['r'])/max(row['r'],other['r'])>=.82 and
             (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (min(row['r'],other['r'])*.75)**2
             for other in selected):continue
         selected.append(row)
@@ -1021,58 +1034,75 @@ def load_height_vision_config():
     return config
 
 
-def height_vision_pixel(u, v, config):
-    """Convert the detected raw center to the map's undistorted pixels."""
-    matrix=np.asarray(config['camera_matrix'],dtype=float)
-    distortion=np.asarray(config['distortion'],dtype=float)
-    corrected=cv2.undistortPoints(np.array([[[u,v]]],dtype=float),matrix,distortion,P=matrix)[0,0]
-    return float(corrected[0]),float(corrected[1])
-
-
 def run_height_grasp_target(color, height_mm=None):
-    """Locate a top circle and compensate its outgoing pixel for top height.
+    """Locate a top circle on the undistorted frame and map its height.
 
     ``height_mm`` is the optional top height above ground. The STM32 packet and
-    its fixed 37 mm gripper position stay unchanged; only outgoing U/V move to
+    its configured gripper descent stays unchanged; only outgoing U/V move to
     the equivalent pixel on the MCU's compiled reference-height plane.
     """
     config=load_height_vision_config()
     target_height=resolve_height_grasp(config,color,height_mm)
+    matrix=np.asarray(config['camera_matrix'],dtype=float)
+    distortion=np.asarray(config['distortion'],dtype=float)
     prepare_raw_camera()
     capture=cap
+    # Identical to cv2.undistort for this fixed 640x480 calibration, but the
+    # lookup is built once per request instead of recomputed on every frame.
+    map_x,map_y=cv2.initUndistortRectifyMap(
+        matrix,distortion,None,matrix,(640,480),cv2.CV_16SC2)
     previous=None
     centers=[]
-    started=time.monotonic()
-    while time.monotonic()-started < 10:
-        frame=read_raw_frame(capture)
+    missed=0
+    # The rotating material may take longer than a fixed timeout to enter view.
+    # Wait for this colour's stable top circle; never reuse a previous position.
+    while True:
+        frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         # The yellow cylinder side can form a larger circle when the scene is dim.
         # Keep yellow on the tested top-face radius; other colours retain their
         # existing unconstrained radius search.
         expected_radius=36 if str(color)=='2' else None
-        rows=[r for r in material_top_circles(frame,expected_radius,allow_black=str(color)=='5')
+        rows=[r for r in material_top_circles(frame,expected_radius,
+                                              allow_black=str(color)=='5',hough_param2=15)
               if str(r['color'])==str(color)]
         if not rows:
-            previous=None;centers=[];continue
+            centers=[]
+            missed+=1
+            if missed>=6: previous=None
+            continue
         if previous is not None:
             row=min(rows,key=lambda r:(r['u']-previous[0])**2+(r['v']-previous[1])**2)
             if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
-                row=max(rows,key=lambda r:r['quality'])
                 centers=[]
+                missed+=1
+                if missed>=6: previous=None
+                continue
         else:
-            row=max(rows,key=lambda r:r['quality'])
+            row=select_top_candidate(rows,config)
+        if not candidate_region_is_full(frame,row,color,color_mask):
+            centers=[]
+            missed+=1
+            if missed>=6: previous=None
+            continue
+        missed=0
         uv=np.array([row['u'],row['v']],dtype=float)
         if previous is not None and np.linalg.norm(uv-previous)<=3:
             centers.append(uv)
         else: centers=[uv]
         previous=uv
-        if len(centers)>=4:
+        # Colour, full top face and circle geometry are already checked above.
+        # Two adjacent stable centres avoid waiting through most of a turn.
+        if len(centers)>=2:
             averaged=np.mean(centers,axis=0)
-            solved=compensated_pose(config,float(averaged[0]),float(averaged[1]),height_mm=target_height)
-            raw_u,raw_v=height_vision_pixel(averaged[0],averaged[1],config)
+            detected_u,detected_v=float(averaged[0]),float(averaged[1])
+            bias_u,bias_v=center_bias(config,color,detected_u,detected_v)
+            corrected_u,corrected_v=detected_u+bias_u,detected_v+bias_v
+            solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
+                                    input_undistorted=True)
             if solved['correction_x_mm'] or solved['correction_y_mm']:
                 output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
             else:
-                output_u,output_v=pixel_at_reference_height(config,raw_u,raw_v,target_height)
+                output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
             packet_u,packet_v=round(output_u),round(output_v)
             if not 0<=packet_u<=639 or not 0<=packet_v<=479:
                 raise RecognitionError('HEIGHT PIXEL ERROR')
@@ -1081,12 +1111,11 @@ def run_height_grasp_target(color, height_mm=None):
             error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
             if error>2:
                 raise RecognitionError('HEIGHT MAP ERROR')
-            print('RAW circle: U=%.1f V=%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
-                  (raw_u,raw_v,target_height,packet_u,packet_v,error,
+            print('RAW circle: U=%.1f V=%.1f bias=%.1f,%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
+                  (detected_u,detected_v,bias_u,bias_v,target_height,packet_u,packet_v,error,
                    encoded['push_mm'],encoded['yaw_deg'],encoded['lift_mm']),flush=True)
             send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
             return
-    send_data('RAW TARGET TIME',MSG_ERROR)
 
 
 def run_wukuaiyuanxin_1():
@@ -2586,8 +2615,9 @@ def run_station_center(precision="coarse"):
     if not cap2.isOpened():
         send_data("camera_error", MSG_ERROR)
         return False
-    stable_required = 5
+    stable_required = 2
     center_samples = []
+    line_samples = []
     started = time.time()
 
     while time.time() - started < 8.0:
@@ -2603,25 +2633,35 @@ def run_station_center(precision="coarse"):
         result = find_station_center(frame, fine=fine, target=target)
         if result is None:
             center_samples = []
+            line_samples = []
             continue
         center = (int(round(result['u'])), int(round(result['v'])))
 
         # Several concentric edges can move the Hough centre by a few pixels.
         # Confirm the same physical ring across frames and use its median.
-        if center_samples and np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (18 if fine else 10):
+        if center_samples and (
+                np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)
+                or (not fine and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
             center_samples = []
+            line_samples = []
         center_samples.append(center)
         center_samples = center_samples[-stable_required:]
+        if not fine:
+            line_samples.append(float(result['line_angle_deg']))
+            line_samples = line_samples[-stable_required:]
         if len(center_samples) >= stable_required:
             center = tuple(int(round(value)) for value in np.median(center_samples, axis=0))
             try:
                 packet_center = center if fine else coarse_packet_center(center, target)
+                packet = (f"{packet_center[0]:04}{packet_center[1]:04}2" if fine else
+                          station_coarse_packet({'u': center[0], 'v': center[1],
+                                                 'line_angle_deg': float(np.median(line_samples))}, target))
             except ValueError:
                 send_data('STATION RANGE', MSG_ERROR)
                 return False
-            print('STATION %s middle ring U=%d V=%d target=%.1f,%.1f packet=%d,%d' %
-                  (precision, center[0], center[1], target[0], target[1], packet_center[0], packet_center[1]))
-            send_data(f"{packet_center[0]:04}{packet_center[1]:04}2", MSG_POSITION)
+            print('STATION %s middle ring U=%d V=%d target=%.1f,%.1f packet=%s' %
+                  (precision, center[0], center[1], target[0], target[1], packet))
+            send_data(packet, MSG_POSITION)
             return True
 
     print('STATION %s middle ring unavailable' % precision)
@@ -2935,25 +2975,21 @@ class SerialInterruptHandler:
             else:
                 run_wukuaiyuanxin_xuanzequyu(0, A[10])
         elif data == "7":
-            print(f"进行站点同心圆粗定标")
             run_station_center("coarse")
-        elif data == "d":
-            print(f"进行色环检测的直线纠偏")
-            #detect_boundary_line()
-            send_data("000000000")
         elif data == "8":
-            print(f"进行站点同心圆精定标")
             run_station_center("fine")
             if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "9":
-            print(f"进行码垛站点粗定标")
             run_station_center("coarse")
         elif data == "0":
-            print(f"进行码垛站点精定标")
             run_station_center("fine")
             if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
+        elif data == "d":
+            print(f"进行色环检测的直线纠偏")
+            #detect_boundary_line()
+            send_data("000000000")
         elif data == "r":
             ser.close()
             restart_program()

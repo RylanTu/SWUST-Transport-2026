@@ -4,15 +4,10 @@
 #include "../SYSTEM/delay/delay.h"
 #include "OLED.h"
 #include "math.h"
+#include "car_xy_steps.h"
 
-/* 底盘距离标定参数，单位：电机位置脉冲/mm。
- * X：car_move2使用的横移方向；Y：car_move1使用的前进/后退方向。
- * 新系数 = 旧系数 × 命令距离 ÷ 实测距离。
- * 修改这里即可，实际位置命令和等待时间计算会同时使用新值。 */
-/* 1000 mm实测：左右约930/940 mm，平均935 mm。 */
-#define CAR_X_PULSES_PER_MM 11.230f
-/* 1000 mm实测：前后约960/970 mm，平均965 mm。 */
-#define CAR_Y_PULSES_PER_MM 10.674f
+/* Distance calibration and the four-wheel vector map are shared with
+ * car_move_xy_position in car_xy_steps.h. */
 
 int  car_move_speed = 50;
 int  a1 = 70;
@@ -158,6 +153,37 @@ void car_move_distance_y(float y)
 	Emm_V5_Synchronous_motion(0x00);
 }
 
+/* Move both chassis axes using the stepper drivers' relative position mode.
+ * This does not infer distance from how long a velocity command ran. */
+void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint16_t speed)
+{
+	static const uint8_t address[4] = {2,1,3,4};
+	static const uint8_t positive_direction[4] = {0,1,0,1};
+	CarXYSteps steps;
+	uint8_t i;
+	if (forward_mm != forward_mm || lateral_mm != lateral_mm ||
+	    fabsf(forward_mm) > 1000.0f || fabsf(lateral_mm) > 1000.0f ||
+	    !accel || !speed) return;
+	steps = car_xy_steps(forward_mm,lateral_mm);
+	if (!steps.longest) return;
+	for (i = 0; i < 4; ++i)
+	{
+		int32_t signed_pulses = steps.wheel[i];
+		if (signed_pulses)
+		{
+			uint8_t dir = signed_pulses < 0 ? 1 - positive_direction[i] : positive_direction[i];
+			uint32_t pulses = signed_pulses < 0 ? (uint32_t)(-signed_pulses) : (uint32_t)signed_pulses;
+			Emm_V5_Pos_Control(address[i],dir,speed,accel,pulses,false,true);
+			delay_ms(5);
+		}
+	}
+	Emm_V5_Synchronous_motion(0x00);
+	/* Wait for the longest wheel's trapezoidal move, then camera settling.
+	 * The following visual read verifies the real chassis position. */
+	car_move_delay((float)steps.longest/CAR_Y_PULSES_PER_MM,accel,speed,1);
+	delay_ms1(100);
+}
+
 //当y>0时左移
 void car_move1(float x,float y,int a_in,int car_speed)
 {
@@ -202,6 +228,7 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
         OLED_ShowString(1, 1, "error:OUT");
         while(1){}
     }
+	if (target_pos == current_pos1) return 0.0;
 	delay_ms1(10);//放置堵塞can通信
 	   // 计算需要移动的距离和方向
 	int move_distance = target_pos - current_pos1;
@@ -224,17 +251,18 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 
 /*
 	dir = 0时，向前运动；标定后的绝对软件坐标允许到250mm
-	dir = 1时，向后运动,距离不能超过120mm
+	dir = 1时，向后运动，但绝对目标不能小于0mm
 	25.465脉冲大概对应1mm
 	以最高处为基准
 	滑道最长
 */
 double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
 {
-    if (target_pos > 250.0f || target_pos < -122.0f){
+    if (target_pos != target_pos || target_pos > 250.0f || target_pos < 0.0f){
         OLED_ShowString(1, 1, "error:OUT");
         while(1){}
     }
+	if (fabsf(target_pos - current_pos) < 0.01f) return 0.0;
 	delay_ms1(10);//放置堵塞can通信
 	   // 计算需要移动的距离和方向
     float move_distance = target_pos - current_pos;

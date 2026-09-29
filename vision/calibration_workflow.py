@@ -11,6 +11,10 @@ from height_grasp import calibrate as calibrate_height, solve as solve_height, p
 from fiducial_calibration import (board_correspondences, calibrate_camera as calibrate_fiducial_camera,
                                   estimate_ground, fit_arm_xy, fit_lift)
 
+MAX_BOARD_PLACEMENTS=12
+POINTS_PER_BOARD=15
+MAX_PLANE_POINTS=MAX_BOARD_PLACEMENTS*POINTS_PER_BOARD
+
 
 def number(value,low=None,high=None):
     if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
@@ -58,6 +62,7 @@ class Workflow:
                     raise ValueError('实测平面点已变化，请重新拟合并采用地面映射')
                 requested=dict(data['config'])
                 requested.pop('fine_grasp_samples',None)
+                requested.pop('material_center_samples',None)
                 updated=calibrate_height(requested)
                 old=self.data['height_grasp'] or {}
                 geometry_keys=('ground_h','camera_x_mm','camera_y_mm','camera_height_mm',
@@ -65,11 +70,14 @@ class Workflow:
                                'yaw_center_deg','yaw_sign','pixel_input','camera_matrix','distortion')
                 if not any(updated.get(key)!=old.get(key) for key in geometry_keys):
                     updated['fine_grasp_samples']=copy.deepcopy(old.get('fine_grasp_samples',[]))
+                if all(updated.get(key)==old.get(key) for key in
+                       ('pixel_input','camera_matrix','distortion')):
+                    updated['material_center_samples']=copy.deepcopy(old.get('material_center_samples',[]))
                 self.data['height_grasp']=updated
             elif op=='point':
                 index=data.get('index')
-                if isinstance(index,bool) or not isinstance(index,int) or not 1<=index<=105:
-                    raise ValueError('点号必须是1至105')
+                if isinstance(index,bool) or not isinstance(index,int) or not 1<=index<=MAX_PLANE_POINTS:
+                    raise ValueError('点号必须是1至%d'%MAX_PLANE_POINTS)
                 grid_index=(index-1)%15
                 offset_x=number(data.get('board_offset_x_mm',0))
                 offset_y=number(data.get('board_offset_y_mm',0))
@@ -80,12 +88,23 @@ class Workflow:
                          x_mm=(grid_index%5)*40+offset_x,y_mm=(grid_index//5)*40+offset_y,
                          role=role,board_offset_x_mm=offset_x,board_offset_y_mm=offset_y)
                 self.data['points']=[p for p in self.data['points'] if p['id']!=row['id']]+[row]
-                self.data['points'].sort(key=lambda p:p['id'])
+                self.data['points'].sort(key=lambda p:int(p['id'][1:]))
                 self.data['plane']=None
                 self.data['arm_xy_fit']=None
                 self._invalidate_measured_plane_grasp()
             elif op=='clear_points':
                 self.data.update(points=[],plane=None,arm_xy_fit=None)
+                self._invalidate_measured_plane_grasp()
+            elif op=='clear_board':
+                board=data.get('board')
+                if isinstance(board,bool) or not isinstance(board,int) or not 1<=board<=MAX_BOARD_PLACEMENTS:
+                    raise ValueError('摆板次数必须为1至%d'%MAX_BOARD_PLACEMENTS)
+                first=(board-1)*15+1
+                ids={'P%02d'%i for i in range(first,first+15)}
+                kept=[point for point in self.data['points'] if point['id'] not in ids]
+                if len(kept)==len(self.data['points']):
+                    raise ValueError('这次摆板没有已保存的点')
+                self.data.update(points=kept,plane=None,arm_xy_fit=None)
                 self._invalidate_measured_plane_grasp()
             elif op=='fit_plane':
                 result=fit(self.data['points'])
@@ -131,7 +150,8 @@ class Workflow:
                 if len(train)<2 or not check: raise ValueError('至少2个不同前推量的拟合点和1个独立验证点')
                 x=np.array([p['push_mm'] for p in train]);y=np.array([p['distance_mm'] for p in train])
                 if x.max()-x.min()<5: raise ValueError('拟合前推跨度至少5mm')
-                a,b=np.linalg.lstsq(np.column_stack((x,np.ones(len(x)))),y,rcond=None)[0]
+                # Jetson ships NumPy 1.13, whose lstsq rejects rcond=None.
+                a,b=np.linalg.lstsq(np.column_stack((x,np.ones(len(x)))),y,rcond=-1)[0]
                 if a<=0: raise ValueError('前推比例必须为正数，请检查坐标方向')
                 error=max(abs(a*p['push_mm']+b-p['distance_mm']) for p in check)
                 if error>3: raise ValueError('机械独立验证误差%.2fmm超过3mm'%error)
@@ -154,17 +174,25 @@ class Workflow:
             else: raise ValueError('标定操作无效')
             self.save()
 
-    def add_fine_grasp_sample(self,row):
-        """Persist a confirmed physical grip pose in the current geometry."""
+    def add_fine_grasp_sample(self,row,circle_row=None):
+        """Persist the confirmed grip and its same-frame circle label together."""
         with self.lock:
             config=self.data['height_grasp']
             if not config: raise ValueError('夹取几何标定尚未保存')
             samples=list(config.get('fine_grasp_samples',[]))
-            samples=[s for s in samples if math.hypot(s['predicted_x_mm']-row['predicted_x_mm'],
-                      s['predicted_y_mm']-row['predicted_y_mm'])>8 or abs(s['height_mm']-row['height_mm'])>5]
+            kept=[s for s in samples if math.hypot(s['predicted_x_mm']-row['predicted_x_mm'],
+                  s['predicted_y_mm']-row['predicted_y_mm'])>8 or abs(s['height_mm']-row['height_mm'])>5]
+            replaced_ids={s['id'] for s in samples if s not in kept and 'id' in s}
+            samples=kept
             samples.append(row)
             if len(samples)>80:
                 raise ValueError('已记录80个精细试夹点；请撤销错误样本或重新规划')
+            circles=[sample for sample in config.get('material_center_samples',[])
+                     if sample.get('id') not in replaced_ids]
+            if circle_row is not None:
+                circles=[sample for sample in circles if sample.get('id')!=circle_row['id']]
+                circles.append(circle_row)
+            config['material_center_samples']=circles
             config['fine_grasp_samples']=samples
             self.save()
             return len(config['fine_grasp_samples'])
@@ -175,6 +203,9 @@ class Workflow:
             if not config or not config.get('fine_grasp_samples'):
                 raise ValueError('没有可删除的精细试夹点')
             removed=config['fine_grasp_samples'].pop()
+            if 'id' in removed:
+                config['material_center_samples']=[row for row in config.get('material_center_samples',[])
+                                                   if row.get('id')!=removed['id']]
             self.save()
             return removed
 
@@ -218,6 +249,7 @@ class Workflow:
             h,pixels,corners=self._measured_grasp_map()
             updated=dict(config,corners_uv=pixels.tolist(),corners_xy_mm=corners.tolist(),
                          ground_h=h.tolist(),sampled_pixel_hull=self.data['plane']['sampled_pixel_hull'],
+                         full_frame_fit=True,
                          mapping_source='measured_plane',
                          pixel_input='undistorted',camera_matrix=self.data['lens']['matrix'],
                          distortion=self.data['lens']['distortion'])
@@ -256,6 +288,7 @@ class Workflow:
             h,pixels,corners=self._measured_grasp_map()
             config=dict(corners_uv=pixels.tolist(),corners_xy_mm=corners.tolist(),
                         ground_h=h.tolist(),sampled_pixel_hull=self.data['plane']['sampled_pixel_hull'],
+                        full_frame_fit=True,
                         mapping_source='measured_plane',pixel_input='undistorted',
                         camera_matrix=self.data['lens']['matrix'],
                         distortion=self.data['lens']['distortion'],
@@ -320,7 +353,7 @@ class Workflow:
             raise ValueError('去畸变模式与平面标定不一致，请重新拟合')
         u=number(u,0,639);v=number(v,0,479)
         hull=np.asarray(self.data['plane']['sampled_pixel_hull'],np.float32)
-        if cv2.pointPolygonTest(hull,(u,v),True)<-sample_margin_px:
+        if not self.data['plane'].get('full_frame_fit') and cv2.pointPolygonTest(hull,(u,v),True)<-sample_margin_px:
             raise ValueError('目标在标定点覆盖范围外，请补采该区域')
         board=project(np.asarray(self.data['plane']['pixel_to_board_mm']),np.array([[u,v]]))[0]
         return dict(x_mm=float(board[0]+self.data['origin_x_mm']),
@@ -332,7 +365,9 @@ class Workflow:
         with self.lock:
             geometry=self.data['arm_xy_fit']
             if not geometry or geometry.get('mapping_source')!='measured_plane':
-                raise ValueError('先用当前地面标定重新拟合机械臂圆周参数')
+                geometry=self.data['height_grasp']
+                if not geometry or geometry.get('mapping_source')!='measured_plane':
+                    raise ValueError('先保存与当前地面映射对应的机械臂圆周参数')
             observed=self._plane_body_xy(u,v,sample_margin_px=math.inf if preview_full_frame else 0)
             hull=np.asarray(self.data['plane']['sampled_pixel_hull'],np.float32)
             signed_distance=cv2.pointPolygonTest(hull,(observed['u'],observed['v']),True)
@@ -346,7 +381,8 @@ class Workflow:
             polar=polar_inverse(x,y,geometry)
             result=dict(x_mm=float(x),y_mm=float(y),ground_x_mm=observed['x_mm'],
                         ground_y_mm=observed['y_mm'],target_height_mm=z,**polar,
-                        within_measured_push_range=geometry['measured_push_min_mm']<=polar['push_mm']<=geometry['measured_push_max_mm'],
+                        within_measured_push_range=geometry.get('measured_push_min_mm',geometry.get('push_min_mm',float('-inf')))<=polar['push_mm']<=geometry.get('measured_push_max_mm',geometry.get('push_max_mm',float('inf'))),
+                        measured_push_range_known='measured_push_min_mm' in geometry and 'measured_push_max_mm' in geometry,
                         inside_sampled_hull=signed_distance>=0,
                         extrapolation_distance_px=max(0.0,-signed_distance),
                         preview_only=bool(preview_full_frame))
@@ -404,12 +440,15 @@ class Workflow:
         if not data['plane']: raise ValueError('先完成平面标定')
         if not data['reference_confirmed']: raise ValueError('先实测并保存P01原点与高度，默认0不能当作机械原点')
         hull=np.array(data['plane']['sampled_pixel_hull'],np.float32)
-        if cv2.pointPolygonTest(hull,tuple(uv[0]),False)<0: raise ValueError('目标在采样覆盖范围之外，不能外推')
+        if not data['plane'].get('full_frame_fit') and cv2.pointPolygonTest(hull,tuple(uv[0]),False)<0:
+            raise ValueError('目标在采样覆盖范围之外，不能外推')
+        extrapolation=max(0.0,-cv2.pointPolygonTest(hull,tuple(uv[0]),True))
         xy=project(np.array(data['plane']['pixel_to_board_mm']),uv)[0]
         result=dict(board_x_mm=float(xy[0]),board_y_mm=float(xy[1]),
                     lateral_mm=float(xy[0]+data['origin_x_mm']),
                     wheel_distance_mm=float(xy[1]+data['origin_y_mm']),push_mm=None,
-                    height_mm=data['height_mm'],within_mechanical_samples=False)
+                    height_mm=data['height_mm'],within_mechanical_samples=False,
+                    extrapolation_distance_px=float(extrapolation))
         if data['mechanical']:
             m=data['mechanical'];push=(result['wheel_distance_mm']-m['offset_mm'])/m['scale']
             result.update(push_mm=float(push),within_mechanical_samples=m['measured_push_min']<=push<=m['measured_push_max'])

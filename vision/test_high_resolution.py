@@ -5,7 +5,69 @@ from types import ModuleType,SimpleNamespace
 import cv2,numpy as np
 import recognition as r
 
+
+def production_material_circles(frame, expected_radius=None, hough_param2=25):
+ import ast
+ from pathlib import Path
+ source=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+ node=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='material_top_circles')
+ scope=dict(cv2=cv2,np=np,color_mask=r.color_mask,COLOR_CALIBRATION=r.COLOR_CALIBRATION)
+ exec(compile(ast.Module(body=[node],type_ignores=[]),'production-circle-test','exec'),scope)
+ return scope['material_top_circles'](frame,expected_radius=expected_radius,hough_param2=hough_param2)
+
+
 class HighResolutionTests(unittest.TestCase):
+ def test_saved_full_tops_survive_base_rim_and_background_color(self):
+  from pathlib import Path
+  from material_center_calibration import select_top_candidate,candidate_region_is_full
+  # Camera ground projection for this saved calibration is about (343,229).
+  config=dict(ground_h=np.eye(3),camera_x_mm=343.4,camera_y_mm=228.7)
+  cases=[('raw_before_correction.jpg',(388.5,146.5)),
+         ('raw_after_correction.jpg',(291.5,246.5)),
+         ('raw_second_position.jpg',(285.5,232.5)),
+         ('raw_reflective_top.jpg',(340.5,163.5)),
+         ('raw_ground_rim_confusion.jpg',(362,428.5))]
+  for detector in (r.material_top_circles,production_material_circles):
+   for name,target in cases:
+    with self.subTest(detector=detector.__name__,image=name):
+     frame=cv2.imread(str(Path(__file__).with_name('testdata')/name))
+     rows=[row for row in detector(frame,expected_radius=None,hough_param2=15)
+           if row['color']=='1']
+     selected=select_top_candidate(rows,config)
+     self.assertTrue(candidate_region_is_full(frame,selected,'1',r.color_mask))
+     self.assertLess(np.hypot(selected['u']-target[0],selected['v']-target[1]),3)
+ def test_dark_red_top_on_white_board_is_not_rejected_as_sidewall(self):
+  frame=np.full((480,640,3),200,np.uint8)
+  cv2.circle(frame,(355,380),43,(20,20,95),-1)
+  for found in (r.material_top_circles(frame,expected_radius=None),production_material_circles(frame)):
+   self.assertTrue(any(row['color']=='1' and
+       abs(row['u']-355)<5 and abs(row['v']-380)<5 for row in found))
+ def test_dark_red_sidewall_inside_red_surround_is_rejected(self):
+  frame=np.full((480,640,3),(20,20,180),np.uint8)
+  cv2.circle(frame,(355,380),43,(20,20,95),-1)
+  for found in (r.material_top_circles(frame,expected_radius=None),production_material_circles(frame)):
+   self.assertFalse(any(row['color']=='1' and
+       abs(row['u']-355)<5 and abs(row['v']-380)<5 for row in found))
+ def test_real_red_top_is_selected_over_ground_rim(self):
+  from pathlib import Path
+  from material_center_calibration import select_top_candidate
+  frame=cv2.imread(str(Path(__file__).with_name('testdata')/'raw_ground_rim_confusion.jpg'))
+  config=dict(ground_h=np.eye(3),camera_x_mm=342,camera_y_mm=213)
+  for detector in (r.material_top_circles,production_material_circles):
+   rows=[row for row in detector(frame,expected_radius=None,hough_param2=15) if row['color']=='1']
+   self.assertGreaterEqual(len(rows),2)
+   selected=select_top_candidate(rows,config)
+   self.assertAlmostEqual(selected['u'],362,delta=6)
+   self.assertAlmostEqual(selected['v'],428,delta=6)
+ def test_clipped_top_does_not_turn_the_ground_rim_into_a_grasp(self):
+  from pathlib import Path
+  from material_center_calibration import candidate_region_is_full
+  frame=cv2.imread(str(Path(__file__).with_name('testdata')/'raw_top_clipped.jpg'))
+  rows=[row for row in r.material_top_circles(frame,expected_radius=None,
+                                               hough_param2=15) if row['color']=='1']
+  self.assertTrue(rows)
+  self.assertFalse(any(candidate_region_is_full(frame,row,'1',r.color_mask)
+                       for row in rows))
  def test_full_view_first_target_is_upper_red_and_failure_is_bounded(self):
   import ast,time
   from pathlib import Path

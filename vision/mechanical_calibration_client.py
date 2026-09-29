@@ -10,8 +10,8 @@ import serial
 from recognition import make_frame
 
 
-def request(port, sequence, operation, value, timeout=30):
-    if operation not in 'QXYPROCSBFLDUTAEJKIHVfr' or abs(value)>999:
+def request(port, sequence, operation, value, timeout=30, on_command=None):
+    if operation not in 'QXYPROCSBFLDUTAEJKIHVfrNMZ' or abs(value)>999:
         raise ValueError('Invalid command')
     prefix = f'{sequence:02d}'
     payload = f'{prefix}{operation}{value:+04d}'
@@ -23,7 +23,10 @@ def request(port, sequence, operation, value, timeout=30):
         buffer.extend(port.read(64))
         while buffer:
             if buffer[0]!=255:
+                command=buffer[0]
                 del buffer[0]
+                if on_command is not None and command in (ord('7'),ord('8'),ord('9'),ord('0')):
+                    on_command(port,chr(command))
                 continue
             if len(buffer)<19:
                 break
