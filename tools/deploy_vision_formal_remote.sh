@@ -7,7 +7,7 @@ stage="${2:?missing stage directory}"
 cd "$stage"
 
 files=(
-  SWUST2026.py recognition.py station_ring.py material_center_calibration.py
+  SWUST2026.py qr_capture.py material_circle_fast.py test_material_circle_fast.py test_qr_capture.py test_moving_task_scan.py recognition.py station_ring.py material_center_calibration.py
   calibration_web.py calibration_web.html calibration_ui.js
   fine_calibration.html fine_calibration_ui.js
   calibration_workflow.py height_grasp.py fiducial_calibration.py
@@ -17,11 +17,17 @@ files=(
 )
 for name in "${files[@]}"; do test -f "$name"; done
 
-/usr/bin/python3 -m py_compile SWUST2026.py recognition.py station_ring.py \
+/usr/bin/python3 -m py_compile SWUST2026.py qr_capture.py material_circle_fast.py recognition.py station_ring.py \
   material_center_calibration.py calibration_web.py calibration_workflow.py \
   height_grasp.py fiducial_calibration.py plane_calibration.py \
   navigation_calibration.py mechanical_calibration_client.py
-/usr/bin/python3 -m unittest -q test_fiducial_calibration test_calibration_web \
+/usr/bin/python3 -m unittest -q \
+  test_material_circle_fast.FastCircleTests.test_subpixel_fit_improves_an_offset_hough_seed \
+  test_material_circle_fast.FastCircleTests.test_partial_arc_does_not_change_center \
+  test_material_circle_fast.FastCircleTests.test_crop_restores_global_coordinates_and_tracks_small_view \
+  test_material_circle_fast.FastCircleTests.test_all_six_colours_use_the_same_global_center \
+  test_material_circle_fast.FastCircleTests.test_maps_reused_and_changed_calibration_invalidates
+/usr/bin/python3 -m unittest -q test_qr_capture test_moving_task_scan test_fiducial_calibration test_calibration_web \
   test_station_ring test_material_center_calibration test_manual_fine_grasp_branch \
   test_set_grasp_descent
 /usr/bin/python3 -m unittest -q \

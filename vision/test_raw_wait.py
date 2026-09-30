@@ -18,7 +18,8 @@ class RawWaitTests(unittest.TestCase):
         scope = dict(time=time, os=__import__('os'), cv2=SimpleNamespace(error=RuntimeError, CAP_V4L2=1,
                      CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_GSTREAMER=1800, VideoCapture=Mock()), cap=None,
                      COLOR_CALIBRATION=SimpleNamespace(active=False), MSG_ERROR=ord('E'),
-                     send_data=Mock(), apply_camera_controls=Mock(), open_camera=Mock())
+                     send_data=Mock(), apply_camera_controls=Mock(), open_camera=Mock(),
+                     MovingTaskScanner=Mock())
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<raw>', 'exec'), scope)
         scope['real_open_camera'] = scope['open_camera']
         scope['open_camera'] = Mock()
@@ -106,6 +107,7 @@ class RawWaitTests(unittest.TestCase):
 #include <assert.h>
 #define SERIAL_MSG_ERROR 69
 uint8_t Serial_RxFlag, Serial_RxType;
+static uint8_t qr_request_inflight,station_prefetched_command;
 static unsigned ticks, ready_at, error_at, timed_out;
 void Serial_ClearRxPacket(void) { ticks=0; Serial_RxFlag=0; Serial_RxType=0; timed_out=0; }
 void Serial_SendByte(uint8_t c) {(void)c;}

@@ -43,6 +43,7 @@ void CAN1_RX0_IRQHandler (void)
 void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 {
 	__IO uint8_t i = 0, j = 0, k = 0, l = 0, packNum = 0;
+    CanTxMsg tx = {0};
 
 	// 除去ID地址和功能码后的数据长度
 	j = len - 2;
@@ -54,25 +55,25 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 		k = j - i;
 
 		// 填充缓存
-		can.CAN_TxMsg.StdId = 0x00;
-		can.CAN_TxMsg.ExtId = ((uint32_t)cmd[0] << 8) | (uint32_t)packNum;
-		can.CAN_TxMsg.Data[0] = cmd[1];
-		can.CAN_TxMsg.IDE = CAN_Id_Extended;
-		can.CAN_TxMsg.RTR = CAN_RTR_Data;
+		tx.StdId = 0x00;
+		tx.ExtId = ((uint32_t)cmd[0] << 8) | (uint32_t)packNum;
+		tx.Data[0] = cmd[1];
+		tx.IDE = CAN_Id_Extended;
+		tx.RTR = CAN_RTR_Data;
 
 		// 小于8字节命令
 		if(k < 8)
 		{
-			for(l=0; l < k; l++,i++) { can.CAN_TxMsg.Data[l + 1] = cmd[i + 2]; } can.CAN_TxMsg.DLC = k + 1;
+			for(l=0; l < k; l++,i++) { tx.Data[l + 1] = cmd[i + 2]; } tx.DLC = k + 1;
 		}
 		// 大于8字节命令，分包发送，每包数据最多发送8个字节
 		else
 		{
-			for(l=0; l < 7; l++,i++) { can.CAN_TxMsg.Data[l + 1] = cmd[i + 2]; } can.CAN_TxMsg.DLC = 8;
+			for(l=0; l < 7; l++,i++) { tx.Data[l + 1] = cmd[i + 2]; } tx.DLC = 8;
 		}
 
 		// 发送数据
-		CAN_Transmit(CAN1, (CanTxMsg *)(&can.CAN_TxMsg));
+		CAN_Transmit(CAN1, &tx);
 
 		// 记录发送的第几包的数据
 		++packNum;

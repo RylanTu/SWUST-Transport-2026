@@ -1,6 +1,8 @@
 #ifndef __IMU_H
 #define __IMU_H
 
+#include <stdint.h>
+uint32_t imu_angle_sequence(void);
 void imu_init();
 void imu_scan(float* fAcc,float* fGyro,float* fAngle);
 void Uart2Send(unsigned char *p_data, unsigned int uiSize);

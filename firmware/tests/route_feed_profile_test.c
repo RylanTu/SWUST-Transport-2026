@@ -1,0 +1,128 @@
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include "../drivers/board/route_feed_profile.h"
+#include "../drivers/board/route_curve_profile.h"
+#include "../app/navigation_config.h"
+
+static void check(const RoutePathPoint *points,unsigned count,float speed,float corner,float ramp)
+{
+    RoutePathProfile path;
+    RouteFeedProfile feed;
+    float t,x=0,y=0,ex=0,ey=0,last=0;
+    unsigned i;
+    assert(route_path_build(&path,points,count,80));
+    assert(route_feed_build(&feed,&path,speed,corner,ramp));
+    assert(route_feed_distance(&feed,-1)==0);
+    assert(fabsf(route_feed_distance(&feed,feed.total_ms+100)-path.length)<.01f);
+    for(i=0;i<feed.count;++i) {
+        assert(feed.parts[i].peak<=speed/200+.001f);
+        if(path.parts[i].radius>0 && path.length>1000)
+            assert(fabsf(feed.parts[i].peak-corner/200)<.001f);
+    }
+    for(t=0;t<feed.total_ms;t+=50) {
+        float x0,y0,x1,y1,s=route_feed_distance(&feed,t);
+        float next=route_feed_distance(&feed,t+50),xc,yc;
+        int xr,yr;
+        assert(s>=last-.01f && next>=s);
+        assert(next-s<=speed/200*50+.02f);
+        route_path_position(&path,s,&x0,&y0);
+        route_path_position(&path,next,&x1,&y1);
+        xc=(x1-x0)*4*2.440f/2.5f+ex;
+        yc=(y1-y0)*4*2.590f/2.5f+ey;
+        xr=(int)roundf(xc); yr=(int)roundf(yc);
+        ex=xc-xr; ey=yc-yr;
+        x+=xr/4.0f*2.5f/2.440f;
+        y+=yr/4.0f*2.5f/2.590f;
+        last=s;
+    }
+    assert(fabsf(x-(points[count-1].x-points[0].x))<.15f);
+    assert(fabsf(y-(points[count-1].y-points[0].y))<.15f);
+}
+
+/* Centre turns use 60, other curves 100; straight parts keep route speed. */
+static void check_corner(const RoutePathPoint *points,unsigned count,unsigned slow_corner)
+{
+    RoutePathProfile path;
+    RouteFeedProfile feed;
+    float t,x=0,y=0;
+    unsigned i,lines=0;
+    assert(route_path_build(&path,points,count,NAV_CURVE_RADIUS_MM));
+    assert(route_feed_build_corner(&feed,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+                                   NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED));
+    for(i=0;i<path.count;++i) {
+        float cap=NAV_ROUTE_SPEED;
+        if(path.parts[i].radius>0) {
+            cap=fminf(cap,NAV_CURVE_SPEED);
+            if(path.parts[i].edge+1==slow_corner)cap=fminf(cap,NAV_CENTER_CURVE_SPEED);
+            assert(fabsf(feed.parts[i].peak-cap/200)<.001f);
+        }
+        assert(feed.parts[i].peak<=cap/200+.001f);
+        if(path.parts[i].radius==0) {
+            ++lines;
+            assert(fabsf(feed.parts[i].peak-cap/200)<.001f);
+        }
+        if(i+1<feed.count) {
+            float end=feed.parts[i].peak-feed.parts[i].accel*feed.parts[i].down;
+            assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
+        }
+    }
+    assert(lines);
+    for(t=0;t<feed.total_ms;t+=50) {
+        float x0,y0,x1,y1;
+        route_path_position(&path,route_feed_distance(&feed,t),&x0,&y0);
+        route_path_position(&path,route_feed_distance(&feed,t+50),&x1,&y1);
+        x+=x1-x0;y+=y1-y0;
+    }
+    assert(fabsf(x-(points[count-1].x-points[0].x))<.15f);
+    assert(fabsf(y-(points[count-1].y-points[0].y))<.15f);
+    assert(!route_feed_build_corner(&feed,&path,NAV_ROUTE_SPEED,100,300,1,0));
+}
+
+int main(void)
+{
+    const RoutePathPoint left[]={{0,0},{925,0},{925,-925}};
+    const RoutePathPoint right[]={{0,0},{925,0},{925,925}};
+    const RoutePathPoint zigzag[]={{0,0},{0,925},{925,925},{925,1850},{0,1850}};
+    const RoutePathPoint straight[]={{0,0},{925,0},{1850,0}};
+    const RoutePathPoint short_line[]={{0,0},{125,0}};
+    RoutePathProfile path;
+    RouteFeedProfile feed;
+    float t,x=0,y=0,base,total,max_error=0;
+    check_corner(straight,3,0);check_corner(left,3,0);check_corner(right,3,0);
+    check_corner(left,3,1);check_corner(right,3,1);
+    check_corner(zigzag,5,0);check_corner(zigzag,5,2);
+    check(left,3,130,130,600);check(right,3,130,130,600);check(zigzag,5,130,130,600);
+    check(straight,3,130,130,600);check(short_line,2,130,130,600);
+    /* Current firmware: reduced corner speed and shorter ramps must still
+     * integrate to the same commanded endpoints without intermediate stops. */
+    check(left,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
+    check(right,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
+    check(zigzag,5,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
+    check(straight,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
+    check(short_line,2,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
+    assert(route_path_build(&path,right,3,80));
+    assert(route_feed_build(&feed,&path,130,75,600));
+    assert(feed.parts[1].peak<=75.0f/200+.001f);
+    assert(!route_feed_build(&feed,&path,0,130,600));
+    /* Reproduce the former start-of-tick tangent at full speed. */
+    base=path.length*200/130; total=ceilf(base)+400;
+    for(t=0;t<total;t+=50) {
+        float dx,dy,expected_x,expected_y,scale=route_curve_speed_scale(t,total,400);
+        float s=path.length*route_curve_progress_ms(t,total,400)/(total-400);
+        route_path_tangent(&path,s,&dx,&dy);
+        x+=(int)(dx*130*2.440f/2.5f*scale)/4.0f*2.5f/2.440f;
+        y+=(int)(dy*130*2.590f/2.5f*scale)/4.0f*2.5f/2.590f;
+        route_path_position(&path,path.length*route_curve_progress_ms(t+50,total,400)/(total-400),
+                            &expected_x,&expected_y);
+        max_error=fmaxf(max_error,hypotf(x-expected_x,y-expected_y));
+    }
+    assert(isfinite(x) && isfinite(y));
+    printf("full-speed 50 ms curve: old max trace error %.2f mm, endpoint %.2f mm; integrated commands <0.15 mm/axis\n",
+           max_error,hypotf(x-925,y-925));
+    /* Exercise the standalone geometry alongside the common path geometry. */
+    assert(fabsf(route_curve_length(925,925,80)-path.length)<.01f);
+    route_curve_tangent(path.length,925,925,80,1,0,0,1,&x,&y);
+    assert(x==0 && y==1);
+    return 0;
+}

@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $files = @(
-    'SWUST2026.py','recognition.py','station_ring.py','material_center_calibration.py','calibration_web.py','calibration_web.html',
+    'SWUST2026.py','qr_capture.py','material_circle_fast.py','test_material_circle_fast.py','test_qr_capture.py','test_moving_task_scan.py','recognition.py','station_ring.py','material_center_calibration.py','calibration_web.py','calibration_web.html',
     'calibration_ui.js','fine_calibration.html','fine_calibration_ui.js',
     'set_grasp_descent.py',
     'calibration_workflow.py','height_grasp.py','fiducial_calibration.py','plane_calibration.py',

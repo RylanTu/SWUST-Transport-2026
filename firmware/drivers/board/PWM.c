@@ -3,6 +3,9 @@
 #include "math.h"
 #include "servo.h"
 #include "delay.h"
+#include "axis_motion_timing.h"
+#include "tray_yaw_gate.h"
+static TrayYawGate tray_yaw_gate={0};
 
 typedef struct {
     float start_angle;    	//从什么角度开始
@@ -13,6 +16,8 @@ typedef struct {
 	float time;		  //整个插值运动所需的时间
     void (*SetServoAngle)(float angle);  // 设置当前角度的函数指针
 } Servo_t;
+
+static volatile uint32_t pwm_elapsed_ms = 0;
 
 Servo_t yuantai = {54.9f, 0.0f, 54.9f, 0, 0, 0, Servo_SetAngle4_yuntai};
 Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
@@ -159,20 +164,37 @@ void set_yuantai_Angle(float target, float time){
 //2.7度为初始位置
 //10度为抓物块的位置
 //60度张开夹爪
+uint32_t pwm_millis(void)
+{
+    return pwm_elapsed_ms;
+}
+
 int yuantai_motion_done(void)
 {
     return yuantai.moving_flag == 0;
 }
 
+int wukuaipingtai_motion_done(void)
+{
+    return tray_yaw_gate.slot == 0 && wukuaipingtai.moving_flag == 0;
+}
+
 void set_zhuashou_Angle(float target, float time){
 	target -=1.0f; 
     Servo_t *servo = &zhuashou;
+    if((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
+       (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) {
+        while(servo->moving_flag) {}
+        return;
+    }
+    servo->start_angle=servo->current_angle;
+    servo->t=0;
     servo->target_angle = target;
 	servo->time = time;
     servo->moving_flag = 1;
     // 等待运动完成，注意这里改为等待moving_flag为0
     while(servo->moving_flag != 0){}
-    delay_ms1(30);
+    /* The interpolation has completed; no extra fixed dwell. */
 }
 
 void set_zhuashou_he(void)
@@ -189,10 +211,12 @@ void set_zhuashou_kai(void)
 //20.0f+113.0f度放置物块二
 //20.0f+113.0f+117.0f度放置物块三
 void set_wukuaipingtai_Angle(float target, float time){
+    tray_yaw_gate.slot=0; /* Explicit/manual indexing cancels stale deferred work. */
 	target -=0.0f; 
     Servo_t *servo = &wukuaipingtai;
     /* Repeated commands keep position; retarget from the current PWM angle. */
-    if (servo->moving_flag == 0 && fabsf(target - servo->current_angle) < 0.1f) return;
+    if ((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
+        (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) return;
     servo->start_angle = servo->current_angle;
     servo->t = 0;
     servo->target_angle = target;
@@ -216,10 +240,20 @@ void set_wukuaipingtai_weizhi(int pos)
 
 
 // 统一调用三个伺服的更新函数
+void set_wukuaipingtai_after_arm_yaw(int pos,float physical_angle)
+{
+    tray_yaw_gate_arm(&tray_yaw_gate,(unsigned)pos,physical_angle);
+}
+
 void TIM2_IRQHandler(void) {
     if (TIM_GetITStatus(TIM2, TIM_IT_Update) != RESET) {
         // 分别更新三个伺服的插值
+        pwm_elapsed_ms += 20U;
+        unsigned tray_slot;
         servo_update(&yuantai);
+        tray_slot=tray_yaw_gate_take(&tray_yaw_gate,yuantai.current_angle,
+                                    yuantai.target_angle);
+        if(tray_slot) set_wukuaipingtai_weizhi((int)tray_slot);
         servo_update(&zhuashou);
         servo_update(&wukuaipingtai);
 
@@ -264,36 +298,60 @@ static double yuantai_move_time(float command_angle)
     return time;
 }
 
-int move_all(float target_pos, uint16_t speed, uint8_t accel,
-             float target_pos1, uint16_t speed1, uint8_t accel1,
-             float target, float speed_of_yuntai)
+static AxisMotionTiming push_motion={0}, lift_motion={0};
+
+void arm_wait_push(void)
 {
-    double time1, time2, time, longest;
-    (void)speed_of_yuntai;
-    accel1 = 240;
-    accel = 230;
-    speed1 = 2000;
-    /* An unchanged axis returns a nominal 200 ms from its delay estimator.
-     * Skip that no-op so the next real slide/lift/grip action can begin. */
-    time1 = pingtui_control(target_pos,speed,accel);
-    time2 = shengjiang_control(target_pos1,speed1,accel1);
-    time = yuantai_move_time(target);
-    longest = fmax(time, fmax(time1, time2));
-    if (longest > 0.0) delay_ms1((int)longest);
-    return (int)longest;
+    while(axis_motion_remaining(&push_motion,pwm_millis())) delay_ms1(2);
+}
+void arm_wait_lift(void)
+{
+    while(axis_motion_remaining(&lift_motion,pwm_millis())) delay_ms1(2);
 }
 
-int move_all1(float target_pos, uint16_t speed, uint8_t accel,
-              float target_pos1, uint16_t speed1, uint8_t accel1,
-              float target, float speed_of_yuntai)
+static int arm_begin_pose(float push,uint16_t ps,uint8_t pa,float lift,
+                          uint16_t ls,uint8_t la,float yaw)
 {
-    double time1, time2, time;
-    (void)speed_of_yuntai;
-    accel1 = 240;
-    accel = 230;
-    speed1 = 2000;
-    time1 = pingtui_control(target_pos,speed,accel);
-    time2 = shengjiang_control(target_pos1,speed1,accel1);
-    time = yuantai_move_time(target);
-    return (int)fmax(time, fmax(time1, time2));
+    double duration;
+    uint32_t pr,lr,yr;
+    pa=230; la=240;
+    if(ls<2000) ls=2000;
+    if(ls>3200) ls=3200;
+    /* A repeated pending target must retain its remaining time. A changed
+     * target cannot overwrite an unfinished relative stepper command. */
+    if(!axis_motion_same(&push_motion,push) ||
+       fabsf(arm_push_command_position()-push)>0.01f) {
+        arm_wait_push();
+        duration=pingtui_control(push,ps,pa);
+        axis_motion_record(&push_motion,push,pwm_millis(),(float)duration);
+    }
+    if(!axis_motion_same(&lift_motion,lift) ||
+       fabsf(arm_lift_command_position()-lift)>0.01f) {
+        arm_wait_lift();
+        duration=shengjiang_control((int)lift,ls,la);
+        axis_motion_record(&lift_motion,lift,pwm_millis(),(float)duration);
+    }
+    duration=yuantai_move_time(yaw);
+    pr=axis_motion_remaining(&push_motion,pwm_millis());
+    lr=axis_motion_remaining(&lift_motion,pwm_millis());
+    yr=(uint32_t)ceil(duration);
+    return (int)(pr>lr ? (pr>yr?pr:yr) : (lr>yr?lr:yr));
+}
+
+int move_all(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
+             uint8_t la,float yaw,float yaw_speed)
+{
+    int duration;
+    (void)yaw_speed;
+    duration=arm_begin_pose(push,ps,pa,lift,ls,la,yaw);
+    arm_wait_push(); arm_wait_lift();
+    while(!yuantai_motion_done()) delay_ms1(2);
+    return duration;
+}
+
+int move_all1(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
+              uint8_t la,float yaw,float yaw_speed)
+{
+    (void)yaw_speed;
+    return arm_begin_pose(push,ps,pa,lift,ls,la,yaw);
 }

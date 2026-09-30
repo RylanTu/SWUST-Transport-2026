@@ -219,6 +219,10 @@ void car_move4(float x,float y,int a_in,int car_speed)
 }
 
 
+/* Command positions, not measured encoder positions. */
+float arm_push_command_position(void) { return current_pos; }
+float arm_lift_command_position(void) { return current_pos1; }
+
 double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 {
 	if(target_pos >=135.0f){

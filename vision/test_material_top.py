@@ -20,7 +20,7 @@ class MaterialTopTests(unittest.TestCase):
             with patch.object(cv2,'HoughCircles',return_value=np.array([circles],np.float32)):
                 rows=r.material_top_circles(frame)
                 self.assertEqual(len(rows),1)
-                self.assertEqual(rows[0]['u'],412)
+                self.assertAlmostEqual(rows[0]['u'],412,delta=.5)
         with patch.object(cv2,'HoughCircles',return_value=np.array([[base]],np.float32)):
             self.assertEqual(r.material_top_circles(frame),[])
 
@@ -37,7 +37,9 @@ class MaterialTopTests(unittest.TestCase):
         cv2.circle(frame,(315,145),24,(60,60,120),-1)
         with patch.object(cv2,'HoughCircles',return_value=np.array([[[310,160,35],[315,145,24]]],np.float32)):
             rows=r.material_top_circles(frame,expected_radius=24)
-            self.assertEqual([(row['u'],row['r']) for row in rows],[(315,24)])
+            self.assertEqual(len(rows),1)
+            self.assertAlmostEqual(rows[0]['u'],315,delta=.5)
+            self.assertEqual(rows[0]['r'],24)
         with patch.object(cv2,'HoughCircles',return_value=np.array([[[310,160,35]]],np.float32)):
             self.assertEqual(r.material_top_circles(frame),[])
 
@@ -48,7 +50,9 @@ class MaterialTopTests(unittest.TestCase):
         cv2.circle(frame,(400,150),36,(40,40,90),-1)
         with patch.object(cv2,'HoughCircles',return_value=np.array([[[400,150,36]]],np.float32)):
             rows=r.material_top_circles(frame)
-            self.assertEqual([(row['u'],row['v']) for row in rows],[(400,150)])
+            self.assertEqual(len(rows),1)
+            self.assertAlmostEqual(rows[0]['u'],400,delta=.5)
+            self.assertAlmostEqual(rows[0]['v'],150,delta=.5)
 
     def test_actual_images_before_and_after_correction_keep_the_top(self):
         folder=Path(__file__).with_name('testdata')

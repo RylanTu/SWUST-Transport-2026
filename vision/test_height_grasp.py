@@ -11,6 +11,15 @@ from height_grasp import fine_grid_plan
 from calibration_workflow import Workflow
 
 
+def add_target_search_stubs(scope):
+    # Geometry/state-machine tests use symbolic frames. The real cropped
+    # detector and map-cache behaviour are exercised in test_material_circle_fast.
+    scope['undistort_maps'] = lambda *args: (None, None)
+    scope['target_circles'] = lambda frame, color, detector, mask, radius, previous, **kw: [
+        row for row in detector(frame, radius, allow_black=str(color)=='5', hough_param2=15)
+        if str(row['color']) == str(color)]
+
+
 def fixture():
     # Synthetic geometry only; never installed on hardware.
     return dict(corners_xy_mm=[[-100,100],[100,100],[100,300],[-100,300]],
@@ -29,7 +38,7 @@ class HeightGraspTests(unittest.TestCase):
         main=(root/'firmware/app/main.c').read_text(encoding='utf-8')
         start=main.index('static uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
         self.assertIn('return raw_height_collect(batch, plan, stats);',main[start:start+180])
-        self.assertIn('nav_camera_adjust(direct_x, direct_y',main)
+        self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
     def test_height_and_offset_rays(self):
         c=calibrate(fixture())
@@ -158,6 +167,7 @@ class HeightGraspTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         src=(root/'firmware/app/raw_height_grasp.h').read_text()
         src=src[:src.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
+        src=src.replace('#include "arm_motion_boundary.h"\n','')
         c=calibrate(fixture())
         expected=solve(c,350,200)
         with tempfile.TemporaryDirectory() as d:
@@ -176,6 +186,7 @@ class HeightGraspTests(unittest.TestCase):
             firmware_header=Path(__file__).with_name('raw_height_grasp.h')
         source=firmware_header.read_text()
         source=source[:source.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
+        source=source.replace('#include "arm_motion_boundary.h"\n','')
         config=calibrate(dict(fixture(),sampled_pixel_hull=[[300,180],[340,180],[340,220],[300,220]],full_frame_fit=True))
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d)
@@ -194,7 +205,7 @@ class HeightGraspTests(unittest.TestCase):
         # A fleeting first sighting must not pin the search to its old pixel.
         # The requested colour may reappear over ten seconds later elsewhere.
         sent=[]; frames=iter(range(35))
-        seconds=iter(range(100))
+        seconds=__import__('itertools').count()
         scope=dict(np=np,time=SimpleNamespace(monotonic=lambda:next(seconds)),
                    cv2=SimpleNamespace(initUndistortRectifyMap=lambda *args:(None,None),
                                        remap=lambda frame,*args:frame,CV_16SC2=0,INTER_LINEAR=1),
@@ -214,6 +225,7 @@ class HeightGraspTests(unittest.TestCase):
                    center_bias=lambda c,color,u,v:(0,0),
                    pixel_at_reference_height=lambda c,u,v,h:(u+1,v+2),
                    send_data=lambda *args:sent.append(args))
+        add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
         scope['run_height_grasp_target']('2',140)
         self.assertEqual(sent,[('0401020220',80)])
@@ -239,6 +251,7 @@ class HeightGraspTests(unittest.TestCase):
                    center_bias=lambda c,color,u,v:(0,0),
                    pixel_at_reference_height=lambda c,u,v,h:(u+1,v+2),
                    send_data=lambda *args:sent.append(args))
+        add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
         scope['run_height_grasp_target']('5')
         self.assertEqual(seen,[True]*2)
@@ -270,6 +283,7 @@ class HeightGraspTests(unittest.TestCase):
                    solve_height_grasp=lambda c,u,v,height=None,input_undistorted=False:
                        dict(x_mm=10,y_mm=20,push_mm=100,yaw_deg=180,lift_mm=37),
                    send_data=lambda *args:sent.append(args))
+        add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
         scope['run_height_grasp_target']('2',140)
         self.assertEqual(len(undistorted),2)
@@ -295,7 +309,10 @@ class HeightGraspTests(unittest.TestCase):
                    MSG_ERROR=ord('E'),
                    send_data=lambda *args:sent.append(args),
                    open_camera=lambda *args,**kwargs:self.fail('fine alignment reopened camera'),
-                   cv2=SimpleNamespace(CAP_V4L2=200))
+                   cv2=SimpleNamespace(CAP_V4L2=200,error=RuntimeError),
+                   load_station_target=lambda:(340,140),
+                   load_height_vision_config=lambda:dict(camera_matrix=[],distortion=[]),
+                   station_undistort=lambda frame,*args:frame)
         exec(compile(ast.Module(body=nodes,type_ignores=[]),'<station>','exec'),scope)
         self.assertFalse(scope['run_station_center']('fine'))
         self.assertTrue(raw.opened)

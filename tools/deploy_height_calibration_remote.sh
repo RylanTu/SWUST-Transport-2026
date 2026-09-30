@@ -5,8 +5,14 @@ remote_directory="${1:?missing deployment directory}"
 stage="${2:?missing staging directory}"
 cd "$stage"
 
-/usr/bin/python3 -m py_compile SWUST2026.py recognition.py station_ring.py material_center_calibration.py calibration_web.py calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_calibration.py mechanical_calibration_client.py set_grasp_descent.py
-/usr/bin/python3 -m unittest -v test_fiducial_calibration.py test_calibration_web.py test_station_ring.py test_material_center_calibration.py test_manual_fine_grasp_branch.py test_set_grasp_descent.py
+/usr/bin/python3 -m py_compile SWUST2026.py qr_capture.py material_circle_fast.py recognition.py station_ring.py material_center_calibration.py calibration_web.py calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_calibration.py mechanical_calibration_client.py set_grasp_descent.py
+/usr/bin/python3 -m unittest -q \
+  test_material_circle_fast.FastCircleTests.test_subpixel_fit_improves_an_offset_hough_seed \
+  test_material_circle_fast.FastCircleTests.test_partial_arc_does_not_change_center \
+  test_material_circle_fast.FastCircleTests.test_crop_restores_global_coordinates_and_tracks_small_view \
+  test_material_circle_fast.FastCircleTests.test_all_six_colours_use_the_same_global_center \
+  test_material_circle_fast.FastCircleTests.test_maps_reused_and_changed_calibration_invalidates
+/usr/bin/python3 -m unittest -v test_qr_capture.py test_moving_task_scan.py test_fiducial_calibration.py test_calibration_web.py test_station_ring.py test_material_center_calibration.py test_manual_fine_grasp_branch.py test_set_grasp_descent.py
 /usr/bin/python3 -m unittest -v test_height_grasp.HeightGraspTests.test_target_requires_stability_and_requested_color test_height_grasp.HeightGraspTests.test_black_target_enables_black_top_detection test_height_grasp.HeightGraspTests.test_confirmed_circle_bias_changes_only_outgoing_visual_pixel
 /usr/bin/python3 -m unittest -v test_high_resolution.HighResolutionTests.test_dark_red_top_on_white_board_is_not_rejected_as_sidewall test_high_resolution.HighResolutionTests.test_dark_red_sidewall_inside_red_surround_is_rejected
 

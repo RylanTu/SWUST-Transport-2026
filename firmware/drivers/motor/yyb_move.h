@@ -8,6 +8,8 @@
 void change_A(int a_in);
 void change_SNA1(int a,int speed);
 void car_move(int v_x,int v_y,int w);
+float arm_push_command_position(void);
+float arm_lift_command_position(void);
 double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel);
 double pingtui_control(float target_pos, uint16_t speed, uint8_t accel);
 double shengjiang_move_delay(float quanshu, uint16_t a, uint16_t speed);

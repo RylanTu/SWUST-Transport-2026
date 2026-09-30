@@ -9,6 +9,8 @@
 #define MAG_UPDATE		0x08
 #define READ_UPDATE		0x80
 float realbaud = 0;
+static volatile uint32_t angle_sequence=0;
+uint32_t imu_angle_sequence(void) { return angle_sequence; }
 static volatile char s_cDataUpdate = 0, s_cCmd = 0xff;
 const uint32_t c_uiBaud[10] = {0, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
 static void CmdProcess(void);
@@ -241,6 +243,7 @@ static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum)
 //            case Roll:
 //            case Pitch:
             case Yaw:
+                ++angle_sequence;
 				s_cDataUpdate |= ANGLE_UPDATE;
             break;
             default:

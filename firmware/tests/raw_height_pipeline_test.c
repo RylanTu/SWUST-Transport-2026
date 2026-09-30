@@ -20,6 +20,9 @@ static unsigned platform_positions[4], platform_count;
 static unsigned error_on_request, vision_errors;
 static unsigned delayed_position_ticks, delayed_position_on_request;
 static float last_push, minimum_push=1000.0f;
+static uint8_t prefetched_batch=0xff;
+static uint8_t defer_last;
+static unsigned deferred_count;
 
 static void Serial_ClearRxPacket(void)
 {
@@ -92,6 +95,24 @@ static int move_all(float push,uint16_t speed,uint8_t accel,float lift,
     return 0;
 }
 
+static uint8_t take_first_prefetch(uint8_t batch)
+{
+    uint8_t ready=prefetched_batch==batch;
+    prefetched_batch=0xff;
+    return ready;
+}
+#define RAW_HEIGHT_FIRST_POSITION_READY(batch) take_first_prefetch(batch)
+static uint8_t mock_defer_last(uint8_t batch,uint8_t slot,MatchStats *stats,
+                               float push,float lift,float yaw)
+{
+    (void)batch;(void)push;(void)lift;(void)yaw;
+    if (!defer_last || slot != 2) return 0;
+    ++deferred_count;
+    ++stats->grasp_ok;
+    return 1;
+}
+#define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
+    mock_defer_last(batch,slot,stats,push,lift,yaw)
 #include "../app/raw_height_grasp.h"
 
 int main(void)
@@ -117,6 +138,23 @@ int main(void)
     assert(!raw_height_collect(0,&plan,&stats));
     assert(request_count==2 && stats.grasp_ok==1 && vision_errors==1);
     assert(ready_count==2 && platform_count==2);
+    request_count=ready_count=platform_count=vision_errors=raw_center_moves=0;
+    error_on_request=delayed_position_on_request=delayed_position_ticks=0;
+    stats.grasp_ok=0;
+    Serial_ClearRxPacket();
+    Serial_SendByte('j');
+    prefetched_batch=0;
+    move_all(40,1120,200,0,2200,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+    assert(raw_height_collect(0,&plan,&stats));
+    assert(request_count==3 && stats.grasp_ok==3);
+    assert(request_ready_counts[0]==0 && raw_center_moves==3);
+    request_count=ready_count=platform_count=vision_errors=raw_center_moves=0;
+    stats.grasp_ok=0;
+    defer_last=1;
+    Serial_ClearRxPacket();
+    assert(raw_height_collect(0,&plan,&stats));
+    assert(request_count==3 && stats.grasp_ok==3 && deferred_count==1);
+    assert(platform_count==3 && platform_positions[2]==3);
     puts("raw pipeline: next targets requested during arm return");
     return 0;
 }

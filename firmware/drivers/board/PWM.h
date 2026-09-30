@@ -22,9 +22,15 @@ void set_zhuashou_he(void);
 void set_zhuashou_kai(void);
 void set_yuantai_Angle(float target, float time);
 int yuantai_motion_done(void);
+uint32_t pwm_millis(void);
+int wukuaipingtai_motion_done(void);
 void set_zhuashou_Angle(float target_abs, float speed);
 void set_wukuaipingtai_Angle(float target_abs, float speed);
 void set_wukuaipingtai_weizhi(int pos);
+void set_wukuaipingtai_after_arm_yaw(int pos,float physical_angle);
+
+void arm_wait_push(void);
+void arm_wait_lift(void);
 
 int move_all(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai);
 int move_all1(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai);

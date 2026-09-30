@@ -230,6 +230,9 @@ COLOR_CALIBRATION = ColorCalibration()
 
 
 def color_mask(hsv, code, group='material', draft=False):
+    if group == 'material' and not draft:
+        from material_circle_fast import material_color_mask
+        return material_color_mask(hsv, code, COLOR_CALIBRATION.ranges(group).get(code, []))
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for low, high in COLOR_CALIBRATION.ranges(group, draft).get(code, []):
         mask |= cv2.inRange(hsv, np.array(low, dtype=np.uint8), np.array(high, dtype=np.uint8))
@@ -269,10 +272,16 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         support=float(np.mean(edge_distance[ys[inside],xs[inside]]<2.5))
         quality=support-(2*abs(float(r)-expected_radius)/expected_radius if expected_radius else 0)
         if quality<.35:continue
-        face=np.zeros(gray.shape,np.uint8)
-        cv2.circle(face,(round(float(u)),round(float(v))),round(float(r)*.85),255,-1)
+        margin=int(np.ceil(float(r)*1.2))+2
+        x0,y0=max(0,round(float(u))-margin),max(0,round(float(v))-margin)
+        x1,y1=min(gray.shape[1],round(float(u))+margin+1),min(gray.shape[0],round(float(v))+margin+1)
+        local_masks={code:mask[y0:y1,x0:x1] for code,mask in masks.items()}
+        local_hsv=hsv[y0:y1,x0:x1]
+        face=np.zeros((y1-y0,x1-x0),np.uint8)
+        local_center=(round(float(u))-x0,round(float(v))-y0)
+        cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
-        scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in masks.items()}
+        scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
         # A black circle may be part of the claw/wheel; opt in only after calibration.
@@ -281,23 +290,23 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         # Require enough colour evidence and a dominant winner among that evidence.
         evidence=sum(scores[item] for item in ranked)
         if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
-        moments=cv2.moments(cv2.bitwise_and(masks[code],face))
-        cu,cv=moments['m10']/moments['m00'],moments['m01']/moments['m00']
+        moments=cv2.moments(cv2.bitwise_and(local_masks[code],face))
+        cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
         # Compare a red face with its surroundings only when that ring is also
         # mostly red. A white calibration board can be brighter than a valid
         # dark-red top, so comparing against the whole ring rejects real tops.
         if code=='1':
-            ring=np.zeros(gray.shape,np.uint8)
-            cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.16),255,-1)
-            cv2.circle(ring,(round(float(u)),round(float(v))),round(float(r)*1.02),0,-1)
-            red_ring=cv2.bitwise_and(masks[code],ring)
-            face_brightness=np.median(hsv[:,:,2][face>0])
+            ring=np.zeros(face.shape,np.uint8)
+            cv2.circle(ring,local_center,round(float(r)*1.16),255,-1)
+            cv2.circle(ring,local_center,round(float(r)*1.02),0,-1)
+            red_ring=cv2.bitwise_and(local_masks[code],ring)
+            face_brightness=np.median(local_hsv[:,:,2][face>0])
             # The darker cylinder base can otherwise form a strong full circle.
             if face_brightness<68:continue
             if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
                     face_brightness<=
-                    np.percentile(hsv[:,:,2][red_ring>0],25)+5):continue
+                    np.percentile(local_hsv[:,:,2][red_ring>0],25)+5):continue
         rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
@@ -315,7 +324,8 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     rows=selected
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
-    return sorted(rows,key=lambda row:row['v'])
+    from material_circle_fast import refine_centers
+    return sorted(refine_centers(frame, rows),key=lambda row:row['v'])
 
 
 def working_frame(frame, size=(640, 480)):
@@ -351,20 +361,24 @@ def open_camera(camera, backend=None, group='material', draft=False, size=(640, 
     # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
     if isinstance(camera, str) and camera.startswith('csi:'):
         sensor = int(camera.split(':', 1)[1])
-        # Full sensor mode preserves the material station's complete view.
-        width, height = (3264, 2464)
+        # Material and ring recognition share the full sensor. A standalone
+        # ungrouped 1080p request remains available for camera diagnostics.
+        mode, width, height, fps = ((2, 1920, 1080, 30) if
+                                    group is None and size == (1920, 1080)
+                                    else (0, 3264, 2464, 21))
         flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
         if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
             raise RecognitionError('CSI CONFIG ERROR')
         camera = (
-            'nvarguscamerasrc sensor-id=%d sensor-mode=0 exposurecompensation=%g ! '
-            'video/x-raw(memory:NVMM), width=(int)3264, height=(int)2464, '
-            'format=(string)NV12, framerate=(fraction)21/1 ! '
+            'nvarguscamerasrc sensor-id=%d sensor-mode=%d exposurecompensation=%g ! '
+            'video/x-raw(memory:NVMM), width=(int)%d, height=(int)%d, '
+            'format=(string)NV12, framerate=(fraction)%d/1 ! '
             'nvvidconv flip-method=%d ! '
             'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
             'videoconvert ! video/x-raw, format=(string)BGR ! '
             'appsink max-buffers=1 drop=true sync=false'
-        ) % (sensor, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')), flip, width, height)
+        ) % (sensor, mode, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')),
+             width, height, fps, flip, width, height)
         backend = cv2.CAP_GSTREAMER
     elif os.name == 'posix' and (isinstance(camera, int) or
             isinstance(camera, str) and camera.startswith('/dev/video')):
@@ -504,6 +518,26 @@ def read_codes(frame, kind, first_valid_task=False):
             raise RecognitionError('ZBAR MISSING')
     # Multiple different codes need a tighter ROI, not an arbitrary first result.
     return result(kind, next(iter(values))) if len(values) == 1 else None
+
+
+def read_moving_task_qr(frame):
+    """Decode a moving task QR with ZBar at at most 960 x 540 pixels."""
+    try:
+        from pyzbar.pyzbar import ZBarSymbol, decode
+    except (ImportError, OSError):
+        raise RecognitionError('ZBAR MISSING')
+    height, width = frame.shape[:2]
+    scale = min(1.0, 960.0 / width, 540.0 / height)
+    if scale < 1.0:
+        frame = cv2.resize(frame, (int(round(width * scale)),
+                                   int(round(height * scale))),
+                           interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    for symbol in decode(gray, symbols=[ZBarSymbol.QRCODE]):
+        value = symbol.data.decode('utf-8', errors='replace').strip()
+        if task_valid(value):
+            return result('qr', value)
+    return None
 
 
 def read_shape(frame):

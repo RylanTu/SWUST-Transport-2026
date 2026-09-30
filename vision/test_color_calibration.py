@@ -126,7 +126,8 @@ class CalibrationTests(unittest.TestCase):
         scope = dict(r.__dict__)
         scope.update(COLOR_CALIBRATION=self.cal, cap=None, cap2=None, ser=Mock(),
                      _serial_pending='', MSG_STATUS=ord('S'), MSG_ERROR=ord('E'),
-                     send_data=Mock(), run_recognition=Mock(), run_erweima=Mock())
+                     send_data=Mock(), run_recognition=Mock(), run_erweima=Mock(),
+                     MovingTaskScanner=Mock())
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<production>', 'exec'), scope)
         return scope
 

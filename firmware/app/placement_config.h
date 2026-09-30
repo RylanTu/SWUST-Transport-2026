@@ -16,14 +16,31 @@ typedef struct {
 /* Absolute slide coordinates are positive. The 10 mm fold waypoint is
  * separate from the shared 1 mm tray pickup/drop-off position. */
 #define ARM_RETRACT_PUSH_MM 10.0f
+/* Fast competition profile, RPM. Lift retains the faster lead during final
+ * pickup clearance; all movement timing is recomputed from these speeds. */
+#define ARM_PUSH_SPEED_RPM 1600
+#define ARM_FINAL_RETRACT_SPEED_RPM 1200
+#define ARM_LIFT_SPEED_RPM 3000
+/* The slide/lift axes must not move together inside the 0..20 by 0..30 mm
+ * corner. These are path boundaries, not a target-pose eligibility test. */
+#define ARM_PARALLEL_PUSH_MIN_MM 20.0f
+#define ARM_PARALLEL_LIFT_MIN_MM 30
+#define ARM_PARALLEL_PUSH_WAYPOINT_MM 21.0f
+#define ARM_PARALLEL_LIFT_WAYPOINT_MM 31
+/* Arm yaw may start once the lift is below 25 mm and the slide has
+ * reached its retracted clearance waypoint. */
+#define ARM_YAW_START_LIFT_MM 24
+/* After picking FROM the tray, its next slot must wait until the arm rotates
+ * outward to this physical PWM angle. Command angle is threshold + 7.9. */
+#define TRAY_INDEX_ARM_CLEAR_YAW_DEG 120.0f
 #ifndef PLACEMENT_TRAY_CONFIRMED
 #define PLACEMENT_TRAY_CONFIRMED 1
 #endif
 
 /* Vehicle tray heights are independent software positions. Pickup means
  * taking a block FROM the tray; drop-off means placing a block ON the tray. */
-#define TRAY_PICKUP_LIFT_MM 35
-#define TRAY_DROPOFF_LIFT_MM 32
+#define TRAY_PICKUP_LIFT_MM 31
+#define TRAY_DROPOFF_LIFT_MM 31
 static const PlacementPose placement_tray = {
     1.0f, TRAY_PICKUP_LIFT_MM, 61.8f, PLACEMENT_TRAY_CONFIRMED
 };

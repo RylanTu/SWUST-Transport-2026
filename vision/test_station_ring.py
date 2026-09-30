@@ -5,16 +5,87 @@ import ast
 import os
 import time
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
 from station_ring import (find_station_center, fine_station_crop,
-                          coarse_packet_center, station_coarse_packet)
+                          coarse_packet_center, station_coarse_packet,
+                          station_undistort)
 
 
 class StationRingTests(unittest.TestCase):
+    def test_fine_refines_original_pixels_despite_biased_small_hough(self):
+        image = np.full((1080, 1920, 3), 125, np.uint8)
+        center = (int(955.25 * 16), int(519.625 * 16))
+        for radius in (120, 180):
+            cv2.circle(image, center, radius * 16, (55, 55, 55), 5,
+                       lineType=cv2.LINE_AA, shift=4)
+        biased = np.array([[[960 / 3, 514 / 3, 60]]], np.float32)
+        with patch('station_ring.cv2.HoughCircles', return_value=biased):
+            result = find_station_center(image, fine=True)
+        self.assertGreater(result['refined_candidates'], 0)
+        self.assertAlmostEqual(result['u'], 955.25, delta=0.75)
+        self.assertAlmostEqual(result['v'], 519.625, delta=0.75)
+
+    def test_fine_refines_oblique_concentric_edges(self):
+        image = np.full((1080, 1920, 3), 125, np.uint8)
+        for axes in ((120, 100), (180, 150)):
+            cv2.ellipse(image, (955, 519), axes, 12, 0, 360, (55, 55, 55), 5)
+        biased = np.array([[[960 / 3, 514 / 3, 58]]], np.float32)
+        with patch('station_ring.cv2.HoughCircles', return_value=biased):
+            result = find_station_center(image, fine=True)
+        self.assertGreater(result['refined_candidates'], 0)
+        self.assertAlmostEqual(result['u'], 955, delta=0.75)
+        self.assertAlmostEqual(result['v'], 519, delta=0.75)
+
+    def test_noncollinear_false_triple_is_rejected(self):
+        image = np.full((480, 640, 3), 125, np.uint8)
+        false = np.array([[[113, 100, 48], [320, 145, 48], [523, 100, 48]]], np.float32)
+        with patch('station_ring.cv2.HoughCircles', return_value=false):
+            self.assertIsNone(find_station_center(image))
+
+    def test_coarse_fits_native_sensor_before_returning_working_coordinates(self):
+        image = np.full((2464, 3264, 3), 125, np.uint8)
+        for x in (113, 320, 523):
+            native = (round((x-2+0.5)*3264/636-0.5), round(140.5*2464/480-0.5))
+            for radius in (180, 248, 308):
+                cv2.circle(image, native, radius, (55, 55, 55), 7)
+        biased = np.array([[[114.4, 139, 60], [321.4, 139, 60], [524.4, 139, 60]]], np.float32)
+        with patch('station_ring.cv2.HoughCircles', return_value=biased):
+            result = find_station_center(image)
+        self.assertEqual(result['refined_candidates'], 3)
+        self.assertAlmostEqual(result['u'], 320, delta=0.4)
+        self.assertAlmostEqual(result['v'], 140, delta=0.4)
+
+    def test_undistortion_moves_distorted_point_back_to_calibrated_pixel(self):
+        matrix = np.array([[500., 0, 320], [0, 500., 240], [0, 0, 1]])
+        distortion = np.array([-0.2, 0.04, 0, 0, 0.0])
+        distorted = cv2.projectPoints(np.array([[[0.16, -0.08, 1.]]]),
+                                     np.zeros(3), np.zeros(3), matrix, distortion)[0][0, 0]
+        image = np.zeros((480, 640, 3), np.uint8)
+        cv2.circle(image, tuple(np.round(distorted * 16).astype(int)), 5*16,
+                   (255, 255, 255), -1, shift=4)
+        corrected = station_undistort(image, matrix, distortion)
+        moments = cv2.moments(corrected[:, :, 0])
+        self.assertAlmostEqual(moments['m10']/moments['m00'], 400, delta=0.7)
+        self.assertAlmostEqual(moments['m01']/moments['m00'], 200, delta=0.7)
+
+    def test_native_intrinsics_remove_working_letterbox_padding(self):
+        matrix = np.array([[503., 0, 320], [0, 501., 240], [0, 0, 1]])
+        image = np.zeros((2464, 3264, 3), np.uint8)
+        with patch('station_ring._undistort_key', None), \
+                patch('station_ring._undistort_maps', None), \
+                patch('station_ring.cv2.initUndistortRectifyMap', return_value=(None, None)) as maps, \
+                patch('station_ring.cv2.remap', return_value=image):
+            station_undistort(image, matrix, np.zeros(5))
+            station_undistort(image, matrix, np.zeros(5))
+            self.assertEqual(maps.call_count, 1)
+            native_matrix = maps.call_args.args[0]
+            self.assertAlmostEqual(native_matrix[0, 2], (320-2+0.5)*3264/636-0.5)
+            self.assertAlmostEqual(native_matrix[1, 2], 240.5*2464/480-0.5)
+
     def test_coarse_chooses_middle_of_three_dim_rings(self):
         image = np.full((480, 640, 3), 125, np.uint8)
         for x, y in ((113, 89), (320, 80), (523, 71)):
@@ -55,8 +126,8 @@ class StationRingTests(unittest.TestCase):
     def test_fine_crop_puts_material_target_at_fine_packet_origin(self):
         frame = np.zeros((2464, 3264, 3), np.uint8)
         # The shared (340,140) working pixel maps to this sensor location.
-        sensor_x = round((340 - 2) * 3264 / 636)
-        sensor_y = round(140 * 2464 / 480)
+        sensor_x = round((340 - 2 + 0.5) * 3264 / 636 - 0.5)
+        sensor_y = round(140.5 * 2464 / 480 - 0.5)
         frame[sensor_y, sensor_x] = 255
         crop = fine_station_crop(frame, (340, 140))
         self.assertEqual(crop.shape, (1080, 1920, 3))
@@ -84,7 +155,8 @@ class StationRingTests(unittest.TestCase):
         send = Mock()
         scope = dict(os=os, cv2=cv2, np=np, time=time, cap=capture, cap2=None,
                      prepare_raw_camera=Mock(), open_camera=Mock(),
-                     station_view=lambda frame, fine, target: frame,
+                     station_view=lambda frame, fine, target, calibration: frame,
+                     load_height_vision_config=lambda: {},
                      find_station_center=detector, send_data=send,
                      load_station_target=lambda: (340, 140),
                      coarse_packet_center=coarse_packet_center,
@@ -108,7 +180,8 @@ class StationRingTests(unittest.TestCase):
         send = Mock()
         scope = dict(os=os, cv2=cv2, np=np, time=time, cap=capture, cap2=None,
                      prepare_raw_camera=Mock(), open_camera=Mock(),
-                     station_view=lambda frame, fine, target: frame,
+                     station_view=lambda frame, fine, target, calibration: frame,
+                     load_height_vision_config=lambda: {},
                      find_station_center=detector, send_data=send,
                      load_station_target=lambda: (340, 140),
                      coarse_packet_center=coarse_packet_center,
