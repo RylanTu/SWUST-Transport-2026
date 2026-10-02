@@ -630,6 +630,8 @@ static void hmi_calibration_reply(const CalibrationBridge *s)
     hmi_command("click b47,1");
 }
 
+#include "screen_imu_calibration.h"
+
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 {
     PrestartState state;
@@ -674,6 +676,8 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
+            if (screen_imu_handle(&packet)) continue;
+
             if(packet.kind==4)
             {
                 reply=cal_request(&calibration,&packet);
@@ -688,7 +692,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
                 }
                 else if(reply==2 || reply==3) hmi_calibration_reply(&calibration);
             }
-            else if(!calibration.active)
+            else if(!calibration.active && !screen_imu_hold)
             {
                 calibration.request.kind=0; /* route edit acknowledges leaving calibration */
                 reply=prestart_receive(&state,&packet);
@@ -697,12 +701,12 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             heartbeat=0;
         }
         if(state.started) break;
-        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && swith_out()==0);
+        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
             if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
-            else if(!calibration.active) hmi_prestart_reply(&state);
+            else if(!calibration.active && !screen_imu_hold) hmi_prestart_reply(&state);
             heartbeat=0;
         }
 #if !BASIC_MOTION_ONLY

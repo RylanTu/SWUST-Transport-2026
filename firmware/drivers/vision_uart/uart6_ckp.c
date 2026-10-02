@@ -156,6 +156,9 @@ void HMI_ProcessRxByte(uint8_t data)
     if (hmi_rx_window[0] == HMI_CONFIG_HEAD && hmi_rx_window[1] == HMI_CONFIG_VERSION &&
         (hmi_rx_window[7] == 1 || hmi_rx_window[7] == 2) &&
         ((hmi_rx_window[2] <= 3 && hmi_rx_window[10] <= 31 && hmi_rx_window[11] == 0) ||
+         (hmi_rx_window[2] == 6 && hmi_rx_window[5] >= 1 && hmi_rx_window[5] <= 2 &&
+          hmi_rx_window[6] == 0 && hmi_rx_window[8] == 0 && hmi_rx_window[9] == 0 &&
+          hmi_rx_window[10] == 0 && hmi_rx_window[11] == 0) ||
          (hmi_rx_window[2] == 4 && hmi_rx_window[5] >= 1 && hmi_rx_window[5] <= 9 &&
           hmi_rx_window[6] == 0 && hmi_rx_window[8] <= 6 && hmi_rx_window[9] == 0 &&
           hmi_rx_window[10] == 0 && hmi_rx_window[11] == 0)) &&
