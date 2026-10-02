@@ -1,0 +1,28 @@
+{
+  "time": "2026-09-30 09:44:52",
+  "frame_id": "e5bab86f9681ed1c6eccd55b",
+  "label": "圆心偏移过大",
+  "color": null,
+  "selected": null,
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 2,
+  "candidates": [
+    {
+      "u": 326.7378881075681,
+      "v": 319.6563957426188,
+      "r": 47.099998474121094,
+      "color": "1",
+      "quality": 0.8472222222222222
+    },
+    {
+      "u": 573.5,
+      "v": 41.5,
+      "r": 18.799999237060547,
+      "color": "5",
+      "quality": 0.4583333333333333
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}

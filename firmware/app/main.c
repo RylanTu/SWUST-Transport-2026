@@ -147,6 +147,7 @@ static void robot_init_2026(void);
 static uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t timeout_ms);
 static uint8_t parse_task_plan(TaskPlan *plan);
 static void hmi_set_text(const char *component, const char *text);
+static void hmi_command(const char *command);
 static void hmi_show_route_config(const RouteConfig *config);
 static void hmi_show_task(const TaskPlan *plan);
 static void hmi_show_stats(const MatchStats *stats, const char *stage);
@@ -241,18 +242,37 @@ static void hmi_show_route_config(const RouteConfig *config)
 
 static void hmi_show_task(const TaskPlan *plan)
 {
+	char group[4];
+	uint8_t i;
 	hmi_set_text("t0", plan->raw_code);
+	hmi_set_text("t35", plan->raw_code);
+	for (i = 0; i < 4; ++i)
+	{
+		/* Four large three-digit groups on the new 4.8-inch task page. */
+		memcpy(group, plan->raw_code + i * 4, 3);
+		group[3] = '\0';
+		snprintf(tjcstr, sizeof(tjcstr), "t%u", (unsigned int)(31 + i));
+		hmi_set_text(tjcstr, group);
+	}
+	hmi_command("click b39,1"); /* Keep all four large code groups on screen during the run. */
 }
 
 static void hmi_show_stats(const MatchStats *stats, const char *stage)
 {
+	unsigned int place_total = (unsigned int)stats->rough_place_ok +
+		(unsigned int)stats->temp_flat_ok + (unsigned int)stats->stack_ok;
 	if (stage != 0) hmi_set_text("t1", stage);
+	if (stage != 0) hmi_set_text("t42", stage);
 	snprintf(tjcstr, sizeof(tjcstr), "G%u R%u F%u S%u",
 		(unsigned int)stats->grasp_ok,
 		(unsigned int)stats->rough_place_ok,
 		(unsigned int)stats->temp_flat_ok,
 		(unsigned int)stats->stack_ok);
 	hmi_set_text("t2", tjcstr);
+	snprintf(tjcstr, sizeof(tjcstr), "%u", (unsigned int)stats->grasp_ok);
+	hmi_set_text("t40", tjcstr);
+	snprintf(tjcstr, sizeof(tjcstr), "%u", place_total);
+	hmi_set_text("t41", tjcstr);
 }
 
 static void hmi_show_vision_state(const char *state)
@@ -719,6 +739,8 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             {
                 vision_online = 1;
                 if(!calibration.active) hmi_set_text("t2", "CAM READY");
+                hmi_command("tsw b38,1");
+                hmi_command("b38.txt=\"重启\"");
                 vision_heartbeat = 0;
             }
 		}
@@ -1723,7 +1745,7 @@ static uint8_t raw_defer_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
 #include "raw_height_grasp.h"
 static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
-	return raw_height_collect(batch, plan, stats);
+    return raw_height_collect(batch,plan,stats);
 
 }
 
@@ -2053,6 +2075,7 @@ int main(void)
 	}
 
 	navigate_temp_to_start(&route_config);
+	hmi_command("click b36,1"); /* Show the end-of-run task and counters. */
 	safe_stop(&match_stats, "FINISHED");
 #endif
 #endif
@@ -2543,7 +2566,7 @@ static const PlacementPose *placement_slots(uint8_t stage)
 static uint8_t placement_pose_ready(const PlacementPose *pose)
 {
 	return pose && pose->confirmed == 1 &&
-	       pose->push_mm >= 1.0f && pose->push_mm <= 250.0f &&
+	       pose->push_mm >= 1.0f && pose->push_mm <= 190.0f &&
 	       pose->lift_mm >= 0 && pose->lift_mm <= 135 &&
 	       pose->yaw_command_deg >= 7.9f && pose->yaw_command_deg <= 367.9f &&
 	       pose->push_mm == pose->push_mm &&
@@ -2584,13 +2607,21 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
     arm_retract_pose_to_yaw(placement_tray.push_mm,ARM_YAW_START_LIFT_MM,
                             placement_tray.yaw_command_deg,pose->yaw_command_deg,
                             ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-	arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
-	                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+	if (stage == PLACE_STAGE_TEMP_STACK)
+		arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
+		                        ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+	else
+		arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
+		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	set_zhuashou_kai();
 	/* Release interpolation is complete; retract immediately. */
-    arm_retract_pose_to_yaw(pose->push_mm,pose->lift_mm,
-                            pose->yaw_command_deg,next_yaw,
-                            ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    if (stage == PLACE_STAGE_TEMP_STACK)
+        arm_stack_retract_pose(pose->push_mm,pose->yaw_command_deg,next_yaw,
+                               ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    else
+        arm_retract_pose_to_yaw(pose->push_mm,pose->lift_mm,
+                                pose->yaw_command_deg,next_yaw,
+                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 }
 
 void fangzhi(uint8_t task) { place_slot(task,PLACE_STAGE_ROUGH,placement_tray.yaw_command_deg,0); }

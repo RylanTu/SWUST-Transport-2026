@@ -1,0 +1,49 @@
+{
+  "time": "2026-09-30 09:26:04",
+  "frame_id": "2dbf7c3f5617f7ed8ea7b087",
+  "label": "漂移过大",
+  "color": "1",
+  "selected": {
+    "u": 313.0,
+    "v": 273.0
+  },
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": [
+    [
+      [
+        0,
+        80,
+        50
+      ],
+      [
+        10,
+        255,
+        255
+      ]
+    ],
+    [
+      [
+        140,
+        25,
+        25
+      ],
+      [
+        180,
+        255,
+        255
+      ]
+    ]
+  ],
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "u": 321.7743812850679,
+      "v": 262.42907554947385,
+      "r": 47.0,
+      "color": "1",
+      "quality": 0.9444444444444444
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": true
+}

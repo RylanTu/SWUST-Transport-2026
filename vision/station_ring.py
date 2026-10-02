@@ -60,8 +60,17 @@ def station_undistort(frame, matrix, distortion):
 
 
 def refine_ring_center(frame, circle):
-    """Fit concentric edges in a native-resolution ROI, retaining Hough on
-    partial or ambiguous contours. Ellipses accommodate moderate obliquity.
+    """Keep clean native edges; retry textured laminate with scaled blur."""
+    fitted,accepted=_refine_ring_center(frame,circle)
+    if not accepted and circle[2]>90:
+        return _refine_ring_center(frame,circle,smooth_texture=True)
+    return fitted,accepted
+
+
+def _refine_ring_center(frame, circle, smooth_texture=False):
+    """Fit exposed concentric ground edges in a native-resolution ROI.
+    A single disc outline is insufficient evidence of a printed ground ring.
+    Ellipses accommodate moderate obliquity and partial occlusion.
     This estimates the image centre; it does not replace a ground-plane map.
     """
     u, v, radius = circle
@@ -70,10 +79,50 @@ def refine_ring_center(frame, circle):
     left, top = max(0, int(u) - margin), max(0, int(v) - margin)
     right, bottom = min(width, int(u) + margin + 1), min(height, int(v) + margin + 1)
     gray = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0.7), 20, 70)
-    contours = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[-2]
+    # Native captures show the laminate's fine weave, which splits printed
+    # rings into many short contours. A fixed three-pixel blur suppressed it
+    # only in the 640 view. Scale smoothing with ring size without resizing
+    # the pixels used for the ellipse fit; retain the low-resolution path.
+    sigma=max(.7,radius/60*.5) if smooth_texture else .7
+    kernel=max(3,int(math.ceil(6*sigma))|1) if smooth_texture else 3
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (kernel, kernel), sigma), 20, 70)
+    if not smooth_texture and radius>90 and np.count_nonzero(edges)>edges.size*.04:
+        # Dense laminate texture is identifiable before constructing thousands
+        # of short contours. Suppress it early to keep serial replies timely.
+        sigma=max(.7,radius/60)
+        kernel=max(3,int(math.ceil(6*sigma))|1)
+        edges=cv2.Canny(cv2.GaussianBlur(gray,(kernel,kernel),sigma),10,35)
+    contours = list(cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[-2])
+    intact_contour_count = len(contours)
+    # Occluded arcs become closed Canny contours with artificial end caps.
+    # Separate radial bands so those caps do not pull the ellipse centre.
+    ey, ex = np.nonzero(edges)
+    distances = np.hypot(ex-(u-left), ey-(v-top))
+    valid = (distances >= radius*0.45) & (distances <= radius*1.6)
+    bins = np.bincount(np.round(distances[valid]).astype(int),
+                       minlength=int(radius*1.6)+3).astype(float)
+    smooth = np.convolve(bins, np.ones(3)/3, mode='same')
+    peaks = [i for i in range(1, len(smooth)-1)
+             if smooth[i] >= smooth[i-1] and smooth[i] > smooth[i+1] and smooth[i] > 5]
+    selected_peaks = []
+    for peak in sorted(peaks, key=lambda i: smooth[i], reverse=True):
+        if any(abs(peak-other) < max(3, radius*0.04) for other in selected_peaks):
+            continue
+        selected_peaks.append(peak)
+        band = valid & (np.abs(distances-peak) <= max(2, radius*0.025))
+        if np.count_nonzero(band) >= 40:
+            contours.append(np.column_stack((ex[band], ey[band])).astype(np.float32)[:, None, :])
+        if len(selected_peaks) == 8:
+            break
     fits = []
-    for contour in contours:
+    for index, contour in enumerate(contours):
+        # Prefer intact contours for oblique rings. Circular radial bands are
+        # only an occlusion fallback, not an override for good ellipse fits.
+        if index == intact_contour_count and any(
+                math.hypot(a[0]-b[0], a[1]-b[1]) <= max(2, radius*0.025)
+                and abs(a[3]-b[3]) >= max(4, radius*0.12)
+                for a, b in combinations(fits, 2)):
+            break
         if len(contour) < 40:
             continue
         (cx, cy), (ew, eh), angle = cv2.fitEllipse(contour)
@@ -90,7 +139,7 @@ def refine_ring_center(frame, circle):
         y = (-points[:, 0] * math.sin(theta) + points[:, 1] * math.cos(theta)) / (eh / 2)
         sectors = (np.floor((np.arctan2(y, x) + np.pi) * 16 / (2 * np.pi)).astype(int) % 16)
         residual = float(np.sqrt(np.mean((np.hypot(x, y) - 1) ** 2)) * fitted_radius)
-        if len(np.unique(sectors)) < 12 or residual > max(1.5, radius * 0.012):
+        if len(np.unique(sectors)) < 10 or residual > max(1.5, radius * 0.012):
             continue
         fits.append((cx + left, cy + top, len(contour), fitted_radius))
     if len(fits) < 2:
@@ -98,10 +147,18 @@ def refine_ring_center(frame, circle):
     fits = np.asarray(fits)
     tolerance = max(2, radius * 0.025)
     clusters = [np.hypot(fits[:, 0] - x, fits[:, 1] - y) <= tolerance for x, y in fits[:, :2]]
-    chosen = max(clusters, key=lambda mask: float(fits[mask, 2].sum()))
-    if np.count_nonzero(chosen) < 2:
+    # Canny produces two contours even around a single material top. Require
+    # separated concentric radii, not just two contours of the same outline.
+    clusters = [mask for mask in clusters if np.count_nonzero(mask) >= 2
+                and np.ptp(fits[mask, 3]) >= max(4, radius * 0.12)]
+    if not clusters:
         return circle, False
-    center = np.average(fits[chosen, :2], axis=0, weights=fits[chosen, 2])
+    chosen = max(clusters, key=lambda mask: (float(fits[mask, 3].max()),
+                                           float(fits[mask, 2].sum())))
+    # Inner outlines may belong to a raised block. Use the exposed outer
+    # edges for the actual centre, after validating the concentric family.
+    outer = chosen & (fits[:, 3] >= fits[chosen, 3].max() * 0.85)
+    center = np.average(fits[outer, :2], axis=0, weights=fits[outer, 2])
     return (float(center[0]), float(center[1]), radius), True
 
 
@@ -134,8 +191,10 @@ def fine_station_crop(frame, target=DEFAULT_TARGET):
 
 def coarse_packet_center(center, target=DEFAULT_TARGET):
     """Encode an actual circle centre for the unchanged STM32 coarse origin."""
-    u = round(center[0] + LEGACY_COARSE_TARGET[0] - target[0])
-    v = round(center[1] + LEGACY_COARSE_TARGET[1] - target[1])
+    # Older Jetson NumPy returns numpy.float64 from round(np.float64).
+    # Explicit integer conversion keeps each protocol field exactly 4 digits.
+    u = int(round(float(center[0]) + LEGACY_COARSE_TARGET[0] - target[0]))
+    v = int(round(float(center[1]) + LEGACY_COARSE_TARGET[1] - target[1]))
     if not (0 <= u <= 9999 and 0 <= v <= 9999):
         raise ValueError('station packet coordinate')
     return u, v
@@ -170,13 +229,17 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None)
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gray = cv2.GaussianBlur(gray, (9, 9), 2)
     def detect(image, offset=(0, 0)):
-        found = cv2.HoughCircles(image, cv2.HOUGH_GRADIENT, dp=1.4,
-                                 minDist=100, param1=90, param2=34,
-                                 minRadius=28, maxRadius=68)
-        if found is None:
-            return []
-        return [(float(x) + offset[0], float(y) + offset[1], float(r))
-                for x, y, r in found[0][:16]]
+        candidates = []
+        # Search large outer rings separately: a strong material top must not
+        # suppress the ground ring through Hough's minimum-centre distance.
+        for minimum, maximum in ((45, 80), (28, 68)):
+            found = cv2.HoughCircles(image, cv2.HOUGH_GRADIENT, dp=1.4,
+                                     minDist=100, param1=90, param2=34,
+                                     minRadius=minimum, maxRadius=maximum)
+            if found is not None:
+                candidates.extend((float(x)+offset[0], float(y)+offset[1], float(r))
+                                  for x, y, r in found[0][:16])
+        return candidates
     circles = []
     if fine and previous is not None:
         x, y = (previous[0]+0.5)/sx-0.5, (previous[1]+0.5)/sy-0.5
@@ -193,9 +256,22 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None)
     for x, y, r in circles:
         native = ((x-pad+0.5)*sx-0.5, (y+0.5)*sy-0.5, r*(sx+sy)/2)
         fitted, accepted = refine_ring_center(frame, native)
-        refined_count += int(accepted)
-        refined.append(((fitted[0]+0.5)/sx-0.5+pad, (fitted[1]+0.5)/sy-0.5, r))
+        if not accepted:
+            continue
+        # The two searches can find the same concentric family. Keep its
+        # outer-radius candidate without manufacturing a three-ring line.
+        point = ((fitted[0]+0.5)/sx-0.5+pad, (fitted[1]+0.5)/sy-0.5, r)
+        duplicate = next((i for i, row in enumerate(refined)
+                          if math.hypot(point[0]-row[0], point[1]-row[1]) < 20), None)
+        if duplicate is not None:
+            if r > refined[duplicate][2]:
+                refined[duplicate] = point
+            continue
+        refined_count += 1
+        refined.append(point)
     circles = sorted(refined, key=lambda row: row[0])
+    if not circles:
+        return None
     if fine:
         near = [circle for circle in circles
                 if abs(circle[0]-target[0]) <= 100 and abs(circle[1]-target[1]) <= 100]
@@ -249,4 +325,4 @@ def station_coarse_packet(center, target=DEFAULT_TARGET):
     tenths = round(abs(angle) * 10)
     if tenths > 9999:
         raise ValueError('station line angle')
-    return f'{u:04}{v:04}2A{"-" if angle < 0 else "+"}{tenths:04}'
+    return f'{u:04d}{v:04d}2A{"-" if angle < 0 else "+"}{tenths:04d}'

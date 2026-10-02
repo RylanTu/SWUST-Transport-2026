@@ -46,5 +46,5 @@
 /* Second raw visit only (temp -> raw): shorten the last longitudinal road
  * segment by this many mm. Lateral travel and first raw visit stay unchanged.
  * Applied before the existing raw-arrival extra above; 0 disables shortening. */
-#define NAV_TEMP_TO_RAW_SHORTEN_MM 0.0f
+#define NAV_TEMP_TO_RAW_SHORTEN_MM 30.0f
 #endif

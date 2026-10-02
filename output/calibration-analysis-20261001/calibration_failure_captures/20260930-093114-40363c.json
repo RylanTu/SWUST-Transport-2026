@@ -1,0 +1,35 @@
+{
+  "time": "2026-09-30 09:31:14",
+  "frame_id": "f6a6a0fb38ff4c786e3f8a6d",
+  "label": "没有识别到圆心",
+  "color": null,
+  "selected": null,
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 3,
+  "candidates": [
+    {
+      "u": 421.9499040098414,
+      "v": 73.16184489369759,
+      "r": 47.400001525878906,
+      "color": "1",
+      "quality": 0.7222222222222222
+    },
+    {
+      "u": 575.5,
+      "v": 42.5,
+      "r": 40.5,
+      "color": "5",
+      "quality": 0.4583333333333333
+    },
+    {
+      "u": 144.5,
+      "v": 65.5,
+      "r": 25.399999618530273,
+      "color": "5",
+      "quality": 0.3611111111111111
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}

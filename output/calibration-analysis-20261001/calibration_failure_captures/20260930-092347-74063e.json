@@ -1,0 +1,21 @@
+{
+  "time": "2026-09-30 09:23:47",
+  "frame_id": "00d0badf231bbe9bd95faceb",
+  "label": "精细标定未识别",
+  "color": null,
+  "selected": null,
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "u": 140.08011580543948,
+      "v": 49.54844900740589,
+      "r": 30.799999237060547,
+      "color": "1",
+      "quality": 0.6111111111111112
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}

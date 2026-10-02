@@ -39,8 +39,8 @@ typedef struct {
 
 /* Vehicle tray heights are independent software positions. Pickup means
  * taking a block FROM the tray; drop-off means placing a block ON the tray. */
-#define TRAY_PICKUP_LIFT_MM 31
-#define TRAY_DROPOFF_LIFT_MM 31
+#define TRAY_PICKUP_LIFT_MM 28
+#define TRAY_DROPOFF_LIFT_MM 23
 static const PlacementPose placement_tray = {
     1.0f, TRAY_PICKUP_LIFT_MM, 61.8f, PLACEMENT_TRAY_CONFIRMED
 };
@@ -48,16 +48,21 @@ static const PlacementPose placement_tray = {
 /* Slots 1, 2, 3 in physical order. Their old 150/180/210 degree physical
  * yaw references are shifted +2 degrees to 152/182/212. */
 static const PlacementPose placement_rough_flat[3] = {
-    {114.0f, 127, 141.0f, 1}, {45.0f, 127, 187.0f, 1}, {109.0f, 127, 236.0f, 1}
+    {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}
 };
 static const PlacementPose placement_rough_pickup[3] = {
-    {114.0f, 127, 141.0f, 1}, {45.0f, 127, 187.0f, 1}, {109.0f, 127, 236.0f, 1}
+    {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}
 };
 static const PlacementPose placement_temp_flat[3] = {
-    {114.0f, 127, 141.0f, 1}, {45.0f, 127, 187.0f, 1}, {109.0f, 127, 236.0f, 1}
+    {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}
 };
+/* A 60 mm lower block raises the release plane by 60 mm. Lift software
+ * coordinates increase downward: 127 mm flat becomes 67 mm stacked. */
+#define PLACEMENT_BLOCK_STACK_HEIGHT_MM 60
 static const PlacementPose placement_temp_stack[3] = {
-    {114.0f, 127, 141.0f, 1}, {45.0f, 127, 187.0f, 1}, {109.0f, 127, 236.0f, 1}
+    {111.5f, 115 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 141.9f, 1},
+    {47.0f, 115 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 189.9f, 1},
+    {113.5f, 115 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 236.9f, 1}
 };
 
 #endif

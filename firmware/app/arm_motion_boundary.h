@@ -78,4 +78,21 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
 #endif
 }
 
+/* First-layer blocks occupy the approach corridor. Extend with the lift
+ * fully raised, then lower vertically onto the matching lower block. */
+static void arm_stack_approach_pose(float push, int lift, float yaw,
+                                    uint16_t push_speed, uint16_t lift_speed)
+{
+    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
+    move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+}
+
+/* After release, lift the open claw above the stack before moving inward. */
+static void arm_stack_retract_pose(float push, float yaw, float next_yaw,
+                                   uint16_t push_speed, uint16_t lift_speed)
+{
+    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
+    arm_retract_pose_to_yaw(push,0,yaw,next_yaw,push_speed,lift_speed);
+}
+
 #endif

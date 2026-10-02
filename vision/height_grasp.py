@@ -1,7 +1,12 @@
 """Fixed-camera ray/parallel-plane mapping and polar slide inverse kinematics."""
 import math
+from decimal import Decimal
+from functools import lru_cache
 import cv2
 import numpy as np
+
+# Absolute slide position in mm, shared by vision and calibration commands.
+PUSH_MAX_MM = 190
 
 
 def polar_inverse(x_mm, y_mm, geometry):
@@ -78,7 +83,52 @@ def arm_xy_at_pose(config, push_mm, yaw_deg):
             config['pivot_y_mm']+radius*math.cos(angle))
 
 
+@lru_cache(maxsize=16)
+def _fine_affine(rows):
+    """Fit position residuals only; tuple key refits automatically on edits.
+
+    No lift values or colour-centre offsets enter this fit. A first-order
+    model avoids the edge overshoot seen with quadratic fits on real trials.
+    Sparse or nearly collinear samples retain the original local correction.
+    """
+    if len(rows)<12: return None
+    values=np.asarray(rows,dtype=float)
+    design=np.column_stack((np.ones(len(rows)),values[:,:2]/200.0))
+    if np.linalg.matrix_rank(design)<3 or np.linalg.cond(design)>30: return None
+    # Jetson's bundled NumPy rejects None in this LAPACK call. The explicit
+    # cutoff matches modern NumPy's default and also works on the old runtime.
+    cutoff=np.finfo(design.dtype).eps*max(design.shape)
+    return np.linalg.lstsq(design,values[:,2:],rcond=cutoff)[0]
+
+
 def fine_offset(config, x_mm, y_mm, height_mm):
+    """Blend global position trend with local trials; keep exact taught points.
+
+    Only trials within 5 mm of the observation plane inform the global fit.
+    The 50/50 affine/local blend was checked by leaving out individual points
+    and entire image columns. Existing geometric motor limits still apply.
+    """
+    local=np.asarray(_local_fine_offset(config,x_mm,y_mm,height_mm))
+    same_height=[r for r in config.get('fine_grasp_samples',[])
+                 if abs(height_mm-r['height_mm'])<=5]
+    if any(math.hypot(x_mm-r['predicted_x_mm'],y_mm-r['predicted_y_mm'])<1e-6
+           and abs(height_mm-r['height_mm'])<1e-6 for r in same_height):
+        return tuple(local)
+    rows=tuple((float(r['predicted_x_mm']),float(r['predicted_y_mm']),
+                float(r['actual_x_mm']-r['predicted_x_mm']),
+                float(r['actual_y_mm']-r['predicted_y_mm'])) for r in same_height)
+    model=_fine_affine(rows)
+    if model is None: return tuple(local)
+    trend=np.asarray([1,x_mm/200.0,y_mm/200.0])@model
+    # Do not trust a divergent affine extrapolation more than the original
+    # measured residual envelope. This bounds compensation, not image access.
+    bound=max(math.hypot(row[2],row[3]) for row in rows)
+    norm=np.linalg.norm(trend)
+    if norm>bound: trend*=bound/norm
+    return tuple(.5*trend+.5*local)
+
+
+def _local_fine_offset(config, x_mm, y_mm, height_mm):
     """在密集实测区域内插值残差；边界外 100 mm 逐渐回到基础模型。"""
     samples=config.get('fine_grasp_samples',[])
     nearby=[]
@@ -114,7 +164,7 @@ def compensated_pose(config, u, v, height_mm, input_undistorted=False):
     if not dx and not dy: return dict(base,correction_x_mm=0.0,correction_y_mm=0.0)
     x,y=base['x_mm']+dx,base['y_mm']+dy
     polar=polar_inverse(x,y,config)
-    if not config['push_min_mm']<=polar['push_mm']<=config['push_max_mm'] or not config['yaw_min_deg']<=polar['yaw_deg']<=config['yaw_max_deg']:
+    if not config['push_min_mm']<=polar['push_mm']<=min(config['push_max_mm'], PUSH_MAX_MM) or not config['yaw_min_deg']<=polar['yaw_deg']<=config['yaw_max_deg']:
         raise ValueError('精细补偿后目标超出机械臂范围')
     return dict(base,x_mm=x,y_mm=y,**polar,correction_x_mm=dx,correction_y_mm=dy)
 
@@ -130,21 +180,21 @@ def pixel_for_body_xy_at_reference(config, x_mm, y_mm):
 
 
 def fine_grid_plan(config, height_mm, input_undistorted=False):
-    """10×8 画面格：全画面映射或旧凸包映射内机械可达的格子可试夹。"""
+    """5×8 full-frame grid; each reachable point can be recorded by test grasp."""
     height_mm=target_height_mm(config,height=height_mm)
     samples=[r for r in config.get('fine_grasp_samples',[])
              if abs(r['height_mm']-height_mm)<=5]
-    occupied={(min(9,int(r['u']//64)),min(7,int(r['v']//60))) for r in samples}
+    occupied={(min(4,int(r['u']//128)),min(7,int(r['v']//60))) for r in samples}
     rows=[]
     for row in range(8):
-        for col in range(10):
-            u=32+64*col;v=30+60*row
+        for col in range(5):
+            u=64+128*col;v=30+60*row
             try:
                 solve(config,u,v,height_mm,input_undistorted=input_undistorted)
                 reachable=True;reason=''
             except ValueError as exc:
                 reachable=False;reason=str(exc)
-            rows.append(dict(index=row*10+col+1,u=u,v=v,reachable=reachable,
+            rows.append(dict(index=row*5+col+1,u=u,v=v,reachable=reachable,
                              sampled=reachable and (col,row) in occupied,reason=reason))
     available=[r for r in rows if r['reachable']]
     pending=[r for r in available if not r['sampled']]
@@ -156,7 +206,7 @@ def fine_grid_plan(config, height_mm, input_undistorted=False):
         else:
             suggested=min(pending,key=lambda r:(r['u']-320)**2+(r['v']-240)**2)
     else: suggested=None
-    return dict(height_mm=height_mm,total=80,reachable=len(available),
+    return dict(height_mm=height_mm,total=40,reachable=len(available),
                 sampled=sum(r['sampled'] for r in available),
                 sample_count=len(config.get('fine_grasp_samples',[])),
                 suggested=suggested['index'] if suggested else None,points=rows)
@@ -210,6 +260,7 @@ def calibrate(data):
         if str(color) not in ('1','2','3','4','5','6'):
             raise ValueError('目标高度颜色编号无效')
         target_height_mm(c, color, height)
+    c['push_max_mm'] = min(c['push_max_mm'], PUSH_MAX_MM)
     if not c['push_min_mm'] < c['push_max_mm'] or not c['yaw_min_deg'] < c['yaw_max_deg']:
         raise ValueError('机械范围的最小值必须小于最大值')
     h=cv2.getPerspectiveTransform(pixels.astype(np.float32), corners.astype(np.float32))
@@ -253,8 +304,8 @@ def solve(c, u, v, height=None, input_undistorted=False):
     push=polar['push_mm'];yaw=polar['yaw_deg']
     lift=c['grasp_lift_mm'] if 'grasp_lift_mm' in c else (c['lift_zero_height_mm']-z)*c['lift_per_mm']
     violations=[]
-    if not c['push_min_mm']<=push<=c['push_max_mm']:
-        violations.append('推出%.1f不在[%s,%s]'%(push,c['push_min_mm'],c['push_max_mm']))
+    if not c['push_min_mm']<=push<=min(c['push_max_mm'], PUSH_MAX_MM):
+        violations.append('推出%.1f不在[%s,%s]'%(push,c['push_min_mm'],min(c['push_max_mm'], PUSH_MAX_MM)))
     if not c['yaw_min_deg']<=yaw<=c['yaw_max_deg']:
         violations.append('机械臂角度%.1f不在[%s,%s]'%(yaw,c['yaw_min_deg'],c['yaw_max_deg']))
     if not 0<=lift<=135:
@@ -264,18 +315,28 @@ def solve(c, u, v, height=None, input_undistorted=False):
     return dict(x_mm=float(xy[0]),y_mm=float(xy[1]),**polar,lift_mm=lift)
 
 
+def _c_float_literal(value):
+    # Keep the former 10 significant digits, but export ordinary decimal numbers.
+    text = format(Decimal('%.9e' % float(value)), 'f')
+    if '.' in text:
+        text = text.rstrip('0').rstrip('.')
+    if '.' not in text:
+        text += '.0'
+    return text + 'f'
+
+
 def header(c):
     c=calibrate(c)
     rows=['#ifndef RAW_HEIGHT_CONFIG_H','#define RAW_HEIGHT_CONFIG_H',
           '#define RAW_HEIGHT_CALIBRATED 1',
-          'static const float raw_ground_h[9] = {'+','.join('%.9ef'%x for x in np.asarray(c['ground_h']).flat)+'};']
+          'static const float raw_ground_h[9] = {'+','.join(_c_float_literal(x) for x in np.asarray(c['ground_h']).flat)+'};']
     if c.get('full_frame_fit'):
         rows.append('#define RAW_FULL_FRAME_FIT 1')
     for key in ('camera_x_mm','camera_y_mm','camera_height_mm','target_height_mm','pivot_x_mm','pivot_y_mm','reach_offset_mm','reach_per_push','yaw_center_deg','yaw_sign','lift_zero_height_mm','lift_per_mm','grasp_lift_mm','push_min_mm','push_max_mm','yaw_min_deg','yaw_max_deg'):
         if key not in c: continue
-        rows.append('#define RH_%s %.9ef'%(key.upper(),c[key]))
-    rows.append('static const float raw_corner_uv[8] = {'+','.join('%.9ef'%x for x in np.asarray(c['corners_uv']).flat)+'};')
+        rows.append('#define RH_%s %s'%(key.upper(),_c_float_literal(c[key])))
+    rows.append('static const float raw_corner_uv[8] = {'+','.join(_c_float_literal(x) for x in np.asarray(c['corners_uv']).flat)+'};')
     hull=np.asarray(c.get('sampled_pixel_hull',c['corners_uv']),dtype=float)
     rows.append('#define RAW_SAMPLED_HULL_POINTS %d'%len(hull))
-    rows.append('static const float raw_sampled_hull_uv[%d] = {'%(2*len(hull))+','.join('%.9ef'%x for x in hull.flat)+'};')
+    rows.append('static const float raw_sampled_hull_uv[%d] = {'%(2*len(hull))+','.join(_c_float_literal(x) for x in hull.flat)+'};')
     return '\n'.join(rows+['#endif',''])

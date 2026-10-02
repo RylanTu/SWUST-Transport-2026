@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 import numpy as np
 from height_grasp import (calibrate, solve, header, target_height_mm, pixel_at_reference_height,
@@ -30,6 +31,32 @@ def fixture():
 
 
 class HeightGraspTests(unittest.TestCase):
+    def test_affine_fit_supports_jetson_numpy_without_none_rcond(self):
+        from height_grasp import _fine_affine
+        rows=tuple((x,y,2+.01*x,-3+.02*y)
+                   for x in (-60,-20,20,60) for y in (100,140,180))
+        original=np.linalg.lstsq
+        def old_numpy(a,b,rcond):
+            if rcond is None:raise TypeError('must be real number, not NoneType')
+            self.assertGreater(rcond,0)
+            return original(a,b,rcond=rcond)
+        _fine_affine.cache_clear()
+        try:
+            with mock.patch.object(np.linalg,'lstsq',side_effect=old_numpy) as call:
+                model=_fine_affine(rows)
+                np.testing.assert_allclose(np.array([1,0,140/200])@model,[2,-.2],atol=1e-10)
+                self.assertEqual(call.call_count,1)
+        finally:_fine_affine.cache_clear()
+
+    def test_legacy_250_limit_is_capped_at_190_in_mapping_and_export(self):
+        data=fixture()
+        data.update(push_max_mm=250,reach_offset_mm=0,yaw_min_deg=0,yaw_max_deg=360)
+        c=calibrate(data)
+        self.assertEqual(c['push_max_mm'],190)
+        solve(c,319.5,((189-100)/200)*479,height=0)
+        with self.assertRaisesRegex(ValueError,'190'):
+            solve(c,319.5,((191-100)/200)*479,height=0)
+        self.assertIn('RH_PUSH_MAX_MM 1.900000000e+02f',header(c))
     def test_raw_flow_waits_and_does_not_move_chassis(self):
         root=Path(__file__).resolve().parents[1]
         source=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
@@ -84,13 +111,32 @@ class HeightGraspTests(unittest.TestCase):
         self.assertAlmostEqual(mcu['y_mm'],actual_y,places=5)
         self.assertEqual(fine_offset(c,base['x_mm']+200,base['y_mm'],120),(0,0))
 
-    def test_fine_grid_plans_80_cells_but_only_marks_reachable_cells(self):
+    def test_dense_position_fit_ignores_lift_and_refits_on_sample_edit(self):
+        rows=[dict(predicted_x_mm=x,predicted_y_mm=y,actual_x_mm=x+4,
+                   actual_y_mm=y-6,height_mm=140,lift_mm=25)
+              for x in (-60,-20,20,60) for y in (100,160,220)]
+        c={'fine_grasp_samples':rows}
+        before=fine_offset(c,0,155,140)
+        self.assertAlmostEqual(before[0],4)
+        self.assertAlmostEqual(before[1],-6)
+        for r in rows:r['lift_mm']=45
+        self.assertEqual(before,fine_offset(c,0,155,140))
+        for r in rows:r['actual_y_mm']-=2
+        self.assertAlmostEqual(fine_offset(c,0,155,140)[1],-8)
+        # A different observation plane cannot inherit this global trend.
+        self.assertEqual(fine_offset(c,0,155,250),(0,0))
+        # Exact taught positions keep the confirmed pose.
+        self.assertEqual(fine_offset(c,-60,100,140),(4,-8))
+        far=fine_offset(c,1000,1000,140)
+        self.assertLessEqual(np.linalg.norm(far),np.hypot(4,8))
+
+    def test_fine_grid_plans_40_points_but_only_marks_reachable_points(self):
         c=calibrate(fixture());c['pixel_input']='undistorted'
         plan=fine_grid_plan(c,120,input_undistorted=True)
-        self.assertEqual(len(plan['points']),80)
-        self.assertEqual(plan['total'],80)
+        self.assertEqual(len(plan['points']),40)
+        self.assertEqual(plan['total'],40)
         self.assertGreater(plan['reachable'],0)
-        self.assertLess(plan['reachable'],80)
+        self.assertLess(plan['reachable'],40)
         point=plan['points'][plan['suggested']-1]
         c['fine_grasp_samples']=[dict(u=point['u'],v=point['v'],height_mm=120,
                                       predicted_x_mm=0,predicted_y_mm=0,

@@ -7,7 +7,7 @@ import threading
 import cv2
 import numpy as np
 from plane_calibration import fit, project
-from height_grasp import calibrate as calibrate_height, solve as solve_height, polar_inverse
+from height_grasp import calibrate as calibrate_height, solve as solve_height, polar_inverse, PUSH_MAX_MM
 from fiducial_calibration import (board_correspondences, calibrate_camera as calibrate_fiducial_camera,
                                   estimate_ground, fit_arm_xy, fit_lift)
 
@@ -296,7 +296,7 @@ class Workflow:
                         camera_height_mm=number(camera_height_mm,1),
                         target_height_mm=number(target_height_mm,0),
                         grasp_lift_mm=number(grasp_lift_mm,0,135),
-                        push_min_mm=1,push_max_mm=250,yaw_min_deg=0,yaw_max_deg=360,
+                        push_min_mm=1,push_max_mm=PUSH_MAX_MM,yaw_min_deg=0,yaw_max_deg=360,
                         measured_push_min_mm=arm['measured_push_min_mm'],
                         measured_push_max_mm=arm['measured_push_max_mm'],
                         target_height_uncertainty_mm=5)

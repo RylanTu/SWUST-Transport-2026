@@ -5,7 +5,7 @@ remote_directory="${1:?missing deployment directory}"
 stage="${2:?missing staging directory}"
 cd "$stage"
 
-/usr/bin/python3 -m py_compile SWUST2026.py qr_capture.py material_circle_fast.py recognition.py station_ring.py material_center_calibration.py calibration_web.py calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_calibration.py mechanical_calibration_client.py set_grasp_descent.py
+/usr/bin/python3 -m py_compile SWUST2026.py qr_capture.py material_circle_fast.py recognition.py station_ring.py material_center_calibration.py calibration_web.py placement_calibration.py calibration_workflow.py height_grasp.py fiducial_calibration.py plane_calibration.py navigation_calibration.py mechanical_calibration_client.py set_grasp_descent.py
 /usr/bin/python3 -m unittest -q \
   test_material_circle_fast.FastCircleTests.test_subpixel_fit_improves_an_offset_hough_seed \
   test_material_circle_fast.FastCircleTests.test_partial_arc_does_not_change_center \

@@ -1,0 +1,28 @@
+{
+  "time": "2026-09-30 09:33:03",
+  "frame_id": "31202744827189363ba5b83a",
+  "label": "识别到两个圆",
+  "color": null,
+  "selected": null,
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 2,
+  "candidates": [
+    {
+      "u": 66.48960525124862,
+      "v": 275.16711359029256,
+      "r": 33.599998474121094,
+      "color": "1",
+      "quality": 0.625
+    },
+    {
+      "u": 128.43509916928787,
+      "v": 267.60095555866064,
+      "r": 45.400001525878906,
+      "color": "1",
+      "quality": 0.5972222222222222
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}

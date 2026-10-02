@@ -83,10 +83,11 @@ static const char *calibration_arm_precise_status(int push_offset_tenths)
 }
 
 /* Round the absolute pulse position, avoiding drift from repeated 0.1-mm jogs. */
-static void calibration_push_to_tenths(int *offset_tenths, int target_tenths)
+static void calibration_push_to_tenths_profile(int *offset_tenths, int target_tenths,
+                                               uint16_t speed,uint8_t accel,uint16_t settle)
 {
     int absolute_tenths=RAW_DEBUG_READY_PUSH_MM*10+target_tenths;
-    if (absolute_tenths<0 || absolute_tenths>2500)
+    if (absolute_tenths<0 || absolute_tenths>1900)
     { hmi_show_vision_state("PUSH RANGE"); while(1){} }
     float old_pulses=(float)(*offset_tenths)*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
     float new_pulses=(float)target_tenths*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
@@ -96,17 +97,22 @@ static void calibration_push_to_tenths(int *offset_tenths, int target_tenths)
     uint32_t pulses=(uint32_t)(delta<0?-delta:delta);
     if (pulses)
     {
-        Emm_V5_Pos_Control(6,delta>0?0:1,300,100,pulses,0,0);
-        delay_ms1((int)shengjiang_move_delay((float)pulses,100,300));
-        delay_ms1(300);
+        Emm_V5_Pos_Control(6,delta>0?0:1,speed,accel,pulses,0,0);
+        delay_ms1((int)shengjiang_move_delay((float)pulses,accel,speed));
+        if(settle) delay_ms1(settle);
     }
     *offset_tenths=target_tenths;
+}
+
+static void calibration_push_to_tenths(int *offset_tenths,int target_tenths)
+{
+    calibration_push_to_tenths_profile(offset_tenths,target_tenths,300,100,300);
 }
 
 static void vision_mechanical_calibration_run(void)
 {
     uint8_t request[15], last_request[15], i;
-    uint8_t have_last=0, prepared=0;
+    uint8_t have_last=0, prepared=0, bulk_tenth=0;
     char op;
     int value, x_mm=0, y_mm=0, push_offset_tenths=0;
     int push_limit_mm=25;
@@ -163,6 +169,58 @@ static void vision_mechanical_calibration_run(void)
             status=calibration_arm_pwm_status();
         else if(op=='V'&&value==2)
             status=calibration_arm_precise_status(push_offset_tenths);
+        else if(op=='E'&&value==-1) status="BULK V1";
+        else if(op=='E'&&value>=0&&value<=9)
+        { bulk_tenth=(uint8_t)value;status="DONE"; }
+        else if(op=='N'&&prepared&&push_baseline&&value>=1&&value<=190&&
+                value*10+bulk_tenth<=1900&&
+                value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10>=-push_limit_mm*10&&
+                value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10<=push_limit_mm*10)
+        {
+            calibration_push_to_tenths_profile(&push_offset_tenths,
+                value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10,ARM_PUSH_SPEED_RPM,200,0);
+            status="DONE";
+        }
+        else if(op=='M'&&prepared&&push_baseline&&value>=0&&value<=RAW_DEBUG_LIFT_MAX_MM)
+        {
+            int wait_ms=(int)shengjiang_control(value,ARM_LIFT_SPEED_RPM,200);
+            if(wait_ms>0) delay_ms1(wait_ms);
+            lift_mm=value;status="DONE";
+        }
+        else if(op=='Z'&&prepared&&push_baseline&&value>=0&&value<=360&&
+                value*10+bulk_tenth<=3600&&lift_mm<25&&
+                RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths<=ARM_RETRACT_PUSH_MM*10)
+        {
+            uint16_t waited=0;
+            set_yuantai_Angle((float)value+bulk_tenth/10.0f+7.9f,900.0f);
+            while(!yuantai_motion_done()&&waited<1500)
+            { delay_ms1(10);waited+=10; }
+            status=yuantai_motion_done()?"DONE":"YAW TIMEOUT";
+        }
+        else if(op=='K'&&value==0) status="STATION V1";
+        else if(op=='K'&&(value==1||value==2))
+        {
+            if(!prepared || !push_baseline || lift_mm!=0 ||
+               RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths>100)
+                status="ARM NOT SAFE";
+            else
+            {
+                uint8_t attempt,aligned=0;
+                /* Keep the manually parked heading as the IMU reference;
+                 * ring-line correction then updates it to be parallel. */
+                imu_scan(fAcc,fGyro,fAngle);
+                if(fAngle[2]!=fAngle[2] || fabsf(fAngle[2])>360.0f)
+                { calibration_reply(request,"IMU INVALID"); continue; }
+                nav_heading_target=fAngle[2];
+                station_prefetched_command=0;
+                for(attempt=0;attempt<2 && !aligned;++attempt)
+                    aligned=align_station_once(value==1?'7':'9',value==1?'8':'0');
+                car_move(0,0,0);
+                /* Calibration must distinguish real success from the formal
+                 * run's user-selected "skip and continue" policy. */
+                status=aligned?"ALIGN OK":"ALIGN FAILED";
+            }
+        }
         else if(op=='I'&&value==1&&alignment_failed)
         {
             /* Explicit operator confirmation only; retain push/lift/yaw state.
@@ -170,7 +228,7 @@ static void vision_mechanical_calibration_run(void)
             manual_calibration=1;status="DONE";
         }
         else if(alignment_failed&&!manual_calibration&&op!='O'&&op!='S') status="ALIGN LOCK";
-        else if (op=='U' && prepared && value>=0 && value<=250 &&
+        else if (op=='U' && prepared && value>=0 && value<=190 &&
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
@@ -211,7 +269,7 @@ static void vision_mechanical_calibration_run(void)
             }
             status="DONE";
         }
-        else if (op=='L' && prepared && push_baseline && value>=0 && value<=999 &&
+        else if (op=='L' && prepared && push_baseline && value>=0 && value<=190 &&
                  push_offset_tenths>=-value*10 && push_offset_tenths<=value*10)
         {
             /* 操作者确认实际剩余行程后设置；不移动，不重置累计偏移。 */
@@ -219,7 +277,7 @@ static void vision_mechanical_calibration_run(void)
         }
         else if (op=='F' && push_baseline && value>=-5 && value<=5 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10>=0 &&
-                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10<=2500 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10<=1900 &&
                  push_offset_tenths+value*10>=-push_limit_mm*10 &&
                  push_offset_tenths+value*10<=push_limit_mm*10)
         {
@@ -229,7 +287,7 @@ static void vision_mechanical_calibration_run(void)
         }
         else if (op=='f' && push_baseline && value>=-50 && value<=50 && value!=0 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value>=0 &&
-                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value<=2500 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value<=1900 &&
                  push_offset_tenths+value>=-push_limit_mm*10 &&
                  push_offset_tenths+value<=push_limit_mm*10)
         {
@@ -308,6 +366,17 @@ static void vision_mechanical_calibration_run(void)
             set_yuantai_Angle((float)value+7.9f,1000);
             delay_ms1(1200); status="DONE";
         }
+        else if (op=='J' && prepared && value>=1 && value<=3 && push_baseline &&
+                 lift_mm==0 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths<=ARM_RETRACT_PUSH_MM*10)
+        {
+            /* Index the vehicle tray only when the arm is raised and folded. */
+            uint16_t waited=0;
+            set_wukuaipingtai_weizhi(value);
+            while (!wukuaipingtai_motion_done() && waited<650)
+            { delay_ms1(10); waited+=10; }
+            status=wukuaipingtai_motion_done()?"DONE":"TRAY TIMEOUT";
+        }
         else if (op=='r' && prepared && value>=-50 && value<=50 && value!=0 &&
                  calibration_arm_yaw_tenths_from_pwm()+value>=0 &&
                  calibration_arm_yaw_tenths_from_pwm()+value<=3600)
@@ -321,6 +390,7 @@ static void vision_mechanical_calibration_run(void)
         { grip_close_and_wait(); status="DONE"; }
         else if (op=='S' && value==0)
         { car_move(0,0,0); status="DONE"; }
+        if(op!='E') bulk_tenth=0;
         for (i=0;i<15;i++) last_request[i]=request[i];
         have_last=1;
         calibration_reply(request,status);

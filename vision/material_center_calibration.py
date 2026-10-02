@@ -5,11 +5,22 @@ import numpy as np
 import cv2
 
 
-def match_center(candidates, u, v, color, radius_px=35):
-    """Match a manual top centre to a detection from the *same frozen frame*."""
+def match_center(candidates, u, v, color=None, radius_px=35):
+    """Match a manual top centre to a detection from the same frozen frame.
+
+    With no requested colour, use the nearest circle and report its colour.
+    An explicit colour keeps the older colour-checked matching behaviour.
+    """
     nearby=sorted(((math.hypot(row['u']-u,row['v']-v),row) for row in candidates),
                   key=lambda item:item[0])
     nearby=[(distance,row) for distance,row in nearby if distance<=radius_px]
+    if color is None:
+        if nearby:
+            distance,row=nearby[0]
+            return dict(status='matched',auto_u=float(row['u']),auto_v=float(row['v']),
+                        error_px=round(distance,2),detected_color=str(row['color']))
+        return dict(status='missed',auto_u=None,auto_v=None,error_px=None,
+                    detected_color=None)
     same=[(distance,row) for distance,row in nearby if str(row['color'])==str(color)]
     if same:
         distance,row=same[0]
@@ -25,6 +36,10 @@ def center_bias(config, color, u, v):
           if row.get('status')=='matched' and str(row.get('color'))==str(color)
           and all(isinstance(row.get(key),(int,float)) and math.isfinite(row[key])
                   for key in ('auto_u','auto_v','manual_u','manual_v'))]
+    # A base-rim match is a detection mistake, not a top-centre bias. Exclude
+    # such individual labels before choosing the nearest seven neighbours.
+    rows=[row for row in rows if math.hypot(row['manual_u']-row['auto_u'],
+                                           row['manual_v']-row['auto_v'])<=8]
     nearby=sorted(((math.hypot(row['auto_u']-u,row['auto_v']-v),row) for row in rows),
                   key=lambda item:item[0])
     if not nearby or nearby[0][0]>80:return 0.0,0.0
@@ -59,15 +74,19 @@ def select_top_candidate(rows, config):
     if not np.isfinite(projected).all() or abs(projected[2])<1e-9:
         return seed
     camera_u,camera_v=projected[:2]/projected[2]
-    nearby=[row for row in rows if
+    radial=np.asarray([seed['u']-camera_u,seed['v']-camera_v],dtype=float)
+    radial/=max(float(np.linalg.norm(radial)),1e-9)
+    nearby=[row for row in rows if str(row['color'])==str(seed['color']) and
             row['r']>=seed['r']*.7 and row['quality']>=seed['quality']*.65 and
-            math.hypot(row['u']-seed['u'],row['v']-seed['v'])<=seed['r']*1.3]
-    # The true elevated cap projects farther from the camera than its ground
-    # rim, but a small spurious Hough circle can project even farther. Balance
-    # that displacement with perimeter support rather than distance alone.
+            math.hypot(row['u']-seed['u'],row['v']-seed['v'])<=seed['r']*2 and
+            abs((row['u']-seed['u'])*radial[1]-
+                (row['v']-seed['v'])*radial[0])<=seed['r']*.4]
+    # Captured trials show the stronger ground rim can be 60--80 pixels from
+    # the cap. The old quality term (4*r) dominated that displacement. Keep
+    # only radially aligned candidates and let cap displacement dominate.
     return max(nearby,key=lambda row:
                (math.hypot(row['u']-camera_u,row['v']-camera_v)+
-                4*seed['r']*row['quality'],row['quality']))
+                .5*seed['r']*row['quality'],row['quality']))
 
 
 def candidate_region_is_full(frame, row, color, mask_for_color):
@@ -80,7 +99,9 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
     _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
     component=labels[v,u]
     if not component:
-        return True  # Bright specular centres need not be inside the HSV band.
+        # Only an actual bright, desaturated reflection may lack colour at
+        # the centre. Otherwise a board arc next to a red wall looks circular.
+        return int(hsv[v,u,2])>=200 and int(hsv[v,u,1])<=60
     x,y,w,h,area=stats[component]
     if area<math.pi*(row['r']*.5)**2:
         return True
@@ -101,4 +122,10 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
     distance2=(xx-u)**2+(yy-v)**2
     face=distance2<(.7*radius)**2
     surround=(distance2>(1.05*radius)**2)&(distance2<(1.4*radius)**2)
-    return float(np.median(patch[face]))-float(np.median(patch[surround]))>=10
+    face_saturation=float(np.median(patch[face]))
+    # The broad red band can also cover beige floor/board arcs. Captures of a
+    # clipped cap produced false circles with S~65 in that connected backdrop.
+    # This extra requirement applies only to the backdrop exception for red;
+    # isolated objects and pale cyan retain their saved threshold behaviour.
+    if str(color)=='1' and (face_saturation<80 or row.get('coverage',1)<.8):return False
+    return face_saturation-float(np.median(patch[surround]))>=10

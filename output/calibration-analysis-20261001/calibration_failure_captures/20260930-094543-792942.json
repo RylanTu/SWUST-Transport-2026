@@ -1,0 +1,28 @@
+{
+  "time": "2026-09-30 09:45:43",
+  "frame_id": "d437419431814986c41385b8",
+  "label": "多个候选",
+  "color": null,
+  "selected": null,
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 2,
+  "candidates": [
+    {
+      "u": 330.7384284255895,
+      "v": 387.66805503148925,
+      "r": 34.29999923706055,
+      "color": "1",
+      "quality": 0.8888888888888888
+    },
+    {
+      "u": 509.5,
+      "v": 23.5,
+      "r": 21.600000381469727,
+      "color": "5",
+      "quality": 0.375
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}

@@ -3,13 +3,14 @@ let frozenId=null,calibrationClick=null,targetPrediction=null;
 let fineTrialId=null;
 let fineTrialRestored=false;
 let finePlanData=null;
+const fineColorNames={'1':'红','2':'黄','3':'蓝','4':'绿','5':'黑','6':'青'};
 let predictionGeometry=null;
 let pointSelectionInitialized=false;
 let planeCoverage=null;
 const MAX_PLANE_POINTS=180;
 const calNumber=id=>{const s=el(id).value.trim();if(!s||!Number.isFinite(Number(s)))throw Error('请填写有效数值');return Number(s)};
 const calibration=(operation,data={})=>post('/api/calibration',{operation,...data});
-const heightTemplate={corners_xy_mm:[[null,null],[null,null],[null,null],[null,null]],corners_uv:[[2,0],[637,0],[637,479],[2,479]],camera_x_mm:0,camera_y_mm:200,camera_height_mm:330,target_height_mm:145,grasp_lift_mm:45,pivot_x_mm:null,pivot_y_mm:null,reach_offset_mm:null,reach_per_push:null,yaw_center_deg:null,yaw_sign:null,lift_zero_height_mm:null,lift_per_mm:null,push_min_mm:1,push_max_mm:250,yaw_min_deg:0,yaw_max_deg:360};
+const heightTemplate={corners_xy_mm:[[null,null],[null,null],[null,null],[null,null]],corners_uv:[[2,0],[637,0],[637,479],[2,479]],camera_x_mm:0,camera_y_mm:200,camera_height_mm:330,target_height_mm:145,grasp_lift_mm:45,pivot_x_mm:null,pivot_y_mm:null,reach_offset_mm:null,reach_per_push:null,yaw_center_deg:null,yaw_sign:null,lift_zero_height_mm:null,lift_per_mm:null,push_min_mm:1,push_max_mm:190,yaw_min_deg:0,yaw_max_deg:360};
 const heightScalarFields={camera_x_mm:'heightCameraX',camera_y_mm:'heightCameraY',camera_height_mm:'heightCameraH',target_height_mm:'heightTargetH',pivot_x_mm:'heightPivotX',pivot_y_mm:'heightPivotY',reach_offset_mm:'heightReachOffset',reach_per_push:'heightReachPerPush',yaw_center_deg:'heightYawCenter',lift_zero_height_mm:'heightLiftZero',lift_per_mm:'heightLiftPerMm',push_min_mm:'heightPushMin',push_max_mm:'heightPushMax',yaw_min_deg:'heightYawMin',yaw_max_deg:'heightYawMax'};
 const heightCornerFields=[['heightTlX','heightTlY'],['heightTrX','heightTrY'],['heightBrX','heightBrY'],['heightBlX','heightBlY']];
 const heightPixelFields=[['heightTlU','heightTlV'],['heightTrU','heightTrV'],['heightBrU','heightBrV'],['heightBlU','heightBlV']];
@@ -81,7 +82,7 @@ function drawFineGrid(){
 async function loadFinePlan(){
   finePlanData=await calibration('fine_plan',{height_mm:calNumber('fineHeight')});
   const p=finePlanData;
-  calibrationText('finePlanResult',`80 格中 ${p.reachable} 格位于地面标定覆盖且机械可达范围，已实测 ${p.sampled} 格；累计 ${p.sample_count}/80 个实测点。${p.suggested?`建议下一格：${p.suggested}，约 U=${p.points[p.suggested-1].u} V=${p.points[p.suggested-1].v}。请将物块放到附近后点击其真实圆心。`:'没有待采可达格。'}灰格不可用于自动试夹；要覆盖它们，需先扩大地面标定或机械可达范围。`);
+  calibrationText('finePlanResult',`40 点中 ${p.reachable} 点位于地面标定覆盖且机械可达范围，已实测 ${p.sampled} 点；累计 ${p.sample_count} 条历史成功试夹记录。${p.suggested?`建议下一点：${p.suggested}，约 U=${p.points[p.suggested-1].u} V=${p.points[p.suggested-1].v}。请将物块放到附近后点击其真实圆心。`:'没有待采可达点。'}灰点不可用于自动试夹；要覆盖它们，需先扩大地面标定或机械可达范围。`);
   drawFineGrid();
 }
 el('finePlan').onclick=()=>perform(loadFinePlan);
@@ -91,7 +92,7 @@ el('finePredict').onclick=()=>perform(async()=>{
   if(!state||state.vision_mode!=='material')throw Error('请切到原料物块模式');
   const r=await calibration('fine_predict',{...calibrationClick,frame_id:frozenId,height_mm:calNumber('fineHeight')});
   fineTrialId=r.id;el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;
-  calibrationText('fineResult',`目标 U=${r.u} V=${r.v}，顶面 ${r.height_mm} mm；解算推出 ${r.push_mm} mm、机械臂旋转 ${r.yaw_deg}°、下降 ${r.lift_mm} mm。当前精细修正 X=${r.correction_x_mm.toFixed(1)} Y=${r.correction_y_mm.toFixed(1)} mm。可手动微调推出和旋转；试夹后上移20mm并确认，保存的是主控实际姿态。`);
+  calibrationText('fineResult',`识别颜色：${r.color?(fineColorNames[r.color]||'未知')+'色':'未识别（使用手动点位）'}。目标 U=${r.u} V=${r.v}，顶面 ${r.height_mm} mm；解算推出 ${r.push_mm} mm、机械臂旋转 ${r.yaw_deg}°、下降 ${r.lift_mm} mm。当前精细修正 X=${r.correction_x_mm.toFixed(1)} Y=${r.correction_y_mm.toFixed(1)} mm。可手动微调推出和旋转；试夹后上移20mm并确认，保存的是主控实际姿态。`);
 });
 el('fineMove').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_move',value:fineTrialId})});
 el('fineGrasp').onclick=()=>perform(async()=>{if(!fineTrialId)throw Error('先选点解算试夹');el('fineConfirmed').checked=false;el('fineConfirmed').disabled=true;await post('/api/action',{action:'fine_grasp',value:fineTrialId})});

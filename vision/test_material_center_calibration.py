@@ -1,10 +1,21 @@
 """Confirmed same-frame circle labels must not move production on weak evidence."""
 import unittest
 
-from material_center_calibration import match_center, center_bias
+from material_center_calibration import match_center, center_bias, select_top_candidate
 
 
 class MaterialCenterTests(unittest.TestCase):
+    def test_stronger_radial_base_does_not_replace_elevated_top(self):
+        # Candidate values from capture 20260930-092315-496b2c.
+        base=dict(u=125.5,v=212.5,r=45.9,color='1',quality=.681)
+        top=dict(u=59.5,v=205.5,r=32.5,color='1',quality=.625)
+        config=dict(ground_h=[[1,0,-343.4],[0,1,-228.7],[0,0,1]],
+                    camera_x_mm=0,camera_y_mm=0)
+        self.assertIs(select_top_candidate([base,top],config),top)
+        # An adjacent object sideways to the projection ray must not win.
+        sideways=dict(top,u=59.5,v=260,quality=.68)
+        self.assertIs(select_top_candidate([base,top,sideways],config),top)
+
     def test_same_frame_match_and_miss(self):
         rows=[dict(u=100.0,v=80.0,color='2')]
         hit=match_center(rows,103,82,'2')
@@ -12,6 +23,14 @@ class MaterialCenterTests(unittest.TestCase):
         self.assertAlmostEqual(hit['auto_u'],100)
         self.assertEqual(match_center(rows,103,82,'1')['status'],'wrong_color')
         self.assertEqual(match_center(rows,200,200,'2')['status'],'missed')
+
+    def test_unselected_colour_uses_nearest_circle_and_reports_it(self):
+        rows=[dict(u=100.0,v=80.0,color='2'),
+              dict(u=150.0,v=80.0,color='4')]
+        hit=match_center(rows,148,81)
+        self.assertEqual(hit['status'],'matched')
+        self.assertEqual(hit['detected_color'],'4')
+        self.assertEqual(match_center(rows,300,300)['detected_color'],None)
 
     def test_bias_requires_three_nearby_consistent_hits_of_same_color(self):
         samples=[dict(status='matched',color='2',auto_u=u,auto_v=80,

@@ -11,6 +11,7 @@ $files = @(
     'set_grasp_descent.py',
     'calibration_workflow.py','height_grasp.py','fiducial_calibration.py','plane_calibration.py',
     'navigation_ui.js','navigation_calibration.py','mechanical_calibration_client.py',
+    'placement_calibration.py','placement_calibration.html','placement_calibration_ui.js',
     'start_calibration_web.sh','stop_calibration_web.sh',
     'test_fiducial_calibration.py','test_calibration_web.py','test_station_ring.py','test_material_center_calibration.py','test_height_grasp.py',
     'test_manual_fine_grasp_branch.py','test_set_grasp_descent.py','test_high_resolution.py'

@@ -8,6 +8,7 @@ static int current_lift;
 static float current_yaw;
 static unsigned diagonal_count;
 static unsigned early_yaw_count;
+static unsigned stack_mode;
 
 static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
                     float lift, uint16_t lift_speed, uint8_t lift_accel,
@@ -15,6 +16,8 @@ static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
 {
     (void)push_speed; (void)push_accel; (void)lift_speed;
     (void)lift_accel; (void)yaw_speed;
+    if (stack_mode && push != current_push)
+        assert(current_lift == 0 && lift == 0);
     if (yaw != current_yaw && current_yaw != 0.0f)
     {
         assert(current_push <= ARM_PARALLEL_PUSH_WAYPOINT_MM);
@@ -58,6 +61,7 @@ static void run_pose(float start_push, float push, int lift,
 
 int main(void)
 {
+    unsigned slot;
     run_pose(10.0f,114.0f,127,2);
     run_pose(40.0f,63.0f,45,2);
     run_pose(40.0f,63.0f,15,1);
@@ -65,6 +69,19 @@ int main(void)
     run_pose(10.0f,15.0f,15,0);
     run_pose(10.0f,20.0f,30,0);
     run_pose(10.0f,1.0f,32,2);
+    stack_mode = 1;
+    for (slot = 0; slot < 3; ++slot)
+    {
+        const PlacementPose *pose = &placement_temp_stack[slot];
+        assert(pose->lift_mm == placement_temp_flat[slot].lift_mm - 60);
+        current_push = ARM_RETRACT_PUSH_MM;
+        current_lift = 0;
+        current_yaw = pose->yaw_command_deg;
+        arm_stack_approach_pose(pose->push_mm,pose->lift_mm,current_yaw,1600,3000);
+        assert(current_lift == 67 && current_push == pose->push_mm);
+        arm_stack_retract_pose(pose->push_mm,current_yaw,90.0f,1600,3000);
+        assert(current_lift == 0 && current_push == ARM_RETRACT_PUSH_MM);
+    }
     puts("arm boundary: yaw begins below 25 mm while lift completes");
     return 0;
 }

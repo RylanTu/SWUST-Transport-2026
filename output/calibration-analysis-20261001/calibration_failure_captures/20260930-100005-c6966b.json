@@ -1,0 +1,38 @@
+{
+  "time": "2026-09-30 10:00:05",
+  "frame_id": "707a1b4ac5c9bc1962bf8b3b",
+  "label": "没检测到",
+  "color": null,
+  "selected": {
+    "u": 573.0,
+    "v": 94.0
+  },
+  "image_space": "corrected_640x480",
+  "material_threshold_bands": null,
+  "candidate_count": 3,
+  "candidates": [
+    {
+      "u": 518.0943833552565,
+      "v": 125.25151223278769,
+      "r": 45.70000076293945,
+      "color": "1",
+      "quality": 0.625
+    },
+    {
+      "u": 575.5,
+      "v": 44.5,
+      "r": 23.0,
+      "color": "5",
+      "quality": 0.4722222222222222
+    },
+    {
+      "u": 154.5,
+      "v": 64.5,
+      "r": 18.600000381469727,
+      "color": "5",
+      "quality": 0.4722222222222222
+    }
+  ],
+  "detection_error": null,
+  "recognized_selected_color": null
+}
