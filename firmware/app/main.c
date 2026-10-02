@@ -701,7 +701,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             heartbeat=0;
         }
         if(state.started) break;
-        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
+        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {

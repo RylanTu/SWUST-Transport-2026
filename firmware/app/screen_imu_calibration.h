@@ -16,6 +16,12 @@ static uint8_t screen_imu_handle(const HMI_RoutePacket *packet)
         hmi_set_text("t1", "IMU EXIT");
         return 1;
     }
+    if (packet->token == 3) {
+        screen_imu_hold = 1;
+        car_move(0, 0, 0);
+        hmi_set_text("t1", "IMU READY / CONFIRM");
+        return 1;
+    }
     if (packet->token != 1) return 1;
     if (screen_imu_seen && packet->sequence == screen_imu_sequence) return 1;
     screen_imu_seen = 1;
