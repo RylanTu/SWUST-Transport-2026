@@ -679,6 +679,8 @@ static void hmi_calibration_reply(const CalibrationBridge *s)
     hmi_command("click b47,1");
 }
 
+#include "screen_imu_calibration.h"
+
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 {
     PrestartState state;
@@ -729,6 +731,8 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
+            if (screen_imu_handle(&packet)) continue;
+
             if(packet.kind==5 && packet.token==1 && !calibration.pending)
             {
                 if(!reboot_requested || reboot_sequence!=packet.sequence)
@@ -757,7 +761,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
                 }
                 else if(reply==2 || reply==3) hmi_calibration_reply(&calibration);
             }
-            else if(!calibration.active)
+            else if(!calibration.active && !screen_imu_hold)
             {
                 calibration.request.kind=0; /* route edit acknowledges leaving calibration */
                 reply=prestart_receive(&state,&packet);
@@ -766,12 +770,12 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             heartbeat=0;
         }
         if(state.started) break;
-        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && swith_out()==0);
+        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
             if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
-            else if(!calibration.active) hmi_prestart_reply(&state);
+            else if(!calibration.active && !screen_imu_hold) hmi_prestart_reply(&state);
             heartbeat=0;
         }
 #if !BASIC_MOTION_ONLY
@@ -800,7 +804,12 @@ static uint8_t wait_vision_and_start_zone2(RouteConfig *config)
     hmi_show_stats(&match_stats,"WAIT VISION");
     /* Keep the chassis parked until the running vision service answers h.
      * A missing or late Jetson must never turn into an automatic launch. */
-    while (!vision_query(3000U)) delay_ms1(200);
+    while (1) {
+        HMI_RoutePacket packet;
+        if (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
+        if (!screen_imu_hold && vision_query(3000U)) break;
+        delay_ms1(200);
+    }
     if (!nav_prepare_mission(2,0,0)) return 0;
     config->start_zone=2;
     config->obstacle_mask=0;
