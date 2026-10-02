@@ -36,3 +36,6 @@ Thumbs.db
 **/material_dataset/
 **/material_model/
 **/color_calibration.json
+
+# Independent local premerge checkout
+/premerge/

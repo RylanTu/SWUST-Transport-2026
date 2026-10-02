@@ -770,7 +770,7 @@ static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_sta
             heartbeat=0;
         }
         if(state.started) break;
-        reply=calibration.active?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
+        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
@@ -807,7 +807,13 @@ static uint8_t wait_vision_and_start_zone2(RouteConfig *config)
     while (1) {
         HMI_RoutePacket packet;
         if (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
-        if (!screen_imu_hold && vision_query(3000U)) break;
+        if (!screen_imu_hold) {
+            uint8_t ready = vision_query(3000U);
+            /* A screen request may arrive during the vision query. Drain it
+             * before deciding to launch, so calibration wins over ready. */
+            while (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
+            if (ready && !screen_imu_hold) break;
+        }
         delay_ms1(200);
     }
     if (!nav_prepare_mission(2,0,0)) return 0;

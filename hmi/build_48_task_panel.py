@@ -214,7 +214,10 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
         'sys2=sys2^imutoken','sys2=sys2^1','sys2=sys2&255']
     imu_button.set_event('codesup-', ['if(runlock==0)','{',
         'if(imuconfirm==0)','{','imuconfirm=3','b40.txt="确认"',
-        't1.txt="静止水平放好后确认"','}',
+         't1.txt="静止水平放好后确认"','imutoken=3',
+        'imuseq=imuseq+1','imuseq=imuseq&65535',*imu_checksum,
+        'printh A7 04 06','prints imuseq,2','prints imutoken,2',
+        'printh 01 00 00 00 00','prints sys2,1','printh 7A','}',
         'if(imuconfirm==1)','{','imutoken=1','imuconfirm=3','b40.txt="退出"',
         'imuseq=imuseq+1','imuseq=imuseq&65535',*imu_checksum,
         'printh A7 04 06','prints imuseq,2','prints imutoken,2',
