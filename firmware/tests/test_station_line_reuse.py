@@ -1,10 +1,11 @@
 """Reuse a confirmed coarse packet only when no later yaw correction moved it."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-main = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+main = read_main(ROOT/'firmware/app/main.c')
 start = main.index('static uint8_t station_align_line(')
 function = main[start:main.index('static uint8_t nav_camera_adjust(',start)]
 harness = r'''

@@ -13,7 +13,7 @@ function Test-CalibrationWeb {
     param([string]$Url)
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
-        return $response.StatusCode -eq 200 -and $response.Content.Contains('fine40-placement-v1') -and $response.Content.Contains('href="/placement"')
+        return $response.StatusCode -eq 200 -and $response.Content.Contains('placement-premerge-v1') -and $response.Content.Contains('href="/placement"')
     } catch {
         return $false
     }

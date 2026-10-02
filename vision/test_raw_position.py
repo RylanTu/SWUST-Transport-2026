@@ -1,4 +1,5 @@
 """Execute the firmware's raw-position decoder with six-color packets."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,7 +7,7 @@ import unittest
 
 class RawPositionTests(unittest.TestCase):
     def test_green_coordinate_is_valid_and_zero_failure_is_rejected(self):
-        source = (Path(__file__).resolve().parents[1] / 'firmware/app/main.c').read_text(encoding='utf-8')
+        source = read_main(Path(__file__).resolve().parents[1] / 'firmware/app/main.c')
         start = source.index('static uint8_t raw_position_failed(void)')
         helper = source[start:source.index('\n}', start)+2]
         start = source.index('void transfer_position_wukuai(uint8_t task_choose,float distance,uint8_t color)\n{')

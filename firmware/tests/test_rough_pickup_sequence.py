@@ -1,10 +1,11 @@
 """Exercise production rough retrieval, including the next yaw and last piece."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-main = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
+main = read_main(ROOT / 'firmware/app/main.c')
 start = main.index('static void na_impl(uint8_t task,uint8_t last,float next_yaw)\n{')
 function = main[start:main.index('\nvoid na(', start)]
 harness = r'''

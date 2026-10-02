@@ -1,9 +1,10 @@
 """Check QR/position UART ordering for early raw recognition."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
+MAIN = read_main(ROOT / 'firmware/app/main.c')
 START = MAIN.index('static void raw_request_first(')
 FUNC = MAIN[START:MAIN.index('static Station nav_arrival_target;', START)]
 HARNESS = r'''

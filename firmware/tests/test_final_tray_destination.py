@@ -1,10 +1,11 @@
 """Exercise the actual final-grasp/departure functions without motor I/O."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
+MAIN = read_main(ROOT / 'firmware/app/main.c')
 START = MAIN.index('static void defer_tray_transfer(',
                    MAIN.index('/* The final grasp must'))
 FUNCTIONS = MAIN[START:MAIN.index('static void nav_go_path(', START)]

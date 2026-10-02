@@ -1,9 +1,10 @@
 """Check independent first/second raw longitudinal corrections; X unchanged."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 ROOT=Path(__file__).resolve().parents[2]
-main=(ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+main=read_main(ROOT/'firmware/app/main.c')
 helper=main[main.index('/* NAV_TEMP_RAW_DISTANCE_BEGIN */'):main.index('/* NAV_TEMP_RAW_DISTANCE_END */')]
 harness=r'''
 #include <assert.h>

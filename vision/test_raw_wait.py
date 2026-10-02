@@ -1,4 +1,5 @@
 """Raw-material communication regressions without cameras or serial devices."""
+from source_for_tests import read_main
 import ast
 from pathlib import Path
 import subprocess
@@ -98,7 +99,7 @@ class RawWaitTests(unittest.TestCase):
         scope['send_data'].assert_called_once()
 
     def test_firmware_raw_waits_beyond_20_seconds_but_errors_stop(self):
-        code = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+        code = read_main(ROOT/'firmware/app/main.c')
         start = code.index('static uint8_t wait_serial_message(', code.index('static void hmi_show_vision_point'))
         end = code.index('static uint8_t vision_query(', start)
         function = code[start:end]

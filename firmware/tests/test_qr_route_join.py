@@ -1,11 +1,12 @@
 """Compile and exercise the production QR route join against the real planner."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
+MAIN = read_main(ROOT / 'firmware/app/main.c')
 NAV = (ROOT / 'firmware/app/navigation_config.h').read_text(encoding='utf-8')
 GRAPH = MAIN[MAIN.index('#define NAV_NODE_COUNT'):MAIN.index('/* ROUTE_GRAPH_TEST_END */')]
 JOIN = MAIN[MAIN.index('static uint8_t nav_join_qr_route('):

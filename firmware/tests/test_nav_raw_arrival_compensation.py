@@ -1,10 +1,11 @@
 """Check the measured terminal correction in every incoming road direction."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
-main=(ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+main=read_main(ROOT/'firmware/app/main.c')
 start=main.index('static void nav_compensate_raw_arrival(')
 function=main[start:main.index('static void nav_undo_node_trim(',start)]
 harness=r'''

@@ -1,12 +1,9 @@
-#ifndef VISION_MECHANICAL_CALIBRATION_H
-#define VISION_MECHANICAL_CALIBRATION_H
+#ifndef PLACEMENT_CALIBRATION_H
+#define PLACEMENT_CALIBRATION_H
 
-#ifndef RAW_GRAB_DEBUG_MODE
-#define RAW_GRAB_DEBUG_MODE 0
-#endif
 
 /* G帧，15字节载荷：两位序号+操作+正负号+三位整数，例如01X+010。
- * 单步平移<=20mm，总偏移每轴<=60mm；R为实际舵机输出角度。
+ * 放置整段动作和小步微调；R为实际舵机输出角度。
  * 主循环执行动作，UART中断只收包。上电不移动，不自动闭爪。 */
 static int calibration_decode(const uint8_t *p, char *op, int *value)
 {
@@ -109,35 +106,28 @@ static void calibration_push_to_tenths(int *offset_tenths,int target_tenths)
     calibration_push_to_tenths_profile(offset_tenths,target_tenths,300,100,300);
 }
 
-static void vision_mechanical_calibration_run(void)
+static void placement_calibration_run(void)
 {
     uint8_t request[15], last_request[15], i;
     uint8_t have_last=0, prepared=0, bulk_tenth=0;
     char op;
-    int value, x_mm=0, y_mm=0, push_offset_tenths=0;
+    int value, push_offset_tenths=0;
     int push_limit_mm=25;
     int lift_mm=0;
     uint8_t push_baseline=0;
-#if RAW_GRAB_DEBUG_MODE
-    uint8_t alignment_failed=0,manual_calibration=1;
-#endif
     const char *status;
     car_move(0,0,0);
-    hmi_show_vision_state("GEOMETRY CAL");
+    hmi_show_vision_state("PLACEMENT CAL");
     /* 保持当前朝向，不在标定入口自动转动车身。 */
-#if !RAW_GRAB_DEBUG_MODE
-    WHT101_ANGLEZCali();
-    delay_ms1(1000);
-#endif
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
     /* Jetson标定启动脚本负责停止正式视觉。调试固件上电不移动机构，
      * 直接进入人工标定；只有收到显式P指令后才执行准备位动作。 */
     push_limit_mm=RAW_DEBUG_PUSH_LIMIT_MM;
     hmi_show_vision_state("RAW GRAB MANUAL");
-#endif
     Serial_ClearRxPacket();
     while (1)
     {
+        HMI_RoutePacket packet;
+        if (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
         if (!Serial_GetRxMessage((uint8_t)'G')) { delay_ms1(10); continue; }
         for (i=0;i<15;i++) request[i]=Serial_RxPacket[i];
         if (!calibration_decode(request,&op,&value))
@@ -151,15 +141,10 @@ static void vision_mechanical_calibration_run(void)
         status="RANGE";
         if (op=='Q' && value==0)
         {
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
             status="RAW GRAB V7";
-#else
-            status="CAL PUSH V4";
-#endif
         }
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
         else if(op=='A'&&value==0)
-            status=manual_calibration?"CAL MANUAL":raw_debug_alignment_error;
+            status="CAL MANUAL";
         else if(op=='H'&&value>=0&&value<=2)
             status=grip_pwm_readback(value);
         else if(op=='V'&&value==0)
@@ -221,13 +206,6 @@ static void vision_mechanical_calibration_run(void)
                 status=aligned?"ALIGN OK":"ALIGN FAILED";
             }
         }
-        else if(op=='I'&&value==1&&alignment_failed)
-        {
-            /* Explicit operator confirmation only; retain push/lift/yaw state.
-             * No chassis motion, ready-pose replay, retry or automatic grab. */
-            manual_calibration=1;status="DONE";
-        }
-        else if(alignment_failed&&!manual_calibration&&op!='O'&&op!='S') status="ALIGN LOCK";
         else if (op=='U' && prepared && value>=0 && value<=190 &&
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
@@ -257,7 +235,6 @@ static void vision_mechanical_calibration_run(void)
             }
             grip_close_and_wait(); status="DONE";
         }
-#endif
         else if (op=='B' && value==0)
         {
             /* 采用当前真实伸出位置，只设置旋转角，不调用绝对平推。 */
@@ -295,11 +272,7 @@ static void vision_mechanical_calibration_run(void)
             status="DONE";
         }
         else if (op=='D' && push_baseline && value>=0 &&
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
                  value<=RAW_DEBUG_LIFT_MAX_MM &&
-#else
-                 value<=50 &&
-#endif
                  value-lift_mm>=-10 && value-lift_mm<=10)
         {
             /* 仅升降，不调用move_all，保留真实前推位置。基准须在上位0。 */
@@ -308,27 +281,10 @@ static void vision_mechanical_calibration_run(void)
             if (lift_mm>=40) prepared=1;
             status="DONE";
         }
-        else if (op=='X' && !RAW_GRAB_DEBUG_MODE && value>=-20 && value<=20 &&
-                 x_mm+value>=-60 && x_mm+value<=60)
-        {
-            PID_car_move_distance((float)value,0,0,25);
-            car_move(0,0,0); x_mm+=value; status="DONE";
-        }
-        else if (op=='Y' && !RAW_GRAB_DEBUG_MODE && value>=-20 && value<=20 &&
-                 y_mm+value>=-60 && y_mm+value<=60)
-        {
-            PID_car_move_distance(0,(float)value,0,25);
-            car_move(0,0,0); y_mm+=value; status="DONE";
-        }
         else if (op=='P' && value==0 &&
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
                  1)
-#else
-                 !push_baseline)
-#endif
         {
             set_zhuashou_kai();
-#if defined(RAW_GRAB_DEBUG_MODE) && RAW_GRAB_DEBUG_MODE
             if (!push_baseline)
             {
                 delay_ms1(move_all1((float)RAW_DEBUG_READY_PUSH_MM,1000,100,0,1000,100,
@@ -354,9 +310,6 @@ static void vision_mechanical_calibration_run(void)
                 set_yuantai_Angle(RAW_DEBUG_YAW_COMMAND_DEG,1000);
                 delay_ms1(1200);
             }
-#else
-            delay_ms1(move_all1(40.0f,1000,100,0,1000,100,187.9f,13));
-#endif
             delay_ms1(500); prepared=1; status="DONE";
         }
         else if (op=='R' && prepared && value>=0 && value<=360 &&

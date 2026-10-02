@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>颜色阈值标定</title>
+<style>body{margin:20px;background:#0b111a;color:#eaf3ff;font:16px system-ui}a{color:#75b9ff}button,select,input{font:inherit;padding:8px;margin:4px;background:#253951;color:white;border:1px solid #49617b;border-radius:5px}main{display:flex;gap:20px;flex-wrap:wrap}section{flex:1;min-width:300px}img{width:100%;max-width:640px;background:#152130}input{width:64px}table{border-collapse:collapse}td,th{padding:5px}#status{white-space:pre-wrap}</style>
+<h2>颜色阈值标定</h2><nav><a href="/placement">放置标定</a> · <a href="/threshold">颜色阈值</a></nav>
+<p>启动预览，冻结一帧，调整 HSV 色带并预览。保存到视觉阈值文件，正式视觉重启后加载。打开页面不会移动机械臂。</p>
+<main><section><button id="start">启动预览</button><button id="stop">关闭相机</button><button id="freeze">冻结画面</button><img id="live" alt="实时画面"><img id="mask" alt="冻结帧阈值预览"></section>
+<section><select id="color"><option value="1">红</option><option value="2">黄</option><option value="3">蓝</option><option value="4">绿</option><option value="5">黑</option><option value="6">浅蓝／青</option></select>
+<select id="count"><option value="1">单色带</option><option value="2">双色带（红色跨零）</option></select>
+<table><thead><tr><th>色带</th><th>H 下限／上限</th><th>S 下限／上限</th><th>V 下限／上限</th></tr></thead><tbody id="bands"></tbody></table>
+<button id="preview">预览阈值</button><button id="save">保存阈值</button><p id="status"></p></section></main>
+<script>
+const TOKEN='__TOKEN__', $=id=>document.getElementById(id);let frozen=false,maskURL=null;
+async function post(path,data,blob=false){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Calibration-Token':TOKEN},body:JSON.stringify(data)});if(!r.ok)throw Error((await r.json()).error);return blob?r.blob():r.json()}
+function show(bands){$('bands').innerHTML=bands.map((b,i)=>`<tr><th>${i+1}</th>${[0,1,2].map(k=>`<td><input type="number" min="0" max="${k?255:180}" value="${b[0][k]}"><input type="number" min="0" max="${k?255:180}" value="${b[1][k]}"></td>`).join('')}</tr>`).join('');$('count').value=bands.length}
+function values(){return [...$('bands').rows].map(row=>{const v=[...row.querySelectorAll('input')].map(f=>{if(!f.value.trim())throw Error('阈值不能为空');const n=Number(f.value);if(!Number.isInteger(n)||n<0||n>Number(f.max))throw Error('阈值超出范围');return n});const b=[[v[0],v[2],v[4]],[v[1],v[3],v[5]]];if(b[0].some((n,k)=>n>b[1][k]))throw Error('下限不能大于上限');return b})}
+async function load(){const result=await post('/api/color-threshold',{operation:'get',color:$('color').value});show(result.bands)}
+function task(fn){return async()=>{const buttons=[...document.querySelectorAll('button,select')];buttons.forEach(b=>b.disabled=true);try{await fn();$('status').textContent='完成'}catch(e){$('status').textContent=e.message}finally{buttons.forEach(b=>b.disabled=false)}}}
+$('color').onchange=task(load);$('count').onchange=()=>{const b=values();while(b.length<Number($('count').value))b.push([[0,0,0],[180,255,255]]);show(b.slice(0,Number($('count').value)))};
+$('start').onclick=task(async()=>{await post('/api/vision-mode',{mode:'material'});await post('/api/camera',{start:true});$('live').src='/stream?t='+Date.now();frozen=false});
+$('stop').onclick=task(async()=>{await post('/api/camera',{start:false});$('live').removeAttribute('src');frozen=false});
+$('freeze').onclick=task(async()=>{await post('/api/freeze',{});frozen=true;$('mask').src='/snapshot.jpg?t='+Date.now()});
+$('preview').onclick=task(async()=>{if(!frozen)throw Error('先冻结画面');const b=await post('/api/color-preview',{color:$('color').value,bands:values()},true);if(maskURL)URL.revokeObjectURL(maskURL);maskURL=URL.createObjectURL(b);$('mask').src=maskURL});
+$('save').onclick=task(async()=>{await post('/api/color-threshold',{operation:'save',color:$('color').value,bands:values()})});
+task(load)();
+</script></html>

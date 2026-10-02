@@ -1,10 +1,11 @@
 """Compile the production retry wrapper: repeat once, then continue."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-main = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
+main = read_main(ROOT / 'firmware/app/main.c')
 wrapper = main[main.index('/* ALIGN_STATION_RETRY_BEGIN */'):
                main.index('/* ALIGN_STATION_RETRY_END */')]
 harness = r'''

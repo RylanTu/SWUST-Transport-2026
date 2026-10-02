@@ -40,7 +40,7 @@ class MovingTaskScannerTests(unittest.TestCase):
         self.assertEqual(scanner_scope()['MovingTaskScanner']().frames.maxlen, 48)
 
     def test_fast_qr_uses_960_by_540_zbar_only(self):
-        tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree = ast.parse(Path(__file__).with_name('recognition.py').read_text(encoding='utf-8'))
         node = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == 'read_moving_task_qr')
         cv2 = SimpleNamespace(resize=Mock(return_value='small'),

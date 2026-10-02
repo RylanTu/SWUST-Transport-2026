@@ -1,10 +1,11 @@
 """Check production nav_turn against measured yaw, including repeated targets."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-source = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
+source = read_main(ROOT/'firmware/app/main.c')
 start = source.index('static uint8_t nav_turn_checked(float yaw)\n{')
 function = source[start:source.index('static float station_heading_error(float measured)\n{',start)]
 harness = r'''

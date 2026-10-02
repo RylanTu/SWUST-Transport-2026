@@ -9,19 +9,19 @@ YAW_OFFSET_DEG = 7.9  # set_yuantai_Angle command angle = physical angle + 7.9°
 GROUPS = ('rough_flat', 'rough_pickup', 'temp_flat', 'temp_stack')
 BLOCK_STACK_HEIGHT_MM = 60  # Measured block height; lift coordinates increase downward.
 _CURRENT = {
-    'rough_flat': ((114,127,141),(45,127,187),(109,127,236)),
-    'rough_pickup': ((114,127,141),(45,127,187),(109,127,236)),
-    'temp_flat': ((114,127,141),(45,127,187),(109,127,236)),
-    'temp_stack': ((114,127-BLOCK_STACK_HEIGHT_MM,141),
-                   (45,127-BLOCK_STACK_HEIGHT_MM,187),
-                   (109,127-BLOCK_STACK_HEIGHT_MM,236)),
+    'rough_flat': ((111.5,125,141.9),(47,125,189.9),(113.5,125,236.9)),
+    'rough_pickup': ((111.5,125,141.9),(47,125,189.9),(113.5,125,236.9)),
+    'temp_flat': ((111.5,125,141.9),(47,125,189.9),(113.5,125,236.9)),
+    'temp_stack': ((111.5,125-BLOCK_STACK_HEIGHT_MM,141.9),
+                   (47,125-BLOCK_STACK_HEIGHT_MM,189.9),
+                   (113.5,125-BLOCK_STACK_HEIGHT_MM,236.9)),
 }
 
 
 def defaults():
     result = {'version': 1, 'tray': {
-        'push_mm': 1.0, 'yaw_actual_deg': 54.9,
-        'pickup_lift_mm': 31, 'dropoff_lift_mm': 31, 'confirmed': True}}
+        'push_mm': 1.0, 'yaw_actual_deg': 61.8-YAW_OFFSET_DEG,
+        'pickup_lift_mm': 28, 'dropoff_lift_mm': 28, 'confirmed': True}}
     for group in GROUPS:
         result[group] = [dict(push_mm=float(push), lift_mm=int(lift),
                               yaw_actual_deg=float(command)-YAW_OFFSET_DEG,

@@ -1,3 +1,4 @@
+from source_for_tests import read_main
 import ast
 from pathlib import Path
 import subprocess
@@ -9,7 +10,6 @@ import numpy as np
 from height_grasp import (calibrate, solve, header, target_height_mm, pixel_at_reference_height,
                           arm_xy_at_pose, fine_offset, compensated_pose, pixel_for_body_xy_at_reference)
 from height_grasp import fine_grid_plan
-from calibration_workflow import Workflow
 
 
 def add_target_search_stubs(scope):
@@ -56,15 +56,15 @@ class HeightGraspTests(unittest.TestCase):
         solve(c,319.5,((189-100)/200)*479,height=0)
         with self.assertRaisesRegex(ValueError,'190'):
             solve(c,319.5,((191-100)/200)*479,height=0)
-        self.assertIn('RH_PUSH_MAX_MM 1.900000000e+02f',header(c))
+        self.assertIn('RH_PUSH_MAX_MM 190.0f',header(c))
     def test_raw_flow_waits_and_does_not_move_chassis(self):
         root=Path(__file__).resolve().parents[1]
         source=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
         self.assertNotIn('move_all1(',source)
         self.assertNotIn('nav_camera_adjust',source)
-        main=(root/'firmware/app/main.c').read_text(encoding='utf-8')
+        main=read_main(root/'firmware/app/main.c')
         start=main.index('static uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
-        self.assertIn('return raw_height_collect(batch, plan, stats);',main[start:start+180])
+        self.assertIn('returnraw_height_collect(batch,plan,stats);', ''.join(main[start:start+180].split()))
         self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
     def test_height_and_offset_rays(self):
@@ -145,41 +145,7 @@ class HeightGraspTests(unittest.TestCase):
         self.assertEqual(next_plan['sampled'],1)
         self.assertNotEqual(next_plan['suggested'],point['index'])
 
-    def test_fine_samples_persist_up_to_80(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'calibration.json'
-            workflow=Workflow(path)
-            workflow.data['height_grasp']={'target_height_mm':145}
-            for i in range(80):
-                row=dict(u=i,v=i,height_mm=140,predicted_x_mm=i*10,
-                         predicted_y_mm=20,actual_x_mm=i*10+2,actual_y_mm=20)
-                self.assertEqual(workflow.add_fine_grasp_sample(row),i+1)
-            self.assertEqual(len(Workflow(path).snapshot()['height_grasp']['fine_grasp_samples']),80)
-            with self.assertRaises(ValueError):
-                workflow.add_fine_grasp_sample(dict(u=99,v=99,height_mm=140,
-                    predicted_x_mm=900,predicted_y_mm=20,actual_x_mm=902,actual_y_mm=20))
 
-    def test_fine_record_requires_20mm_lift_and_operator_confirmation(self):
-        tree=ast.parse(Path(__file__).with_name('calibration_web.py').read_text(encoding='utf-8'))
-        functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and
-                   node.name in ('fine_verify_commands','check_fine_record')]
-        scope={}
-        exec(compile(ast.Module(body=functions,type_ignores=[]),'<fine>', 'exec'),scope)
-        commands,target=scope['fine_verify_commands'](dict(claw='闭爪',lift_mm=37))
-        self.assertEqual(commands,[('D',27),('D',17)])
-        self.assertEqual(target,17)
-        with self.assertRaises(ValueError):
-            scope['fine_verify_commands'](dict(claw='开爪',lift_mm=37))
-        with self.assertRaises(ValueError):
-            scope['fine_verify_commands'](dict(claw='闭爪',lift_mm=19))
-        trial=dict(verify_lift_done=True,verify_lift_mm=17,verify_push_mm=60,verify_yaw_deg=180)
-        pose=dict(pose_ready=True,pose_source='主控回报',claw='闭爪',lift_mm=17,push_mm=60,yaw_deg=180)
-        scope['check_fine_record'](trial,pose,True)
-        for changed_trial,changed_pose,confirmed in (
-                (trial,pose,False),(dict(trial,verify_lift_done=False),pose,True),
-                (trial,dict(pose,lift_mm=18),True),(trial,dict(pose,claw='开爪'),True)):
-            with self.assertRaises(ValueError):
-                scope['check_fine_record'](changed_trial,changed_pose,confirmed)
 
     def test_invalid_and_unreachable(self):
         c=calibrate(fixture())

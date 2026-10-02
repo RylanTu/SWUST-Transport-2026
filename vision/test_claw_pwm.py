@@ -1,4 +1,5 @@
 """Execute the actual register diagnostic without servo hardware."""
+from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 
 class ClawPWMTests(unittest.TestCase):
     def test_register_readback_detects_disabled_output_and_wrong_pin_mapping(self):
-        source=(Path(__file__).resolve().parents[1]/'firmware/app/main.c').read_text(encoding='utf-8')
+        source=read_main(Path(__file__).resolve().parents[1]/'firmware/app/main.c')
         start=source.index('static const char *grip_pwm_readback(int selector)')
         helper=source[start:source.index('\n}',start)+2]
         program=r'''
