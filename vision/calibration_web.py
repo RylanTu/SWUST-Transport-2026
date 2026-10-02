@@ -13,19 +13,24 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import cv2
+import numpy as np
 import serial
-from recognition import open_camera, working_frame, material_top_circles, color_mask
+from recognition import (open_camera, working_frame, material_top_circles,
+                         color_mask, COLOR_CALIBRATION)
 from station_ring import find_station_center
 from mechanical_calibration_client import request
 from calibration_workflow import Workflow
 from navigation_calibration import Navigation
 from height_grasp import (header as height_header, solve as height_solve,
-                          compensated_pose, arm_xy_at_pose, fine_grid_plan)
+                          compensated_pose, arm_xy_at_pose, fine_grid_plan, PUSH_MAX_MM)
 from material_center_calibration import (match_center, select_top_candidate,
                                          candidate_region_is_full)
+from material_circle_fast import material_color_mask
+from placement_calibration import PlacementCalibration, header as placement_header
+from placement_alignment import respond_station
 
 SPECS = {
     'center_u': (340,0,639,False,'RAW_IMAGE_CENTER_U'),
@@ -43,10 +48,10 @@ SPECS = {
     'settle_ms': (500,100,3000,True,'RAW_ALIGN_SETTLE_MS'),
     'vision_timeout_ms': (5000,1000,30000,True,'RAW_ALIGN_VISION_TIMEOUT_MS'),
     'pause_timeout_ms': (3000,1000,10000,True,'RAW_ALIGN_PAUSE_TIMEOUT_MS'),
-    'ready_push_mm': (40,0,250,True,'RAW_DEBUG_READY_PUSH_MM'),
+    'ready_push_mm': (40,0,PUSH_MAX_MM,True,'RAW_DEBUG_READY_PUSH_MM'),
     'grab_height_mm': (45,1,135,True,'RAW_DEBUG_GRAB_HEIGHT_MM'),
     'lift_max_mm': (135,1,135,True,'RAW_DEBUG_LIFT_MAX_MM'),
-    'push_limit_mm': (999,0,999,True,'RAW_DEBUG_PUSH_LIMIT_MM'),
+    'push_limit_mm': (PUSH_MAX_MM,0,PUSH_MAX_MM,True,'RAW_DEBUG_PUSH_LIMIT_MM'),
     'yaw_actual_deg': (180,0,360,False,None),
     'push_pulses_per_mm': (25.465,1,200,False,'RAW_DEBUG_PUSH_PULSES_PER_MM'),
 }
@@ -201,20 +206,30 @@ class Panel:
         self.token=secrets.token_urlsafe(24)
         self.settings=validate_settings({})
         if self.settings_path.exists():
-            self.settings=validate_settings(json.loads(self.settings_path.read_text()))
+            saved=json.loads(self.settings_path.read_text())
+            for key in ('ready_push_mm', 'push_limit_mm'):
+                if isinstance(saved.get(key), (int, float)):
+                    saved[key]=min(saved[key], PUSH_MAX_MM)
+            self.settings=validate_settings(saved)
         self.state=dict(version=None,busy=False,job=None,error=None,uncertain=False,
                         push_mm=None,lift_mm=None,yaw_deg=None,claw='未知',events=[],camera='关闭',candidates=[],
-                        vision_mode='material')
+                        vision_mode='material',recognition_error=None)
         self.camera_stop=threading.Event()
         self.camera_thread=None
         self.jpeg=None
         self.jpeg_at=0
         self.raw_frame=None
+        self.native_frame=None
+        self.native_sequence=0
+        self.native_at=0
         self.frozen=None
         self.frozen_id=None
         self.frozen_candidates=[]
+        self.frozen_detection_error=None
+        self.capture_dir=self.settings_path.with_name('calibration_failure_captures')
         self.fine_trial=None
         self.workflow=Workflow(self.settings_path.with_name('calibration_workflow.json'))
+        self.placement=PlacementCalibration(self.settings_path.with_name('placement_calibration.json'))
         self.navigation=Navigation(self.settings_path.with_name('navigation_calibration.json'))
         self.state.update(nav_node=None,nav_trim=None,nav_target=None,nav_stop_mode=None,
                           raw_alignment=None,claw_pwm=None,arm_yaw_pwm=None,
@@ -233,7 +248,28 @@ class Panel:
             data['calibration']=self.workflow.snapshot()
             data['fine_trial']=copy.deepcopy(self.fine_trial)
             data['navigation']=self.navigation.snapshot()
+            data['placement']=self.placement.snapshot()
             return data
+
+    def save_placement_pose(self, data):
+        if not self.motion_lock.acquire(False):
+            raise ValueError('动作进行中，请等机械臂停稳再保存')
+        try:
+            with self.lock:
+                if self.state['uncertain'] or not self.state['pose_ready'] or self.state['pose_source']!='主控回报':
+                    raise ValueError('先查询主控，确认推出、升降和旋转的实际姿态')
+                pose = dict(push_mm=self.state['push_mm'], lift_mm=self.state['lift_mm'],
+                            yaw_actual_deg=self.state['yaw_deg'],
+                            confirmed=data.get('confirmed') is True)
+                if data.get('group') == 'tray':
+                    pose['pickup_lift_mm']=self.state['lift_mm']
+                    pose['dropoff_lift_mm']=data.get('dropoff_lift_mm')
+            snapshot=self.placement.save_pose(data.get('group'),data.get('slot'),pose)
+            self.event('放置位实测值已保存：%s %s；下载 placement_config.h 后复制到固件并编译' %
+                       (data.get('group'),data.get('slot','')))
+            return snapshot
+        finally:
+            self.motion_lock.release()
 
     def save_settings(self,changes):
         with self.lock:
@@ -244,6 +280,93 @@ class Panel:
             temporary.replace(self.settings_path)
             self.settings=updated
         self.event('参数已保存；网页预览即时更新，STM32需导出配置后重新烧录')
+
+    def color_threshold(self, data):
+        """Read or persist material HSV bands used by the live recognizer."""
+        code=str(data.get('color',''))
+        if code not in '123456' or len(code)!=1:
+            raise ValueError('请选择有效颜色')
+        if data.get('operation')=='get':
+            return dict(color=code,bands=copy.deepcopy(
+                COLOR_CALIBRATION.ranges('material').get(code, [])))
+        if data.get('operation')!='save':
+            raise ValueError('颜色阈值操作无效')
+        bands=data.get('bands')
+        if not isinstance(bands,list) or len(bands) not in (1,2):
+            raise ValueError('HSV 色带格式无效')
+        updated=copy.deepcopy(COLOR_CALIBRATION.saved)
+        updated['groups']['material']['ranges'][code]=bands
+        COLOR_CALIBRATION.validate(updated)
+        path=COLOR_CALIBRATION.path
+        path.parent.mkdir(parents=True,exist_ok=True)
+        temporary=path.with_name(path.name+'.tmp')
+        temporary.write_text(json.dumps(updated,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+        temporary.replace(path)
+        COLOR_CALIBRATION.saved=updated
+        self.event('已保存%s色HSV阈值；原料识别即时使用'%({'1':'红','2':'黄','3':'蓝','4':'绿','5':'黑','6':'青'}[code]))
+        return dict(ok=True,color=code,bands=copy.deepcopy(bands))
+
+    def threshold_preview(self, code, bands=None):
+        """Render a saved or proposed production mask on the corrected frozen frame."""
+        if str(code) not in '123456' or len(str(code))!=1:
+            raise ValueError('颜色无效')
+        if bands is not None:
+            candidate=copy.deepcopy(COLOR_CALIBRATION.saved)
+            candidate['groups']['material']['ranges'][str(code)]=bands
+            COLOR_CALIBRATION.validate(candidate)
+        with self.lock:
+            frozen=self.frozen
+        if not frozen:
+            raise ValueError('请先启动相机并冻结一帧画面')
+        frame=cv2.imdecode(np.frombuffer(frozen,dtype=np.uint8),cv2.IMREAD_COLOR)
+        if frame is None:
+            raise ValueError('冻结图像无法读取')
+        hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+        mask=(color_mask(hsv,str(code),'material') if bands is None else
+              material_color_mask(hsv,str(code),bands))
+        overlay=frame.copy()
+        overlay[mask>0]=(40,220,90)
+        preview=cv2.addWeighted(frame,.58,overlay,.42,0)
+        cv2.putText(preview,'HSV mask: '+str(code)+'  pixels: '+str(int(cv2.countNonZero(mask))),
+                    (10,24),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),2)
+        ok,jpg=cv2.imencode('.jpg',preview,[cv2.IMWRITE_JPEG_QUALITY,88])
+        if not ok: raise ValueError('阈值预览生成失败')
+        return jpg.tobytes()
+
+    def save_failed_frame(self, data):
+        frame_id=data.get('frame_id')
+        with self.lock:
+            if not frame_id or frame_id!=self.frozen_id or not self.frozen:
+                raise ValueError('冻结画面已失效，请重新冻结后保存')
+            jpg=bytes(self.frozen)
+            candidates=copy.deepcopy(self.frozen_candidates)
+            detection_error=self.frozen_detection_error
+        now=time.strftime('%Y%m%d-%H%M%S')
+        suffix=secrets.token_hex(3)
+        stem=now+'-'+suffix
+        self.capture_dir.mkdir(parents=True,exist_ok=True)
+        label=str(data.get('label','识别失败'))[:120]
+        color=str(data.get('color',''))
+        if color and (len(color)!=1 or color not in '123456'): raise ValueError('颜色无效')
+        selected=data.get('selected')
+        if selected is not None:
+            if not isinstance(selected,dict): raise ValueError('手动选点格式无效')
+            u,v=selected.get('u'),selected.get('v')
+            if any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in (u,v)) or not (0<=u<640 and 0<=v<480):
+                raise ValueError('手动选点超出画面')
+            selected=dict(u=float(u),v=float(v))
+        metadata=dict(time=time.strftime('%Y-%m-%d %H:%M:%S'),frame_id=frame_id,
+                      label=label,color=color or None,selected=selected,
+                      image_space='corrected_640x480',
+                      material_threshold_bands=copy.deepcopy(COLOR_CALIBRATION.ranges('material').get(color)) if color else None,
+                      candidate_count=len(candidates),candidates=candidates,
+                      detection_error=detection_error,
+                      recognized_selected_color=any(c['color']==color for c in candidates) if color else None)
+        (self.capture_dir/(stem+'.jpg')).write_bytes(jpg)
+        (self.capture_dir/(stem+'.json')).write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+        self.event('精细标定画面已保存：'+stem+'.jpg')
+        return dict(ok=True,filename=stem+'.jpg',metadata=stem+'.json',
+                    url='/captures/'+stem+'.jpg',directory=str(self.capture_dir))
 
     def start_camera(self):
         if uart_users(self.port):
@@ -262,6 +385,7 @@ class Panel:
             if self.state['vision_mode'] != mode:
                 self.state['vision_mode'] = mode
                 self.state['candidates'] = []
+                self.state['recognition_error'] = None
                 self.fine_trial = None
         self.event('视觉预览模式：' + ('原料物块' if mode == 'material' else '加工区圆环'))
 
@@ -272,6 +396,7 @@ class Panel:
             self.frozen=None
             self.frozen_id=None
             self.frozen_candidates=[]
+            self.frozen_detection_error=None
             self.fine_trial=None
 
     def camera_worker(self):
@@ -283,6 +408,10 @@ class Panel:
             while not self.camera_stop.is_set():
                 ok,native=cap.read()
                 if not ok: raise RuntimeError('相机读取失败')
+                with self.lock:
+                    self.native_frame=native.copy()
+                    self.native_sequence+=1
+                    self.native_at=time.monotonic()
                 raw=working_frame(native)
                 with self.lock: self.raw_frame=raw.copy()
                 with self.lock:
@@ -290,7 +419,7 @@ class Panel:
                     mode=self.state['vision_mode']
                 rows=[]
                 if mode == 'ring':
-                    frame=raw.copy()
+                    frame=self.workflow.correct(raw)
                     target_u,target_v=s['center_u'],s['center_v']
                     result=find_station_center(frame,target=(target_u,target_v))
                     if result is not None:
@@ -305,7 +434,14 @@ class Panel:
                     target_u,target_v=s['center_u'],s['center_v']
                     # Show the same colour-specific candidates as the frozen
                     # frame; the old fixed 36 px preview radius hid larger tops.
-                    for candidate in material_candidates(frame,self.workflow.snapshot().get('height_grasp')):
+                    try:
+                        material_rows=material_candidates(frame,self.workflow.snapshot().get('height_grasp'))
+                        recognition_error=None
+                    except Exception as exc:
+                        material_rows=[]
+                        recognition_error=str(exc)[:200]
+                    with self.lock: self.state['recognition_error']=recognition_error
+                    for candidate in material_rows:
                         u,v,r=candidate['u'],candidate['v'],candidate['r']
                         rows.append(dict(u=round(u,1),v=round(v,1),r=round(r,1),color=candidate['color'],kind='material',
                                          du=round(u-target_u,1),dv=round(v-target_v,1)))
@@ -330,8 +466,10 @@ class Panel:
             with self.lock:
                 if not self.state['camera'].startswith('错误'): self.state['camera']='关闭'
                 self.jpeg=None;self.jpeg_at=0;self.state['candidates']=[]
+                self.state['recognition_error']=None
                 self.raw_frame=None
-                self.frozen=None;self.frozen_id=None;self.frozen_candidates=[];self.fine_trial=None
+                # Keep an already frozen diagnostic frame if the camera fails.
+                # The operator can still save it; explicit stop/clear removes it.
 
     def calibration(self,data):
         if not self.motion_lock.acquire(False): raise ValueError('动作进行中，请等机构停稳再标定')
@@ -344,6 +482,7 @@ class Panel:
                     self.frozen=None
                     self.frozen_id=None
                     self.frozen_candidates=[]
+                    self.frozen_detection_error=None
                 return dict(ok=True)
             if op in ('freeze','lens_sample','fiducial_sample','fiducial_ground'):
                 with self.lock:
@@ -357,18 +496,29 @@ class Panel:
                     return self.workflow.fit_fiducial_ground(frame,data.get('origin_x_mm'),data.get('origin_y_mm'),data.get('tag_mm',30))
                 else:
                     corrected=self.workflow.correct(frame)
-                    candidates=[]
-                    # Detect on the same corrected pixels shown to the operator.
-                    for row in material_candidates(corrected,self.workflow.snapshot().get('height_grasp')):
-                        candidates.append(dict(u=float(row['u']),v=float(row['v']),
-                                               r=float(row['r']),color=row['color'],
-                                               quality=float(row['quality'])))
                     ok,jpg=cv2.imencode('.jpg',corrected)
                     if not ok: raise ValueError('冻结画面失败')
                     with self.lock:
                         self.frozen=jpg.tobytes();self.frozen_id=secrets.token_hex(12)
+                        self.frozen_candidates=[];self.frozen_detection_error=None
+                    candidates=[]
+                    # Detect on the same corrected pixels shown to the operator.
+                    detection_error=None
+                    try:
+                        for row in material_candidates(corrected,self.workflow.snapshot().get('height_grasp')):
+                            candidates.append(dict(u=float(row['u']),v=float(row['v']),
+                                                   r=float(row['r']),color=row['color'],
+                                                   quality=float(row['quality'])))
+                    except Exception as exc:
+                        candidates=[]
+                        detection_error=str(exc)[:200]
+                        self.event('冻结画面已保存，但圆心识别失败：'+detection_error)
+                    with self.lock:
                         self.frozen_candidates=candidates
-                    return dict(frame_id=self.frozen_id,candidates=copy.deepcopy(candidates))
+                        self.frozen_detection_error=detection_error
+                        frame_id=self.frozen_id
+                    return dict(frame_id=frame_id,candidates=copy.deepcopy(candidates),
+                                detection_error=detection_error)
             elif op=='height_predict':
                 if data.get('frame_id')!=self.frozen_id or not self.frozen_id:
                     raise ValueError('冻结画面已失效')
@@ -389,9 +539,6 @@ class Panel:
                 config=self.workflow.snapshot()['height_grasp']
                 if not config: raise ValueError('先保存四角与机械参数')
                 height=data.get('height_mm')
-                color=str(data.get('color',''))
-                if color not in ('1','2','3','4','5','6'):
-                    raise ValueError('请先选择当前物块颜色')
                 if isinstance(height,bool) or not isinstance(height,(int,float)) or not math.isfinite(height):
                     raise ValueError('填写物块顶面离地高度 mm')
                 base=height_solve(config,data['u'],data['v'],height,
@@ -399,7 +546,8 @@ class Panel:
                 solved=compensated_pose(config,data['u'],data['v'],height,
                                         input_undistorted=self.workflow.snapshot()['undistort'])
                 with self.lock: candidates=copy.deepcopy(self.frozen_candidates)
-                center_match=match_center(candidates,data['u'],data['v'],color)
+                center_match=match_center(candidates,data['u'],data['v'])
+                color=center_match['detected_color']
                 trial=dict(id=secrets.token_hex(8),frame_id=self.frozen_id,u=data['u'],v=data['v'],
                            color=color,center_match=center_match,
                            height_mm=height,baseline_x_mm=base['x_mm'],baseline_y_mm=base['y_mm'],
@@ -484,7 +632,9 @@ class Panel:
                     raise ValueError('冻结画面已失效，请重新冻结并点击')
                 self.workflow.edit(op,data)
             if op in ('undistort','clear_lens','fit_lens','fit_fiducial_lens'):
-                with self.lock: self.frozen=None;self.frozen_id=None;self.frozen_candidates=[]
+                with self.lock:
+                    self.frozen=None;self.frozen_id=None;self.frozen_candidates=[]
+                    self.frozen_detection_error=None
             self.event('标定操作完成：'+str(op))
             return dict(ok=True)
         finally: self.motion_lock.release()
@@ -502,8 +652,18 @@ class Panel:
         finally: self.motion_lock.release()
 
     def start_job(self,action,value=None):
-        if action not in ('query','pwm_query','push_step','push_to','lift_to','yaw_to','prepare','open','close','grasp','upper','fine_move','fine_grasp','fine_verify','raw_unlock','nav_query','nav_x','nav_y','nav_continue','nav_capture','nav_goto_step','nav_goto_target'):
+        if action not in ('placement_push_to','placement_lift_to','placement_yaw_to','station_align','query','pwm_query','push_step','push_to','lift_to','yaw_to','prepare','open','close','grasp','upper','fine_move','fine_grasp','fine_verify','tray_index','raw_unlock','nav_query','nav_x','nav_y','nav_continue','nav_capture','nav_goto_step','nav_goto_target'):
             raise ValueError('动作无效')
+        if action.startswith('placement_'):
+            if action=='placement_lift_to':
+                if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=135:
+                    raise ValueError('升降目标必须为0～135整数毫米')
+            else:
+                tenth(value,'放置动作目标')
+                low,high=(1,PUSH_MAX_MM) if action=='placement_push_to' else (0,360)
+                if not low<=value<=high:raise ValueError('放置动作目标超出范围')
+        if action=='station_align' and (isinstance(value,bool) or not isinstance(value,int) or value not in (0,1,2)):
+            raise ValueError('三圆对正区域必须为粗加工或暂存')
         if action in ('fine_move','fine_grasp','fine_verify'):
             with self.lock: trial=copy.deepcopy(self.fine_trial)
             if not trial or value!=trial['id']:
@@ -516,6 +676,8 @@ class Panel:
             raise ValueError('升降机构只支持整数毫米')
         if action=='push_step' and (not -5<=value<=5 or value==0): raise ValueError('前推单步只允许±0.1～5mm')
         if action=='yaw_to' and not 0<=value<=360: raise ValueError('机械臂旋转角必须在0～360度PWM范围内')
+        if action=='tray_index' and (isinstance(value,bool) or not isinstance(value,int) or value<1 or value>3):
+            raise ValueError('转盘槽位必须为1～3')
         if action=='raw_unlock':
             if value!=1 or isinstance(value,bool): raise ValueError('需要明确确认进入手动标定')
             with self.lock:
@@ -618,7 +780,83 @@ class Panel:
                     with self.lock:self.state['claw_pwm']=readings
                     self.event('夹爪PWM寄存器：'+' / '.join(readings)+'；寄存器不能证明引脚波形或舵机到位');return
                 if action=='query': self.event('主控版本：'+version);return
+                if action.startswith('placement_'):
+                    with self.lock: pose=copy.deepcopy(self.state);settings=dict(self.settings)
+                    field={'placement_lift_to':'lift_mm','placement_push_to':'push_mm',
+                           'placement_yaw_to':'yaw_deg'}[action]
+                    if pose['pose_ready'] and pose[field] is not None and abs(pose[field]-value)<.05:
+                        self.event('放置标定%s已到位，跳过重复指令'%field)
+                        return
+                    self.event('检查正常速度指令支持：E -1')
+                    if version!='RAW GRAB V7' or request(port,sequence_start,'E',-1)!='BULK V1':
+                        raise ValueError('正常速度放置动作需要烧录新增 BULK V1 指令的标定固件')
+                    if not pose['pose_ready']:raise ValueError('先建立机械臂准备位')
+                    if action=='placement_lift_to' and value>settings['lift_max_mm']:
+                        raise ValueError('升降目标超出当前软件上限')
+                    if action=='placement_yaw_to' and (pose['lift_mm']>=25 or pose['push_mm']>10):
+                        raise ValueError('整段旋转前须抬至25mm以下并收臂至10mm内')
+                    if action=='placement_push_to' and not settings['ready_push_mm']-settings['push_limit_mm']<=value<=settings['ready_push_mm']+settings['push_limit_mm']:
+                        raise ValueError('推出目标超出当前软范围')
+                    commands=[]
+                    if action=='placement_lift_to':commands=[('M',value)]
+                    else:
+                        whole,fraction=divmod(tenth(value,'目标'),10)
+                        commands=[('E',fraction),('N' if action=='placement_push_to' else 'Z',whole)]
+                    for seq,(op,number) in enumerate(commands,sequence_start+1):
+                        if self.cancel.is_set():return
+                        self.event('发送正常速度指令：%s %s'%(op,number))
+                        try:
+                            result=request(port,seq,op,number)
+                        except TimeoutError:
+                            with self.lock:self.state.update(uncertain=True,pose_ready=False)
+                            raise
+                        if result!='DONE':
+                            with self.lock:self.state.update(uncertain=True,pose_ready=False)
+                            raise ValueError('正常速度动作未完成：'+result)
+                    self.read_raw_v6_pose(port,sequence_start+1+len(commands),version)
+                    self.event('放置标定整段动作完成，使用正式速度')
+                    return
+                if action=='station_align':
+                    if version!='RAW GRAB V7' or request(port,sequence_start,'K',0)!='STATION V1':
+                        raise ValueError('三圆对正需要重新烧录新增 K 指令的 RAW GRAB V7 固件')
+                    if value==0:return
+                    with self.lock:
+                        pose=copy.deepcopy(self.state)
+                        target=(self.settings['center_u'],self.settings['center_v'])
+                    if not pose['pose_ready'] or pose['lift_mm']!=0 or pose['push_mm']>10:
+                        raise ValueError('三圆对正前请抬起夹爪并收臂至10mm内')
+                    if not self.camera_thread or not self.camera_thread.is_alive():
+                        raise ValueError('三圆对正需要先开启实时相机')
+                    config=self.workflow.snapshot()['height_grasp']
+                    def get_frame(previous):
+                        with self.lock:
+                            if self.native_frame is None or self.native_sequence==previous:return None
+                            return self.native_frame.copy(),self.native_sequence,self.native_at
+                    def on_command(stream,command):
+                        result=respond_station(stream,command,get_frame,config,target,self.cancel)
+                        self.event('三圆%s识别：%s'%('细定位' if command in ('8','0') else '连线与粗定位',
+                                   '未检出稳定圆心' if result is None else 'U=%.1f V=%.1f'%(result['u'],result['v'])))
+                    result=request(port,sequence_start+1,'K',value,timeout=110,on_command=on_command)
+                    with self.lock:self.state['station_alignment']=result
+                    if result!='ALIGN OK':raise ValueError('三圆未对正：'+result+'；可在当前位置重试')
+                    self.event('三圆对正完成，使用正式流程速度；可继续转盘取料和试放')
+                    return
                 with self.lock: pose=copy.deepcopy(self.state);settings=dict(self.settings)
+                if action=='tray_index':
+                    if version!='RAW GRAB V7': raise ValueError('转盘标定点动需要新 RAW GRAB V7 标定固件')
+                    if not pose['pose_ready'] or pose['lift_mm']!=0 or pose['push_mm']>10:
+                        raise ValueError('转盘只能在机械臂升降0mm且滑台收回到10mm内时转动')
+                    try:
+                        result=request(port,sequence_start,'J',value)
+                    except TimeoutError:
+                        with self.lock: self.state.update(uncertain=True,pose_ready=False)
+                        raise
+                    self.event('转盘槽位%d → %s'%(value,result))
+                    if result!='DONE':
+                        with self.lock: self.state.update(uncertain=True,pose_ready=False)
+                        raise ValueError('转盘未完成移动：'+result)
+                    self.read_raw_v6_pose(port,sequence_start+1,version)
+                    return
                 if action in ('fine_move','fine_grasp','fine_verify') and version not in ('RAW GRAB V6','RAW GRAB V7'):
                     raise ValueError('精细试夹需要 RAW GRAB V6/V7 主控姿态回报')
                 if version in ('RAW GRAB V6','RAW GRAB V7') and not pose['pose_ready'] and action not in ('prepare','open'):
@@ -639,14 +877,14 @@ class Panel:
                 verify_target=None
                 precise=version=='RAW GRAB V7'
                 if action=='push_step':
-                    if pose['push_mm'] is not None and not 0<=pose['push_mm']+value<=250:
-                        raise ValueError('前推绝对目标必须在0～250mm')
+                    if pose['push_mm'] is not None and not 0<=pose['push_mm']+value<=PUSH_MAX_MM:
+                        raise ValueError('前推绝对目标必须在0～190mm')
                     if precise: commands=[('f',tenth(value,'前推单步'))]
                     elif value==int(value): commands=[('F',int(value))]
                     else: raise ValueError('小数推出动作需要 RAW GRAB V7 固件')
                 elif action=='push_to':
                     if pose['push_mm'] is None: raise ValueError('前推软件坐标未知，先确认准备位')
-                    if not 0<=value<=250: raise ValueError('前推绝对目标必须在0～250mm')
+                    if not 0<=value<=PUSH_MAX_MM: raise ValueError('前推绝对目标必须在0～190mm')
                     if not settings['ready_push_mm']-settings['push_limit_mm']<=value<=settings['ready_push_mm']+settings['push_limit_mm']:
                         raise ValueError('前推目标超出网页软范围；STM32也有独立限位')
                     commands=push_commands(pose['push_mm'],value,precise)
@@ -668,8 +906,8 @@ class Panel:
                     if not trial or value!=trial['id']: raise ValueError('试夹目标已失效')
                     if pose['push_mm'] is None or pose['lift_mm'] is None or pose['yaw_deg'] is None:
                         raise ValueError('先执行机械臂准备位')
-                    if not 0<=trial['push_mm']<=250:
-                        raise ValueError('目标推出必须在0～250mm')
+                    if not 0<=trial['push_mm']<=PUSH_MAX_MM:
+                        raise ValueError('目标推出必须在0～190mm')
                     if not settings['ready_push_mm']-settings['push_limit_mm']<=trial['push_mm']<=settings['ready_push_mm']+settings['push_limit_mm']:
                         raise ValueError('目标推出超出网页软范围')
                     commands=[('O',0)]
@@ -851,6 +1089,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/advanced':
                 page=Path(__file__).with_name('calibration_web.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
                 self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/placement':
+                page=Path(__file__).with_name('placement_calibration.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
+                self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/placement_calibration_ui.js':
+                self.send(200,Path(__file__).with_name('placement_calibration_ui.js').read_text(encoding='utf-8'),'text/javascript; charset=utf-8')
             elif path=='/fine_calibration_ui.js':
                 self.send(200,Path(__file__).with_name('fine_calibration_ui.js').read_text(encoding='utf-8'),'text/javascript; charset=utf-8')
             elif path=='/api/state': self.send(200,json.dumps(panel.snapshot(),ensure_ascii=False))
@@ -861,6 +1104,20 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/snapshot.jpg':
                 with panel.lock: frozen=panel.frozen
                 self.send(200,frozen,'image/jpeg') if frozen else self.send(404,'{}')
+            elif path=='/threshold-preview.jpg':
+                query=parse_qs(urlparse(self.path).query)
+                preview=panel.threshold_preview(query.get('color',[''])[0])
+                self.send(200,preview,'image/jpeg')
+            elif path.startswith('/captures/'):
+                filename=path.rsplit('/',1)[-1]
+                if not re.match(r'^[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\.(jpg|json)$',filename):
+                    self.send(404,'{}');return
+                target=panel.capture_dir/filename
+                if target.is_file():
+                    kind='image/jpeg' if filename.endswith('.jpg') else 'application/json; charset=utf-8'
+                    self.send(200,target.read_bytes(),kind,
+                              {'Content-Disposition':'attachment; filename="'+filename+'"'})
+                else: self.send(404,'{}')
             elif path=='/download/calibration.json':
                 self.send(200,json.dumps(panel.workflow.snapshot(),ensure_ascii=False,indent=2),'application/json',
                           {'Content-Disposition':'attachment; filename="calibration_workflow.json"'})
@@ -875,6 +1132,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/download/navigation.json':
                 self.send(200,json.dumps(panel.navigation.snapshot()['config'],indent=2),'application/json',
                           {'Content-Disposition':'attachment; filename="navigation_calibration.json"'})
+            elif path=='/download/placement_config.h':
+                self.send(200,placement_header(panel.placement.snapshot()),'text/plain; charset=utf-8',
+                          {'Content-Disposition':'attachment; filename="placement_config.h"'})
+            elif path=='/download/placement_calibration.json':
+                self.send(200,json.dumps(panel.placement.snapshot(),ensure_ascii=False,indent=2),'application/json',
+                          {'Content-Disposition':'attachment; filename="placement_calibration.json"'})
             elif path=='/download/calibration-kit.pdf':
                 target=Path(__file__).with_name('calibration_kit.pdf')
                 if not target.exists(): target=Path(__file__).resolve().parents[1]/'output/pdf/fiducial_calibration_kit.pdf'
@@ -896,6 +1159,8 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(.15)
             else: self.send(404,'{}')
         except (BrokenPipeError,ConnectionResetError): pass
+        except (ValueError,OSError) as exc:
+            self.send(409,json.dumps({'error':str(exc)},ensure_ascii=False))
 
     def do_POST(self):
         panel=self.server.panel
@@ -911,6 +1176,14 @@ class Handler(BaseHTTPRequestHandler):
             path=urlparse(self.path).path
             if path=='/api/calibration':
                 self.send(200,json.dumps(panel.calibration(data),ensure_ascii=False));return
+            elif path=='/api/color-threshold':
+                self.send(200,json.dumps(panel.color_threshold(data),ensure_ascii=False));return
+            elif path=='/api/color-preview':
+                self.send(200,panel.threshold_preview(data.get('color'),data.get('bands')),'image/jpeg');return
+            elif path=='/api/failure-capture':
+                self.send(200,json.dumps(panel.save_failed_frame(data),ensure_ascii=False));return
+            elif path=='/api/placement':
+                self.send(200,json.dumps(panel.save_placement_pose(data),ensure_ascii=False));return
             elif path=='/api/navigation':
                 if not panel.motion_lock.acquire(False): raise ValueError('动作期间不能修改导航配置')
                 try: panel.navigation.save(data)

@@ -87,7 +87,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
     uint8_t slot,i,expected; float u,v,push,yaw,lift;
     if(!RAW_HEIGHT_CALIBRATED) { hmi_show_vision_state("RAW NEED CAL");return 0; }
     if (!placement_tray.confirmed || placement_tray.push_mm < 1.0f ||
-        placement_tray.push_mm > 250.0f ||
+        placement_tray.push_mm > 190.0f ||
         TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
     { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
     /* Navigation can request the first colour as soon as the camera is stable,

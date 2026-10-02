@@ -1,0 +1,147 @@
+"""Saved physical arm poses for the placement calibration panel."""
+import copy
+import json
+import math
+from pathlib import Path
+from height_grasp import PUSH_MAX_MM
+
+YAW_OFFSET_DEG = 7.9  # set_yuantai_Angle command angle = physical angle + 7.9°
+GROUPS = ('rough_flat', 'rough_pickup', 'temp_flat', 'temp_stack')
+BLOCK_STACK_HEIGHT_MM = 60  # Measured block height; lift coordinates increase downward.
+_CURRENT = {
+    'rough_flat': ((114,127,141),(45,127,187),(109,127,236)),
+    'rough_pickup': ((114,127,141),(45,127,187),(109,127,236)),
+    'temp_flat': ((114,127,141),(45,127,187),(109,127,236)),
+    'temp_stack': ((114,127-BLOCK_STACK_HEIGHT_MM,141),
+                   (45,127-BLOCK_STACK_HEIGHT_MM,187),
+                   (109,127-BLOCK_STACK_HEIGHT_MM,236)),
+}
+
+
+def defaults():
+    result = {'version': 1, 'tray': {
+        'push_mm': 1.0, 'yaw_actual_deg': 54.9,
+        'pickup_lift_mm': 31, 'dropoff_lift_mm': 31, 'confirmed': True}}
+    for group in GROUPS:
+        result[group] = [dict(push_mm=float(push), lift_mm=int(lift),
+                              yaw_actual_deg=float(command)-YAW_OFFSET_DEG,
+                              confirmed=True)
+                         for push, lift, command in _CURRENT[group]]
+    return result
+
+
+def pose(push_mm, lift_mm, yaw_actual_deg, confirmed):
+    values = (push_mm, lift_mm, yaw_actual_deg)
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x)
+           for x in values):
+        raise ValueError('放置位置必须是有限数字')
+    if (not 1 <= push_mm <= PUSH_MAX_MM or isinstance(lift_mm, bool)
+            or not isinstance(lift_mm, int) or not 0 <= lift_mm <= 135):
+        raise ValueError('推出须为1～190mm，升降须为0～135mm整数')
+    if not 0 <= yaw_actual_deg <= 360:
+        raise ValueError('机械臂实际角度须为0～360°')
+    if not isinstance(confirmed, bool):
+        raise ValueError('请勾选确认此组实际放置位已经试放')
+    return dict(push_mm=round(float(push_mm), 1), lift_mm=lift_mm,
+                yaw_actual_deg=round(float(yaw_actual_deg), 1), confirmed=confirmed)
+
+
+def validate(data):
+    if not isinstance(data, dict) or data.get('version') != 1:
+        raise ValueError('放置标定文件版本无效')
+    tray = data.get('tray')
+    if not isinstance(tray, dict):
+        raise ValueError('转盘取放位缺失')
+    checked_tray = pose(tray.get('push_mm'), tray.get('pickup_lift_mm'),
+                        tray.get('yaw_actual_deg'), tray.get('confirmed'))
+    dropoff = tray.get('dropoff_lift_mm')
+    if isinstance(dropoff, bool) or not isinstance(dropoff, int) or not 0 <= dropoff <= 135:
+        raise ValueError('转盘放置升降须为0～135mm整数')
+    checked_tray.update(pickup_lift_mm=checked_tray.pop('lift_mm'),
+                         dropoff_lift_mm=dropoff)
+    result = {'version': 1, 'tray': checked_tray}
+    for group in GROUPS:
+        rows = data.get(group)
+        if not isinstance(rows, list) or len(rows) != 3:
+            raise ValueError(group + ' 必须有1～3号三个位置')
+        result[group] = [pose(row.get('push_mm'), row.get('lift_mm'),
+                              row.get('yaw_actual_deg'), row.get('confirmed'))
+                         for row in rows]
+    return result
+
+
+class PlacementCalibration:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.data = defaults()
+        if self.path.exists():
+            self.data = validate(json.loads(self.path.read_text(encoding='utf-8')))
+
+    def snapshot(self):
+        return copy.deepcopy(self.data)
+
+    def save_pose(self, group, slot, values):
+        if group == 'tray':
+            checked = pose(values.get('push_mm'), values.get('pickup_lift_mm'),
+                           values.get('yaw_actual_deg'), values.get('confirmed'))
+            dropoff = values.get('dropoff_lift_mm')
+            if isinstance(dropoff, bool) or not isinstance(dropoff, int) or not 0 <= dropoff <= 135:
+                raise ValueError('转盘放置升降须为0～135mm整数')
+            checked['pickup_lift_mm'] = checked.pop('lift_mm')
+            checked['dropoff_lift_mm'] = dropoff
+            self.data['tray'] = checked
+        else:
+            if group not in GROUPS or isinstance(slot, bool) or slot not in (1, 2, 3):
+                raise ValueError('放置工位或槽位无效')
+            checked = pose(values.get('push_mm'), values.get('lift_mm'),
+                           values.get('yaw_actual_deg'), values.get('confirmed'))
+            self.data[group][slot-1] = checked
+        self.save()
+        return self.snapshot()
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(self.data, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        temporary.replace(self.path)
+
+
+def header(data):
+    data = validate(data)
+
+    def cpose(row):
+        return '{%.1ff, %d, %.1ff, %d}' % (
+            row['push_mm'], row.get('lift_mm', row.get('pickup_lift_mm')),
+            row['yaw_actual_deg'] + YAW_OFFSET_DEG, int(row['confirmed']))
+
+    tray = data['tray']
+    rows = []
+    for group, name in (('rough_flat','placement_rough_flat'),
+                        ('rough_pickup','placement_rough_pickup'),
+                        ('temp_flat','placement_temp_flat'),
+                        ('temp_stack','placement_temp_stack')):
+        rows.append('static const PlacementPose %s[3] = {\n    %s\n};' % (
+            name, ', '.join(cpose(row) for row in data[group])))
+    return '''#ifndef PLACEMENT_CONFIG_H
+#define PLACEMENT_CONFIG_H
+
+/* Generated by the placement calibration page. Yaw command includes +7.9°. */
+typedef struct { float push_mm; int lift_mm; float yaw_command_deg; unsigned char confirmed; } PlacementPose;
+#define ARM_RETRACT_PUSH_MM 10.0f
+#define ARM_PUSH_SPEED_RPM 2000
+#define ARM_FINAL_RETRACT_SPEED_RPM 1500
+#define ARM_LIFT_SPEED_RPM 3600
+#define ARM_PARALLEL_PUSH_MIN_MM 20.0f
+#define ARM_PARALLEL_LIFT_MIN_MM 30
+#define ARM_PARALLEL_PUSH_WAYPOINT_MM 21.0f
+#define ARM_PARALLEL_LIFT_WAYPOINT_MM 31
+#define ARM_YAW_START_LIFT_MM 24
+#define TRAY_INDEX_ARM_CLEAR_YAW_DEG 120.0f
+#define PLACEMENT_TRAY_CONFIRMED %d
+#define TRAY_PICKUP_LIFT_MM %d
+#define TRAY_DROPOFF_LIFT_MM %d
+static const PlacementPose placement_tray = {%0.1ff, TRAY_PICKUP_LIFT_MM, %0.1ff, PLACEMENT_TRAY_CONFIRMED};
+%s
+#endif
+''' % (int(tray['confirmed']), tray['pickup_lift_mm'], tray['dropoff_lift_mm'],
+       tray['push_mm'], tray['yaw_actual_deg']+YAW_OFFSET_DEG, '\n'.join(rows))

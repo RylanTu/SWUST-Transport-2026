@@ -262,7 +262,7 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 */
 double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
 {
-    if (target_pos != target_pos || target_pos > 250.0f || target_pos < 0.0f){
+    if (target_pos != target_pos || target_pos > 190.0f || target_pos < 0.0f){
         OLED_ShowString(1, 1, "error:OUT");
         while(1){}
     }

@@ -22,6 +22,62 @@ class Port:
 
 
 class PanelTests(unittest.TestCase):
+    def test_placement_already_at_target_sends_only_pose_queries(self):
+        def response(op,n):
+            if op=='A':return 'CAL MANUAL'
+            if op=='V':return ('P+010L000Y180','W1500Y180','T+0100A1800')[n]
+            raise AssertionError('An already positioned axis must not receive '+op)
+        for action,target in [('placement_lift_to',0),('placement_push_to',10),
+                              ('placement_yaw_to',180)]:
+            calls=self.run_job(action,target,response,version='RAW GRAB V7')
+            self.assertEqual(calls,[('Q',0),('A',0),('V',0),('V',1),('V',2)])
+            self.assertIsNone(self.panel.state['error'])
+
+    def test_placement_bulk_moves_once_and_preserves_decimal_pose(self):
+        pose=dict(push=10.0,yaw=180.0,lift=0,fraction=0)
+        def response(op,n):
+            if op=='A':return 'CAL MANUAL'
+            if op=='E':
+                if n==-1:return 'BULK V1'
+                pose['fraction']=n;return 'DONE'
+            if op=='Z':pose['yaw']=n+pose['fraction']/10;return 'DONE'
+            if op=='N':pose['push']=n+pose['fraction']/10;return 'DONE'
+            if op=='M':pose['lift']=n;return 'DONE'
+            if op=='V':
+                if n==0:return 'P%+04dL%03dY%03d'%(round(pose['push']),pose['lift'],round(pose['yaw']))
+                if n==1:return 'W1500Y%03d'%round(pose['yaw'])
+                return 'T%+05dA%04d'%(round(pose['push']*10),round(pose['yaw']*10))
+            return 'DONE'
+        for action,target,operation in [('placement_yaw_to',190.3,'Z'),
+                                        ('placement_push_to',83.7,'N'),
+                                        ('placement_lift_to',127,'M')]:
+            calls=self.run_job(action,target,response,version='RAW GRAB V7')
+            self.assertEqual(sum(op==operation for op,_ in calls),1)
+            self.assertFalse(any(op in ('R','r','F','f','D') for op,_ in calls))
+            self.assertIsNone(self.panel.state['error'])
+        self.assertEqual(self.panel.state['yaw_deg'],190.3)
+        self.assertEqual(self.panel.state['push_mm'],83.7)
+        self.assertEqual(self.panel.state['lift_mm'],127)
+
+    def test_old_v7_has_no_bulk_motion_fallback(self):
+        def response(op,n):
+            if op=='A':return 'CAL MANUAL'
+            if op=='V':return ('P+010L000Y180','W1500Y180','T+0100A1800')[n]
+            return 'RANGE'
+        calls=self.run_job('placement_yaw_to',190,response,version='RAW GRAB V7')
+        self.assertEqual(calls[-1],('E',-1))
+        self.assertFalse(any(op in ('Z','R','r') for op,_ in calls))
+        self.assertIn('BULK V1',self.panel.state['error'])
+
+    def test_old_v7_rejects_station_align_without_sending_motion(self):
+        def response(op,n):
+            if op=='A':return 'CAL MANUAL'
+            if op=='V':return ('P+040L000Y180','W1500Y180','T+0400A1800')[n]
+            return 'RANGE'
+        calls=self.run_job('station_align',0,response,version='RAW GRAB V7')
+        self.assertEqual(calls,[('Q',0),('A',0),('V',0),('V',1),('V',2),('K',0)])
+        self.assertIn('重新烧录',self.panel.state['error'])
+
     def setUp(self):
         self.folder=tempfile.TemporaryDirectory()
         self.panel=web.Panel(Path(self.folder.name)/'settings.json')
@@ -78,6 +134,14 @@ class PanelTests(unittest.TestCase):
         self.panel.state['lift_mm']=10
         self.assertEqual(self.run_job('push_step',1),[('Q',0),('F',1)])
         self.assertEqual(self.panel.state['push_mm'],51)
+
+    def test_absolute_push_limit_190_accepts_endpoint_and_blocks_jog(self):
+        self.panel.adopt(189,0,180,True)
+        self.assertEqual(self.run_job('push_to',190),[('Q',0),('F',1)])
+        self.assertEqual(self.panel.state['push_mm'],190)
+        self.assertEqual(self.run_job('push_step',1),[('Q',0)])
+        self.assertIn('190mm',self.panel.state['error'])
+        self.assertEqual(self.panel.state['push_mm'],190)
 
     def test_timeout_marks_unknown_and_does_not_retry(self):
         def fail(op,number): raise TimeoutError('No acknowledgement')

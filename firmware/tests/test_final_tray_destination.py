@@ -57,6 +57,8 @@ int main(void)
 {
     unsigned kind;
     (void)arm_approach_pose;
+    (void)arm_stack_approach_pose;
+    (void)arm_stack_retract_pose;
     for (kind=1;kind<=2;kind++) {
         current_push=114; current_lift=kind==1?45:127; current_yaw=180;
         tray_slot=3; releases=0; slide_retracts=0; pending_tray_load=0;

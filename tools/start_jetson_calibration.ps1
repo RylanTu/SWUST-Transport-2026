@@ -13,7 +13,7 @@ function Test-CalibrationWeb {
     param([string]$Url)
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
-        return $response.StatusCode -eq 200 -and $response.Content.Contains('物块顶面 · 精细试夹标定')
+        return $response.StatusCode -eq 200 -and $response.Content.Contains('fine40-placement-v1') -and $response.Content.Contains('href="/placement"')
     } catch {
         return $false
     }
@@ -86,7 +86,7 @@ try {
 
     if (-not (Test-CalibrationWeb $webUrl)) {
         Write-Host 'Starting the Jetson calibration web service...'
-        Write-Host 'This launcher does not send motor commands or stop the route vision service.'
+        Write-Host 'Calibration mode stops formal vision to release the camera and serial port. Opening the page does not move the robot.'
         if (Test-Path -LiteralPath $CredentialPath) {
             Start-CalibrationWithSavedPassword
         } else {

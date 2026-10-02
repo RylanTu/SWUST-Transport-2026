@@ -249,6 +249,8 @@ void delay_us1(uint16_t us)
 //在主函数中尽量调用这个延时函数
 void delay_ms1(unsigned int ms)
 {
+    /* ARR=0 disables TIM6 counting: a zero wait must return immediately. */
+    if (ms == 0) return;
 	TIM6->PSC = (42000-1);
 	TIM6->ARR = (ms*2);
 	TIM6->EGR |= (1<<0);

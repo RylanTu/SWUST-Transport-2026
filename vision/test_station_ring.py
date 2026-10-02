@@ -16,6 +16,55 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_packet_coordinates_are_python_ints_on_legacy_numpy(self):
+        class LegacyFloat(float):
+            def __round__(self,*args):return float(super().__round__(*args))
+        u,v=coarse_packet_center((LegacyFloat(364.89),LegacyFloat(147.69)))
+        self.assertIs(type(u),int)
+        self.assertIs(type(v),int)
+        packet=station_coarse_packet(dict(u=LegacyFloat(364.89),v=LegacyFloat(147.69),line_angle_deg=-1.8))
+        self.assertEqual(len(packet),15)
+        self.assertEqual(packet,'034102462A-0018')
+
+    def test_native_laminate_weave_keeps_the_middle_ground_ring(self):
+        from station_ring import refine_ring_center
+        image=cv2.imread(str(Path(__file__).with_name('testdata')/'station_laminate_native_crop.jpg'))
+        center,accepted=refine_ring_center(image,(397.84,388.7,299.955))
+        self.assertTrue(accepted)
+        self.assertAlmostEqual(center[0],397.84,delta=4)
+        self.assertAlmostEqual(center[1],388.7,delta=4)
+
+    def test_raised_offset_tops_do_not_replace_exposed_ground_rings(self):
+        image = np.full((480, 640, 3), 180, np.uint8)
+        for x in (113, 320, 523):
+            for radius in (48, 60):
+                cv2.circle(image, (x, 180), radius, (50, 50, 50), 3)
+            # Raised tops shift towards the camera in the image. Ground
+            # outer rings remain exposed around them.
+            cv2.circle(image, (x+8, 168), 32, (150, 90, 20), -1)
+            cv2.circle(image, (x+8, 168), 32, (15, 15, 15), 2)
+        result = find_station_center(image)
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result['u'], 320, delta=2)
+        self.assertAlmostEqual(result['v'], 180, delta=2)
+
+    def test_fine_rejects_material_disc_without_ground_edges(self):
+        image = np.full((1080, 1920, 3), 180, np.uint8)
+        cv2.circle(image, (955, 519), 120, (30, 90, 160), -1)
+        self.assertIsNone(find_station_center(image, fine=True))
+
+    def test_fine_exposed_outer_arcs_with_occlusion(self):
+        image = np.full((1080, 1920, 3), 180, np.uint8)
+        for radius in (145, 180):
+            cv2.circle(image, (955, 519), radius, (50, 50, 50), 5)
+        cv2.circle(image, (975, 489), 100, (150, 90, 20), -1)
+        # An obstacle covers roughly a quarter of both outer contours.
+        cv2.rectangle(image, (955, 519), (1170, 730), (180, 180, 180), -1)
+        result = find_station_center(image, fine=True)
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result['u'], 955, delta=3)
+        self.assertAlmostEqual(result['v'], 519, delta=3)
+
     def test_fine_refines_original_pixels_despite_biased_small_hough(self):
         image = np.full((1080, 1920, 3), 125, np.uint8)
         center = (int(955.25 * 16), int(519.625 * 16))
