@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = read_main(ROOT / 'firmware/app/main.c')
-START = MAIN.index('static void raw_request_first(')
+START = MAIN.index('void raw_request_first(')
 FUNC = MAIN[START:MAIN.index('static Station nav_arrival_target;', START)]
 HARNESS = r'''
 #include <assert.h>

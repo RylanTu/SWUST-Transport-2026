@@ -9,7 +9,7 @@ import unittest
 class ClawPWMTests(unittest.TestCase):
     def test_register_readback_detects_disabled_output_and_wrong_pin_mapping(self):
         source=read_main(Path(__file__).resolve().parents[1]/'firmware/app/main.c')
-        start=source.index('static const char *grip_pwm_readback(int selector)')
+        start=source.index('const char *grip_pwm_readback(int selector)')
         helper=source[start:source.index('\n}',start)+2]
         program=r'''
 #include <stdint.h>

@@ -1,6 +1,18 @@
-#ifndef PLACEMENT_CALIBRATION_H
-#define PLACEMENT_CALIBRATION_H
+#include "robot_internal.h"
 
+#if PLACEMENT_CALIBRATION_MODE
+
+static int calibration_decode(const uint8_t *p, char *op, int *value);
+static void calibration_reply(const uint8_t *request, const char *status);
+static int calibration_arm_yaw_from_pwm(void);
+static int calibration_arm_yaw_tenths_from_pwm(void);
+static const char *calibration_arm_pose_status(uint8_t prepared, uint8_t push_baseline,
+                                               int push_offset_mm, int lift_mm);
+static const char *calibration_arm_pwm_status(void);
+static const char *calibration_arm_precise_status(int push_offset_tenths);
+static void calibration_push_to_tenths_profile(int *offset_tenths, int target_tenths,
+                                               uint16_t speed,uint8_t accel,uint16_t settle);
+static void calibration_push_to_tenths(int *offset_tenths,int target_tenths);
 
 /* G帧，15字节载荷：两位序号+操作+正负号+三位整数，例如01X+010。
  * 放置整段动作和小步微调；R为实际舵机输出角度。
@@ -85,7 +97,8 @@ static void calibration_push_to_tenths_profile(int *offset_tenths, int target_te
 {
     int absolute_tenths=RAW_DEBUG_READY_PUSH_MM*10+target_tenths;
     if (absolute_tenths<0 || absolute_tenths>1900)
-    { hmi_show_vision_state("PUSH RANGE"); while(1){} }
+    { hmi_show_vision_state("PUSH RANGE");
+    while(1){} }
     float old_pulses=(float)(*offset_tenths)*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
     float new_pulses=(float)target_tenths*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
     int old_rounded=(int)(old_pulses>=0?old_pulses+0.5f:old_pulses-0.5f);
@@ -106,7 +119,7 @@ static void calibration_push_to_tenths(int *offset_tenths,int target_tenths)
     calibration_push_to_tenths_profile(offset_tenths,target_tenths,300,100,300);
 }
 
-static void placement_calibration_run(void)
+void placement_calibration_run(void)
 {
     uint8_t request[15], last_request[15], i;
     uint8_t have_last=0, prepared=0, bulk_tenth=0;
@@ -128,10 +141,12 @@ static void placement_calibration_run(void)
     {
         HMI_RoutePacket packet;
         if (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
-        if (!Serial_GetRxMessage((uint8_t)'G')) { delay_ms1(10); continue; }
+        if (!Serial_GetRxMessage((uint8_t)'G')) { delay_ms1(10);
+        continue; }
         for (i=0;i<15;i++) request[i]=Serial_RxPacket[i];
         if (!calibration_decode(request,&op,&value))
-        { calibration_reply(request,"FORMAT"); continue; }
+        { calibration_reply(request,"FORMAT");
+        continue; }
         /* 相同序号只能重发同一请求，避免超时重试导致重复移动。 */
         if (have_last && request[0]==last_request[0] && request[1]==last_request[1])
         {
@@ -156,7 +171,8 @@ static void placement_calibration_run(void)
             status=calibration_arm_precise_status(push_offset_tenths);
         else if(op=='E'&&value==-1) status="BULK V1";
         else if(op=='E'&&value>=0&&value<=9)
-        { bulk_tenth=(uint8_t)value;status="DONE"; }
+        { bulk_tenth=(uint8_t)value;
+        status="DONE"; }
         else if(op=='N'&&prepared&&push_baseline&&value>=1&&value<=190&&
                 value*10+bulk_tenth<=1900&&
                 value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10>=-push_limit_mm*10&&
@@ -170,7 +186,8 @@ static void placement_calibration_run(void)
         {
             int wait_ms=(int)shengjiang_control(value,ARM_LIFT_SPEED_RPM,200);
             if(wait_ms>0) delay_ms1(wait_ms);
-            lift_mm=value;status="DONE";
+            lift_mm=value;
+            status="DONE";
         }
         else if(op=='Z'&&prepared&&push_baseline&&value>=0&&value<=360&&
                 value*10+bulk_tenth<=3600&&lift_mm<25&&
@@ -179,7 +196,8 @@ static void placement_calibration_run(void)
             uint16_t waited=0;
             set_yuantai_Angle((float)value+bulk_tenth/10.0f+7.9f,900.0f);
             while(!yuantai_motion_done()&&waited<1500)
-            { delay_ms1(10);waited+=10; }
+            { delay_ms1(10);
+            waited+=10; }
             status=yuantai_motion_done()?"DONE":"YAW TIMEOUT";
         }
         else if(op=='K'&&value==0) status="STATION V1";
@@ -195,8 +213,9 @@ static void placement_calibration_run(void)
                  * ring-line correction then updates it to be parallel. */
                 imu_scan(fAcc,fGyro,fAngle);
                 if(fAngle[2]!=fAngle[2] || fabsf(fAngle[2])>360.0f)
-                { calibration_reply(request,"IMU INVALID"); continue; }
-                nav_heading_target=fAngle[2];
+                { calibration_reply(request,"IMU INVALID");
+                continue; }
+                nav_set_heading_reference(fAngle[2]);
                 station_prefetched_command=0;
                 for(attempt=0;attempt<2 && !aligned;++attempt)
                     aligned=align_station_once(value==1?'7':'9',value==1?'8':'0');
@@ -231,16 +250,19 @@ static void placement_calibration_run(void)
                 int target=lift_mm+10;
                 if (target>RAW_DEBUG_GRAB_HEIGHT_MM) target=RAW_DEBUG_GRAB_HEIGHT_MM;
                 delay_ms1((int)shengjiang_control(target,300,100));
-                delay_ms1(300); lift_mm=target;
+                delay_ms1(300);
+                lift_mm=target;
             }
-            grip_close_and_wait(); status="DONE";
+            grip_close_and_wait();
+            status="DONE";
         }
         else if (op=='B' && value==0)
         {
             /* 采用当前真实伸出位置，只设置旋转角，不调用绝对平推。 */
             if (!push_baseline)
             {
-                push_baseline=1; push_offset_tenths=0;
+                push_baseline=1;
+                push_offset_tenths=0;
                 set_yuantai_Angle(187.9f,1000);
                 delay_ms1(1200);
             }
@@ -250,7 +272,8 @@ static void placement_calibration_run(void)
                  push_offset_tenths>=-value*10 && push_offset_tenths<=value*10)
         {
             /* 操作者确认实际剩余行程后设置；不移动，不重置累计偏移。 */
-            push_limit_mm=value; status="DONE";
+            push_limit_mm=value;
+            status="DONE";
         }
         else if (op=='F' && push_baseline && value>=-5 && value<=5 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10>=0 &&
@@ -277,7 +300,8 @@ static void placement_calibration_run(void)
         {
             /* 仅升降，不调用move_all，保留真实前推位置。基准须在上位0。 */
             delay_ms1((int)shengjiang_control(value,300,100));
-            delay_ms1(300); lift_mm=value;
+            delay_ms1(300);
+            lift_mm=value;
             if (lift_mm>=40) prepared=1;
             status="DONE";
         }
@@ -289,7 +313,9 @@ static void placement_calibration_run(void)
             {
                 delay_ms1(move_all1((float)RAW_DEBUG_READY_PUSH_MM,1000,100,0,1000,100,
                                    RAW_DEBUG_YAW_COMMAND_DEG,13));
-                push_baseline=1;push_offset_tenths=0;lift_mm=0;
+                push_baseline=1;
+                push_offset_tenths=0;
+                lift_mm=0;
             }
             else
             {
@@ -298,7 +324,8 @@ static void placement_calibration_run(void)
                     int target=lift_mm-10;
                     if (target<0) target=0;
                     delay_ms1((int)shengjiang_control(target,300,100));
-                    delay_ms1(300);lift_mm=target;
+                    delay_ms1(300);
+                    lift_mm=target;
                 }
                 while (push_offset_tenths!=0)
                 {
@@ -310,14 +337,17 @@ static void placement_calibration_run(void)
                 set_yuantai_Angle(RAW_DEBUG_YAW_COMMAND_DEG,1000);
                 delay_ms1(1200);
             }
-            delay_ms1(500); prepared=1; status="DONE";
+            delay_ms1(500);
+            prepared=1;
+            status="DONE";
         }
         else if (op=='R' && prepared && value>=0 && value<=360 &&
                  value-calibration_arm_yaw_from_pwm()>=-5 &&
                  value-calibration_arm_yaw_from_pwm()<=5)
         {
             set_yuantai_Angle((float)value+7.9f,1000);
-            delay_ms1(1200); status="DONE";
+            delay_ms1(1200);
+            status="DONE";
         }
         else if (op=='J' && prepared && value>=1 && value<=3 && push_baseline &&
                  lift_mm==0 &&
@@ -327,7 +357,8 @@ static void placement_calibration_run(void)
             uint16_t waited=0;
             set_wukuaipingtai_weizhi(value);
             while (!wukuaipingtai_motion_done() && waited<650)
-            { delay_ms1(10); waited+=10; }
+            { delay_ms1(10);
+            waited+=10; }
             status=wukuaipingtai_motion_done()?"DONE":"TRAY TIMEOUT";
         }
         else if (op=='r' && prepared && value>=-50 && value<=50 && value!=0 &&
@@ -335,14 +366,18 @@ static void placement_calibration_run(void)
                  calibration_arm_yaw_tenths_from_pwm()+value<=3600)
         {
             set_yuantai_Angle((float)(calibration_arm_yaw_tenths_from_pwm()+value)/10.0f+7.9f,1000);
-            delay_ms1(1200); status="DONE";
+            delay_ms1(1200);
+            status="DONE";
         }
         else if (op=='O' && value==0)
-        { set_zhuashou_kai(); status="DONE"; }
+        { set_zhuashou_kai();
+        status="DONE"; }
         else if (op=='C' && prepared && value==0)
-        { grip_close_and_wait(); status="DONE"; }
+        { grip_close_and_wait();
+        status="DONE"; }
         else if (op=='S' && value==0)
-        { car_move(0,0,0); status="DONE"; }
+        { car_move(0,0,0);
+        status="DONE"; }
         if(op!='E') bulk_tenth=0;
         for (i=0;i<15;i++) last_request[i]=request[i];
         have_last=1;
@@ -350,4 +385,5 @@ static void placement_calibration_run(void)
         hmi_show_vision_state(status);
     }
 }
+
 #endif

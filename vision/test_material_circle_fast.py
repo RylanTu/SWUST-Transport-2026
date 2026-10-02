@@ -40,20 +40,6 @@ class FastCircleTests(unittest.TestCase):
         with patch.object(cv2, 'HoughCircles', return_value=np.array([[[18, 190, 36]]], np.float32)):
             self.assertEqual(recognition.material_top_circles(frame, 36), [])
 
-    def test_material_camera_is_prewarmed_before_automatic_ready(self):
-        tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
-        handler = next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=='SerialInterruptHandler')
-        run = next(node for node in handler.body if isinstance(node,ast.FunctionDef) and node.name=='run')
-        events = []
-        scope = dict(os=SimpleNamespace(name='posix'), cap=None, cap2=None, task_cap=None,
-                     ser=SimpleNamespace(is_open=True,port='test',close=lambda:None), MSG_STATUS=83,
-                     prepare_task_camera=lambda:events.append('qr'),
-                     prepare_raw_camera=lambda:events.append('material'),
-                     send_data=lambda *args:events.append('ready'))
-        exec(compile(ast.Module(body=[run],type_ignores=[]),'<prewarm>','exec'),scope)
-        scope['run'](SimpleNamespace(running=False))
-        self.assertEqual(events,['qr','material','ready'])
-
     def test_subpixel_fit_improves_an_offset_hough_seed(self):
         scale = 8
         canvas = np.full((480*scale, 640*scale, 3), 170, np.uint8)

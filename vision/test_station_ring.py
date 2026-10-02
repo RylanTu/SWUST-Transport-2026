@@ -192,7 +192,7 @@ class StationRingTests(unittest.TestCase):
                                                (340, 140)), '029601782A-0025')
 
     def test_production_sends_median_middle_ring_to_chassis(self):
-        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -213,12 +213,12 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center']('coarse'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
         send.assert_called_once_with('029601782A-0025', ord('P'))
         self.assertEqual(detector.call_count, 2)
 
     def test_fine_uses_two_stable_frames(self):
-        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -238,7 +238,7 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center']('fine'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'fine'))
         send.assert_called_once_with('095505192', ord('P'))
         self.assertEqual(detector.call_count, 2)
 

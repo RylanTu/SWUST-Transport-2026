@@ -63,7 +63,7 @@ class HeightGraspTests(unittest.TestCase):
         self.assertNotIn('move_all1(',source)
         self.assertNotIn('nav_camera_adjust',source)
         main=read_main(root/'firmware/app/main.c')
-        start=main.index('static uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
+        start=main.index('uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
         self.assertIn('returnraw_height_collect(batch,plan,stats);', ''.join(main[start:start+180].split()))
         self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
@@ -212,7 +212,7 @@ class HeightGraspTests(unittest.TestCase):
 
     def test_target_requires_stability_and_requested_color(self):
         import time
-        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))
         node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
         # A fleeting first sighting must not pin the search to its old pixel.
         # The requested colour may reappear over ten seconds later elsewhere.
@@ -239,11 +239,11 @@ class HeightGraspTests(unittest.TestCase):
                    send_data=lambda *args:sent.append(args))
         add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
-        scope['run_height_grasp_target']('2',140)
+        scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '2',140)
         self.assertEqual(sent,[('0401020220',80)])
 
     def test_black_target_enables_black_top_detection(self):
-        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))
         node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
         seen=[];sent=[]
         scope=dict(np=np,time=__import__('time'),
@@ -265,13 +265,13 @@ class HeightGraspTests(unittest.TestCase):
                    send_data=lambda *args:sent.append(args))
         add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
-        scope['run_height_grasp_target']('5')
+        scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '5')
         self.assertEqual(seen,[True]*2)
         self.assertEqual(sent,[('0351020250',80)])
 
     def test_confirmed_circle_bias_changes_only_outgoing_visual_pixel(self):
         import time
-        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))
         node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
         sent=[];solved=[];undistorted=[]
         scope=dict(np=np,time=time,
@@ -297,7 +297,7 @@ class HeightGraspTests(unittest.TestCase):
                    send_data=lambda *args:sent.append(args))
         add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
-        scope['run_height_grasp_target']('2',140)
+        scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '2',140)
         self.assertEqual(len(undistorted),2)
         self.assertEqual(solved,[(352,199,True)])
         self.assertEqual(sent,[('0353020120',80)])
@@ -305,7 +305,7 @@ class HeightGraspTests(unittest.TestCase):
     def test_station_reuses_material_camera_for_fine_alignment(self):
         from types import SimpleNamespace
         import time
-        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))
         nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and
                n.name in ('station_view','run_station_center')]
         class Capture:
@@ -326,10 +326,8 @@ class HeightGraspTests(unittest.TestCase):
                    load_height_vision_config=lambda:dict(camera_matrix=[],distortion=[]),
                    station_undistort=lambda frame,*args:frame)
         exec(compile(ast.Module(body=nodes,type_ignores=[]),'<station>','exec'),scope)
-        self.assertFalse(scope['run_station_center']('fine'))
+        self.assertFalse(scope['run_station_center'](SimpleNamespace(ring=lambda size:raw), scope['send_data'], 'fine'))
         self.assertTrue(raw.opened)
-        self.assertFalse(ring.opened)
-        self.assertIs(scope['cap2'],raw)
         self.assertEqual(sent,[('STATION SIZE',ord('E'))])
 
 

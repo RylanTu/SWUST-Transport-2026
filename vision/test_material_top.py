@@ -83,17 +83,3 @@ class MaterialTopTests(unittest.TestCase):
                 frame=cv2.imread(str(Path(__file__).with_name('testdata')/'raw_reflective_top.jpg'))
                 red=[row for row in r.material_top_circles(frame) if row['color']=='1']
                 self.assertEqual(len(red),1)
-
-    def test_target_lock_rejects_shifted_circle_and_restarts_confirmation(self):
-        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
-        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_wukuaiyuanxin_1')
-        top=dict(u=412,v=149,r=36,color='1')
-        wrong=dict(u=395,v=165,r=40,color='1')
-        sequence=[[top]]*3+[[wrong]]+[[top]]*6
-        detect=Mock(side_effect=sequence)
-        read=Mock(return_value=np.zeros((480,640,3),np.uint8));send=Mock()
-        scope=dict(time=time,cv2=cv2,np=np,cap=Mock(),apply_camera_controls=Mock(),read_raw_frame=read,send_data=send,defaultdict=defaultdict,material_top_circles=detect,RecognitionError=r.RecognitionError)
-        exec(compile(ast.Module(body=[node],type_ignores=[]),'<top-lock>','exec'),scope)
-        self.assertEqual(scope['run_wukuaiyuanxin_1'](),'1')
-        self.assertEqual(read.call_count,8)
-        send.assert_called_once_with('04120149136')

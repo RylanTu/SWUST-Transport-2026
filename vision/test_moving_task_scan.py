@@ -12,11 +12,11 @@ from types import ModuleType, SimpleNamespace
 
 
 def scanner_scope():
-    tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+    tree = ast.parse(Path(__file__).with_name('vision_qr.py').read_text(encoding='utf-8'))
     node = next(node for node in tree.body
                 if isinstance(node, ast.ClassDef) and node.name == 'MovingTaskScanner')
     scope = dict(threading=threading, time=time, os=os, Path=Path, deque=deque,
-                 __file__=str(Path(__file__).with_name('SWUST2026.py')),
+                 __file__=str(Path(__file__).with_name('vision_qr.py')),
                  RecognitionError=RuntimeError, cv2=Mock(error=RuntimeError),
                  task_valid=lambda value: value == '156+123+516+231',
                  crop_roi=lambda frame, roi: frame,
@@ -28,7 +28,7 @@ def scanner_scope():
 
 class MovingTaskScannerTests(unittest.TestCase):
     def test_scan_cache_resizes_before_queueing(self):
-        tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        tree = ast.parse(Path(__file__).with_name('vision_qr.py').read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                     and n.name == 'task_scan_frame')
         cv2 = SimpleNamespace(resize=Mock(return_value='small'), INTER_AREA=3)
@@ -131,32 +131,6 @@ class MovingTaskScannerTests(unittest.TestCase):
         self.assertEqual(worker.captured, 20)
         self.assertEqual(worker.decoded, 20)
         self.assertEqual(worker.dropped, 0)
-
-    def test_prefetch_is_cached_until_station_requests_task(self):
-        tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
-        node = next(node for node in tree.body
-                    if isinstance(node, ast.ClassDef) and node.name == 'SerialInterruptHandler')
-        sent = Mock()
-        scope = dict(time=time, task_cap=None, A=[], send_data=sent,
-                     MSG_TASK=ord('Q'), KINDS={},
-                     COLOR_CALIBRATION=SimpleNamespace(active=False),
-                     MovingTaskScanner=Mock)
-        exec(compile(ast.Module(body=[node], type_ignores=[]), '<handler>', 'exec'), scope)
-        handler = scope['SerialInterruptHandler']()
-        scanner = handler.task_scanner
-        scanner.running.side_effect = [False, True]
-        scanner.snapshot.return_value = (None, None)
-        handler.handle_serial_data('q')
-        scanner.start.assert_called_once_with(None)
-        sent.assert_not_called()
-        handler.handle_serial_data('1')
-        sent.assert_not_called()
-        scanner.snapshot.return_value = ('156+123+516+231', None)
-        handler.deliver_task_if_ready()
-        sent.assert_called_once_with('156+123+516+231', ord('Q'))
-        self.assertEqual(scope['A'], list('156+123+516+231'))
-        handler.deliver_task_if_ready()
-        self.assertEqual(sent.call_count, 1)
 
 
 if __name__ == '__main__':

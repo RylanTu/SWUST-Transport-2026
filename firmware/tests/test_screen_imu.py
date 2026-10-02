@@ -40,7 +40,8 @@ int main(void){HMI_RoutePacket p;unsigned i;
             subprocess.run([str(binary)],check=True)
 
     def test_hold_calibrate_deduplicate_exit_and_failure(self):
-        header = Path(__file__).resolve().parents[1] / 'app/screen_imu_calibration.h'
+        source = (Path(__file__).resolve().parents[1] / 'app/robot_startup.c').read_text(encoding='utf-8')
+        implementation = source.split('/* SCREEN_IMU_IMPL_BEGIN */')[1].split('/* SCREEN_IMU_IMPL_END */')[0]
         program = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -53,7 +54,7 @@ static void delay_ms1(int ms){clock_ms+=ms;}
 static void car_move(int a,int b,int c){assert(!a&&!b&&!c);stop_calls++;}
 static int WitStartAccCali(void){starts++;return fail;}
 static int WitStopAccCali(void){saves++;return fail;}
-''' + '#include "'+header.as_posix()+'"\n' + r'''
+''' + implementation + r'''
 int main(void){
  HMI_RoutePacket p={6,1,3};
  assert(screen_imu_handle(&p));assert(screen_imu_hold&&stop_calls==1);

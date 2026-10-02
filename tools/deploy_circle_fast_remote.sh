@@ -3,7 +3,7 @@
 set -euo pipefail
 stage="${1:?missing staging directory}"
 directory="${2:?missing vision directory}"
-files=(SWUST2026.py recognition.py material_circle_fast.py)
+files=(SWUST2026.py vision_capture.py vision_protocol.py vision_qr.py vision_targets.py vision_color_maintenance.py recognition.py material_circle_fast.py)
 cd "$stage"
 for name in "${files[@]}"; do test -f "$name"; done
 test -f "$directory/qr_capture.py"

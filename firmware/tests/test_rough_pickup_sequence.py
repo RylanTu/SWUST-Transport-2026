@@ -1,13 +1,12 @@
 """Exercise production rough retrieval, including the next yaw and last piece."""
-from source_for_tests import read_main
+from source_for_tests import read_main, c_function
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 main = read_main(ROOT / 'firmware/app/main.c')
-start = main.index('static void na_impl(uint8_t task,uint8_t last,float next_yaw)\n{')
-function = main[start:main.index('\nvoid na(', start)]
+function = c_function(main,'na_impl')
 harness = r'''
 #include <assert.h>
 #include <stdint.h>
