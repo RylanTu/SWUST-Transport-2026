@@ -43,10 +43,10 @@ int main(void) {
             float tx,ty,step=fminf(.25f,path.length-s);
             route_path_tangent(&path,s+step/2,&tx,&ty);px+=tx*step;py+=ty*step;
         }
-        assert(fabsf(px-925)<.5f && fabsf(py+1025)<.5f);
+        assert(fabsf(px-925)<.5f && fabsf(py+925+NAV_RAW_APPROACH_EXTRA_MM)<.5f);
         assert(path.count==3 && path.parts[1].radius==80);
     }
-    puts("raw arrival: last segment +100 mm, direction preserved, other stations unchanged");
+    puts("raw arrival: configured terminal offset, direction preserved, other stations unchanged");
     return 0;
 }
 '''

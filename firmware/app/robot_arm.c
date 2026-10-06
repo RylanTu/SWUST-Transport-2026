@@ -1,7 +1,7 @@
 #include "robot_internal.h"
 
-static void defer_tray_transfer(uint8_t kind,float push,int lift,float yaw);
-static uint8_t raw_defer_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
+static void complete_last_tray_transfer(float push,int lift,float yaw);
+static uint8_t raw_complete_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
                                    float push,float lift,float yaw);
 static void wait_tray_index(void);
 static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stage,
@@ -19,24 +19,18 @@ static void na_last(uint8_t task);
 #include "arm_motion_async.h"
 #define ARM_RETRACT_ASYNC 1
 #include "arm_motion_boundary.h"
-static void defer_tray_transfer(uint8_t kind,float push,int lift,float yaw)
+static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
+    uint16_t waited = 0;
     int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
     /* Keep the final destination (tray slot 3) selected until release.
      * Indexing slot 1 here would put the final block on the first block. */
     move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
     arm_retract_begin(push,lifted,yaw,
                             placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-    pending_tray_load = kind;
-}
-
-void finish_pending_tray_transfer(void)
-{
-    uint16_t waited = 0;
-    if (pending_tray_load == 0) return;
+    /* Release onto the vehicle before any navigation can start. */
     while (!yuantai_motion_done() && waited < 1500)
-    { delay_ms1(20);
-    waited += 20; }
+    { delay_ms1(20); waited += 20; }
     if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
     wait_tray_index();
     move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
@@ -44,29 +38,38 @@ void finish_pending_tray_transfer(void)
     move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
     set_zhuashou_kai();
+    tray_clearance_pending = 1;
+}
+
+/* The block is already on the tray. Finish only empty-gripper motions
+ * after the chassis motor timer starts, keeping slot 3 until lifted clear. */
+void finish_empty_tray_clearance(void)
+{
+    if (!tray_clearance_pending) return;
     move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
     move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
     set_wukuaipingtai_weizhi(1);
-    pending_tray_load = 0;
+    set_yuantai_Angle(YAW_HOME_ANGLE_DEG,900.0f);
+    tray_clearance_pending = 0;
 }
 
 /* Batch collection and processing/storage action chains.
  * Planner scratch is private to this module. */
 
-static uint8_t raw_defer_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
+static uint8_t raw_complete_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
                                    float push,float lift,float yaw)
 {
     (void)batch;
     if (slot != 2) return 0;
-    defer_tray_transfer(PENDING_TRAY_RAW,push,(int)lift,yaw);
+    complete_last_tray_transfer(push,(int)lift,yaw);
     stats->grasp_ok++;
     hmi_show_stats(stats,0);
     return 1;
 }
-#define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
-    raw_defer_last_tray(batch,slot,stats,push,lift,yaw)
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) \
+    raw_complete_last_tray(batch,slot,stats,push,lift,yaw)
 #define RAW_HEIGHT_FIRST_POSITION_READY(batch) raw_take_prefetched_first(batch)
 static uint8_t raw_position_failed(void)
 {
@@ -151,9 +154,8 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
         stats->grasp_ok ++;
         hmi_show_stats(stats, 0);
     }
-    /* The final pickup is held securely. Its remaining return and tray
-     * release overlap the next route leg. */
-    if (!pending_tray_load) nav_depart_after_last_piece();
+    /* All blocks are on the vehicle; only the empty gripper remains to clear. */
+    if (!tray_clearance_pending) nav_depart_after_last_piece();
     return 1;
 }
 
@@ -326,7 +328,7 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
     grip_close_and_wait();
     if (last)
     {
-        defer_tray_transfer(PENDING_TRAY_ROUGH,pose->push_mm,pose->lift_mm,
+        complete_last_tray_transfer(pose->push_mm,pose->lift_mm,
                             pose->yaw_command_deg);
         return;
     }

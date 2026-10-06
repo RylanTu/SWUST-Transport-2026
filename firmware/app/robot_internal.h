@@ -35,8 +35,6 @@
 #define PLACE_STAGE_TEMP_STACK 2
 #define VISION_TIMEOUT_MS 20000U
 #define QR_TIMEOUT_MS 25000U
-#define PENDING_TRAY_RAW 1
-#define PENDING_TRAY_ROUGH 2
 #define NAV_NODE_COUNT 9U
 #define NAV_EDGE_COUNT 12U
 #define NAV_MASK_ALL 0x001FFFFFUL
@@ -95,7 +93,7 @@ extern uint8_t vision_online;
 extern uint8_t qr_request_inflight;
 extern uint8_t task_plan_ready;
 extern uint8_t nav_departed_early;
-extern uint8_t pending_tray_load;
+extern uint8_t tray_clearance_pending;
 extern uint8_t raw_prefetched_batch;
 extern uint8_t raw_visit_count;
 extern uint8_t temp_visit_count;
@@ -136,7 +134,7 @@ void navigate_temp_to_raw(const RouteConfig *config);
 void navigate_temp_to_start(const RouteConfig *config);
 uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command);
 uint8_t align_station(uint8_t coarse_command, uint8_t fine_command);
-void finish_pending_tray_transfer(void);
+void finish_empty_tray_clearance(void);
 uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats);
 uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats);
 uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats);

@@ -22,6 +22,8 @@ typedef struct {
 
 void can_SendCmd(__IO uint8_t *cmd, uint8_t len);
 uint8_t can_GetRxFlag(void);
+/* Chassis CPOS snapshot; sequence advances only for a valid new reply. */
+uint32_t chassis_position_snapshot(uint8_t addr, int32_t *position);
 extern __IO CAN_t can;
 
 #endif

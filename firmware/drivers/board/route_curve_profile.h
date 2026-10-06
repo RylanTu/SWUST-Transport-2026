@@ -38,8 +38,23 @@ static void route_curve_tangent(float s, float first_mm, float second_mm,
     }
 }
 
-/* Integral of a symmetric linear speed ramp. The effective moving duration
- * is total_ms-ramp_ms, which preserves the timed-distance calibration. */
+/* Position on the tangent-line / quarter-circle / tangent-line route. */
+static void route_curve_position(float s,float first,float second,float radius,
+                                  float ax,float ay,float bx,float by,float *x,float *y)
+{
+    float line=first-radius, arc=ROUTE_CURVE_HALF_PI*radius;
+    float length=route_curve_length(first,second,radius);
+    s=fmaxf(0,fminf(s,length));
+    if(s<=line) { *x=s*ax; *y=s*ay; }
+    else {
+        float angle=fminf((s-line)/radius,ROUTE_CURVE_HALF_PI);
+        float a=line+radius*sinf(angle);
+        float b=radius*(1-cosf(angle))+fmaxf(0,s-line-arc);
+        *x=a*ax+b*bx; *y=a*ay+b*by;
+    }
+}
+
+/* Integral of a symmetric ramp; total_ms-ramp_ms is the moving duration. */
 static float route_curve_progress_ms(float elapsed_ms, float total_ms,
                                       float ramp_ms)
 {
@@ -69,6 +84,20 @@ static float route_curve_speed_scale(float elapsed_ms, float total_ms,
             scale = (total_ms - elapsed_ms) / ramp_ms;
     }
     return scale;
+}
+
+/* Integral for separate startup and endpoint braking durations. */
+static float route_stop_progress_ms(float elapsed,float total,float up,float down)
+{
+    float effective=total-(up+down)/2;
+    if(elapsed<=0) return 0;
+    if(elapsed>=total) return effective;
+    if(up>0 && elapsed<up) return elapsed*elapsed/(2*up);
+    if(down>0 && elapsed>total-down) {
+        float remaining=total-elapsed;
+        return effective-remaining*remaining/(2*down);
+    }
+    return elapsed-up/2;
 }
 
 #endif

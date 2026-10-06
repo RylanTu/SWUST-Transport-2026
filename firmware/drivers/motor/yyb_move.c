@@ -22,41 +22,17 @@ void change_SNA1(int a,int speed);
 
 void car_move(int v_x,int v_y,int w)
 {
-	int speed[5];
-	int dt=1;
-
-	speed[1] = +v_x + v_y-w;
-	speed[2] = -v_x + v_y+w;
-	speed[3] = -v_x + v_y-w;
-	speed[4] = +v_x + v_y+w;
-	if(speed[1]>=0){
-		Emm_V5_Vel_Control(2, 0, speed[1], a, false);//正向
-	}
-	else{
-	    Emm_V5_Vel_Control(2, 1, -speed[1], a, false);
-	}
-	delay_ms(dt);
-	if(speed[2]>=0){
-		Emm_V5_Vel_Control(1, 1, speed[2], a, false);//正向
-	}
-	else{
-	    Emm_V5_Vel_Control(1, 0, -speed[2], a, false);
-	}
-	delay_ms(dt);
-	if(speed[3]>=0){
-		Emm_V5_Vel_Control(3, 0, speed[3], a, false);//正向
-	}
-	else{
-	    Emm_V5_Vel_Control(3, 1, -speed[3], a, false);
-	}
-	delay_ms(dt);
-	if(speed[4]>=0){
-		Emm_V5_Vel_Control(4, 1, speed[4], a, false);//正向
-	}
-	else{
-	    Emm_V5_Vel_Control(4, 0, -speed[4], a, false);
-	}
-	delay_ms(dt);
+    static const uint8_t address[4]={2,1,3,4};
+    static const uint8_t positive_direction[4]={0,1,0,1};
+    int wheel_speed[4]={v_x+v_y-w,-v_x+v_y+w,-v_x+v_y-w,v_x+v_y+w};
+    unsigned i;
+    for(i=0;i<4;i++) {
+        int value=wheel_speed[i];
+        uint8_t direction=value<0 ? 1-positive_direction[i]:positive_direction[i];
+        Emm_V5_Vel_Control(address[i],direction,value<0 ? -value:value,a,true);
+        delay_ms(1);
+    }
+    Emm_V5_Synchronous_motion(0);
 }
 
 //输入为x轴需要移动的距离,单位是mm
@@ -166,17 +142,15 @@ void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint1
 	    !accel || !speed) return;
 	steps = car_xy_steps(forward_mm,lateral_mm);
 	if (!steps.longest) return;
-	for (i = 0; i < 4; ++i)
-	{
-		int32_t signed_pulses = steps.wheel[i];
-		if (signed_pulses)
-		{
-			uint8_t dir = signed_pulses < 0 ? 1 - positive_direction[i] : positive_direction[i];
-			uint32_t pulses = signed_pulses < 0 ? (uint32_t)(-signed_pulses) : (uint32_t)signed_pulses;
-			Emm_V5_Pos_Control(address[i],dir,speed,accel,pulses,false,true);
-			delay_ms(5);
-		}
-	}
+    for(i=0;i<4;i++) {
+        int32_t value=steps.wheel[i];
+        uint8_t direction=value<0 ? 1-positive_direction[i]:positive_direction[i];
+        uint32_t pulses=value<0 ? (uint32_t)(-value):(uint32_t)value;
+        /* Match cruise times and clear pending commands on zero-distance wheels. */
+        uint16_t wheel_speed=(uint16_t)fmaxf(1,roundf((float)speed*pulses/steps.longest));
+        Emm_V5_Pos_Control(address[i],direction,wheel_speed,accel,pulses,false,true);
+        delay_ms(5);
+    }
 	Emm_V5_Synchronous_motion(0x00);
 	/* Wait for the longest wheel's trapezoidal move, then camera settling.
 	 * The following visual read verifies the real chassis position. */

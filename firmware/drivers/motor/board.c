@@ -77,11 +77,11 @@ void can_init(void)
 	CAN_InitTypeDef	CAN_InitStructure;
 	CAN_StructInit(&CAN_InitStructure);
 	CAN_InitStructure.CAN_TTCM = DISABLE;					// 关闭时间触发通讯模式
-	CAN_InitStructure.CAN_ABOM = DISABLE;					// 开启自动离线管理
+	CAN_InitStructure.CAN_ABOM = ENABLE; /* Recover from bus-off in hardware. */
 	CAN_InitStructure.CAN_AWUM = DISABLE;					// 关闭自动唤醒模式
 	CAN_InitStructure.CAN_NART = DISABLE;					// 关闭非自动重传模式	DISABLE-自动重传
 	CAN_InitStructure.CAN_RFLM = DISABLE;					// 接收FIFO锁定模式		DISABLE-溢出时新报文会覆盖原有报文
-	CAN_InitStructure.CAN_TXFP = DISABLE;					// 发送FIFO优先级			DISABLE-优先级取决于报文标识符
+	CAN_InitStructure.CAN_TXFP = ENABLE; /* Preserve request order. */
 	CAN_InitStructure.CAN_Mode = CAN_Mode_Normal;	// 正常工作模式
 	CAN_InitStructure.CAN_SJW = CAN_SJW_1tq;			// 重新同步跳跃宽度为SJW + 1个时间单位
 	CAN_InitStructure.CAN_BS1 = CAN_BS1_9tq;

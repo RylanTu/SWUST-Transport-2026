@@ -28,12 +28,12 @@ static void check(const RoutePathPoint *points,unsigned count,float speed,float 
         assert(next-s<=speed/200*50+.02f);
         route_path_position(&path,s,&x0,&y0);
         route_path_position(&path,next,&x1,&y1);
-        xc=(x1-x0)*4*2.440f/2.5f+ex;
-        yc=(y1-y0)*4*2.590f/2.5f+ey;
+        xc=(x1-x0)*4*NAV_FORWARD_DISTANCE_SCALE/2.5f+ex;
+        yc=(y1-y0)*4*NAV_LATERAL_DISTANCE_SCALE/2.5f+ey;
         xr=(int)roundf(xc); yr=(int)roundf(yc);
         ex=xc-xr; ey=yc-yr;
-        x+=xr/4.0f*2.5f/2.440f;
-        y+=yr/4.0f*2.5f/2.590f;
+        x+=xr/4.0f*2.5f/NAV_FORWARD_DISTANCE_SCALE;
+        y+=yr/4.0f*2.5f/NAV_LATERAL_DISTANCE_SCALE;
         last=s;
     }
     assert(fabsf(x-(points[count-1].x-points[0].x))<.15f);
@@ -64,7 +64,8 @@ static void check_corner(const RoutePathPoint *points,unsigned count,unsigned sl
         }
         if(i+1<feed.count) {
             float end=feed.parts[i].peak-feed.parts[i].accel*feed.parts[i].down;
-            assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
+            assert(end>0 && feed.parts[i+1].start>0);
+            assert(fabsf(end-feed.parts[i+1].start)<.001f);
         }
     }
     assert(lines);
@@ -79,6 +80,29 @@ static void check_corner(const RoutePathPoint *points,unsigned count,unsigned sl
     assert(!route_feed_build_corner(&feed,&path,NAV_ROUTE_SPEED,100,300,1,0));
 }
 
+/* Slower endpoint braking must retain endpoints and moving corner joins. */
+static void check_braking(const RoutePathPoint *points,unsigned count)
+{
+    RoutePathProfile path;
+    RouteFeedProfile feed;
+    float previous=0,t;
+    unsigned i;
+    assert(route_path_build(&path,points,count,100));
+    assert(route_feed_build_scan_braking(&feed,&path,200,100,300,0,60,0,130,600));
+    assert(fabsf(feed.parts[feed.count-1].decel-feed.parts[0].accel/2)<.00001f);
+    for(i=0;i+1<feed.count;i++) {
+        float end=feed.parts[i].peak-feed.parts[i].decel*feed.parts[i].down;
+        assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
+    }
+    for(t=0;t<feed.total_ms;t+=7) {
+        float current=route_feed_distance(&feed,t);
+        assert(current>=previous-.001f && current<=path.length+.001f);
+        previous=current;
+    }
+    assert(fabsf(route_feed_distance(&feed,feed.total_ms)-path.length)<.001f);
+    assert(fabsf(feed.parts[feed.count-1].down-600)<.1f);
+}
+
 int main(void)
 {
     const RoutePathPoint left[]={{0,0},{925,0},{925,-925}};
@@ -89,12 +113,14 @@ int main(void)
     RoutePathProfile path;
     RouteFeedProfile feed;
     float t,x=0,y=0,base,total,max_error=0;
+    check_braking(straight,3);check_braking(left,3);check_braking(right,3);
+    check_braking(zigzag,5);
     check_corner(straight,3,0);check_corner(left,3,0);check_corner(right,3,0);
     check_corner(left,3,1);check_corner(right,3,1);
     check_corner(zigzag,5,0);check_corner(zigzag,5,2);
     check(left,3,130,130,600);check(right,3,130,130,600);check(zigzag,5,130,130,600);
     check(straight,3,130,130,600);check(short_line,2,130,130,600);
-    /* Current firmware: reduced corner speed and shorter ramps must still
+    /* Current firmware: reduced corner speed with software ramps must still
      * integrate to the same commanded endpoints without intermediate stops. */
     check(left,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
     check(right,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
@@ -111,8 +137,8 @@ int main(void)
         float dx,dy,expected_x,expected_y,scale=route_curve_speed_scale(t,total,400);
         float s=path.length*route_curve_progress_ms(t,total,400)/(total-400);
         route_path_tangent(&path,s,&dx,&dy);
-        x+=(int)(dx*130*2.440f/2.5f*scale)/4.0f*2.5f/2.440f;
-        y+=(int)(dy*130*2.590f/2.5f*scale)/4.0f*2.5f/2.590f;
+        x+=(int)(dx*130*NAV_FORWARD_DISTANCE_SCALE/2.5f*scale)/4.0f*2.5f/NAV_FORWARD_DISTANCE_SCALE;
+        y+=(int)(dy*130*NAV_LATERAL_DISTANCE_SCALE/2.5f*scale)/4.0f*2.5f/NAV_LATERAL_DISTANCE_SCALE;
         route_path_position(&path,path.length*route_curve_progress_ms(t+50,total,400)/(total-400),
                             &expected_x,&expected_y);
         max_error=fmaxf(max_error,hypotf(x-expected_x,y-expected_y));
