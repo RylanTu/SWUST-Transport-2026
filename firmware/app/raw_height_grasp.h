@@ -7,8 +7,8 @@
 #ifndef RAW_HEIGHT_FIRST_POSITION_READY
 #define RAW_HEIGHT_FIRST_POSITION_READY(batch) 0
 #endif
-#ifndef RAW_HEIGHT_LAST_GRASP_DEFER
-#define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) 0
+#ifndef RAW_HEIGHT_LAST_GRASP_COMPLETE
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) 0
 #endif
 static uint8_t raw_height_finite(float x) { return x==x && x<=FLT_MAX && x>=-FLT_MAX; }
 
@@ -113,7 +113,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
         arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
-        if (RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw)) return 1;
+        if (RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw)) return 1;
         arm_retract_pose_to_yaw(push,(int)lift,yaw,
                                 placement_tray.yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,

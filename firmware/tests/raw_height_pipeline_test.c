@@ -111,7 +111,7 @@ static uint8_t mock_defer_last(uint8_t batch,uint8_t slot,MatchStats *stats,
     ++stats->grasp_ok;
     return 1;
 }
-#define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) \
     mock_defer_last(batch,slot,stats,push,lift,yaw)
 #include "../app/raw_height_grasp.h"
 

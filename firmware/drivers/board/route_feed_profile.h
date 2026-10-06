@@ -14,20 +14,23 @@ typedef struct {
 /* Speed units match the existing timed calibration: 200 ms per mm/RPM.
  * Corner speed limits propagate into neighbouring lines before their joins.
  * The profile remains continuous; intermediate nodes never command a stop. */
-static int route_feed_build_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
+static int route_feed_build_scan(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
-                            unsigned slow_corner,float slow_corner_rpm)
+                            unsigned slow_corner,float slow_corner_rpm,
+                            unsigned scan_vertex,float scan_rpm)
 {
     float limits[ROUTE_PATH_MAX_PARTS],bounds[ROUTE_PATH_MAX_PARTS+1];
     float accel, s=0;
     unsigned i;
     if(!path->count || straight_rpm<=0 || corner_rpm<=0 || ramp_ms<=0 ||
-       (slow_corner && slow_corner_rpm<=0)) return 0;
+       (slow_corner && slow_corner_rpm<=0) || (scan_vertex && scan_rpm<=0)) return 0;
     accel=straight_rpm/(200.0f*ramp_ms);
     for(i=0;i<path->count;++i) {
         float corner=path->parts[i].edge+1==slow_corner ?
                          fminf(corner_rpm,slow_corner_rpm):corner_rpm;
         limits[i]=(path->parts[i].radius>0 ? fminf(straight_rpm,corner):straight_rpm)/200.0f;
+        if(scan_vertex && path->parts[i].edge+1==scan_vertex)
+            limits[i]=fminf(limits[i],scan_rpm/200.0f);
     }
     bounds[0]=bounds[path->count]=0;
     for(i=1;i<path->count;++i) bounds[i]=fminf(limits[i-1],limits[i]);
@@ -52,6 +55,15 @@ static int route_feed_build_corner(RouteFeedProfile *feed,const RoutePathProfile
         s+=part->length;
     }
     return feed->total_ms>0 && feed->total_ms<=60000;
+}
+
+/* Keep the Oct 3 acceleration profile; QR only adds an incoming-edge cap. */
+static int route_feed_build_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
+                            float straight_rpm,float corner_rpm,float ramp_ms,
+                            unsigned slow_corner,float slow_corner_rpm)
+{
+    return route_feed_build_scan(feed,path,straight_rpm,corner_rpm,ramp_ms,
+                                slow_corner,slow_corner_rpm,0,0);
 }
 
 static int route_feed_build(RouteFeedProfile *feed,const RoutePathProfile *path,

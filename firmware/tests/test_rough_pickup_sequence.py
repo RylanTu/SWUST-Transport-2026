@@ -34,10 +34,10 @@ static void arm_retract_pose_to_yaw(float p,int l,float y,float next,int ps,int 
     assert(y==placement_tray.yaw_command_deg && next==expected_next);
     ++returns;
 }
-static void defer_tray_transfer(int kind,float p,int l,float y)
+static void complete_last_tray_transfer(float p,int l,float y)
 {
     (void)p;(void)l;(void)y;
-    assert(kind==PENDING_TRAY_ROUGH && closed && !released && !returns);
+    assert(closed && !released && !returns);
     ++deferred;
 }
 '''
@@ -53,7 +53,7 @@ int main(void) {
     closed=released=returns=deferred=0;
     na_impl(3,1,placement_tray.yaw_command_deg);
     assert(closed==1 && released==0 && returns==0 && deferred==1);
-    puts("rough pickup: turn directly to next slot after tray release; last stays deferred");
+    puts("rough pickup: turn directly to next slot after tray release; last completes tray release before road departure");
     return 0;
 }
 '''

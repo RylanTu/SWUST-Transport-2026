@@ -64,7 +64,8 @@ static void check_corner(const RoutePathPoint *points,unsigned count,unsigned sl
         }
         if(i+1<feed.count) {
             float end=feed.parts[i].peak-feed.parts[i].accel*feed.parts[i].down;
-            assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
+            assert(end>0 && feed.parts[i+1].start>0);
+            assert(fabsf(end-feed.parts[i+1].start)<.001f);
         }
     }
     assert(lines);
@@ -94,7 +95,7 @@ int main(void)
     check_corner(zigzag,5,0);check_corner(zigzag,5,2);
     check(left,3,130,130,600);check(right,3,130,130,600);check(zigzag,5,130,130,600);
     check(straight,3,130,130,600);check(short_line,2,130,130,600);
-    /* Current firmware: reduced corner speed and shorter ramps must still
+    /* Current firmware: reduced corner speed with software ramps must still
      * integrate to the same commanded endpoints without intermediate stops. */
     check(left,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);
     check(right,3,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS);

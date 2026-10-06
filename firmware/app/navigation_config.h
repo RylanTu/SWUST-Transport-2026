@@ -18,16 +18,31 @@
 #define NAV_START_INITIALIZER {{2250,150},{2250,2250}}
 #define NAV_WORLD_X_SIGN (-1.0f)
 #define NAV_WORLD_Y_SIGN (1.0f)
-#define NAV_ROUTE_SPEED 150
-#define NAV_START_SPEED 130
+/* 0: original timed velocity + heading PID; 1: experimental rolling
+ * absolute wheel targets + heading PID. Stationary turns stay unchanged. */
+#ifndef NAV_TRANSLATION_CONTROL_MODE
+#define NAV_TRANSLATION_CONTROL_MODE 1
+#endif
+#if NAV_TRANSLATION_CONTROL_MODE != 0 && NAV_TRANSLATION_CONTROL_MODE != 1
+#error Invalid NAV_TRANSLATION_CONTROL_MODE
+#endif
+/* Must match the chassis drivers' subdivision: 16 -> 3200 pulses/rev. */
+#define NAV_POSITION_PULSES_PER_REV 3200.0f
+#define NAV_POSITION_LOOKAHEAD_MS 150
+#define NAV_POSITION_FINISH_TIMEOUT_MS 600
+#define NAV_ROUTE_SPEED 200
+#define NAV_START_SPEED 200
 #define NAV_DOCK_SPEED 55
-/* Shorter acceleration/deceleration for quicker station transitions. */
+/* Oct 3 software acceleration/braking, with integrated distance preserved. */
 #define NAV_ROUTE_RAMP_MS 300
+#define NAV_QR_SPEED 130
+#define NAV_COARSE_ALIGN_SPEED 100
+#define NAV_FINE_ALIGN_SPEED 60
 #define NAV_CURVE_ENABLED 1
-/* 80 mm radius keeps the curve centre within 24 mm of either road centreline
+/* 100 mm radius keeps the curve centre within 30 mm of either road centreline
  * at a 90-degree junction. The nominal 400 mm lane and 300 mm vehicle leave
- * 50 mm centre allowance; this reserves over 26 mm for tracking error. */
-#define NAV_CURVE_RADIUS_MM 80.0f
+ * 50 mm centre allowance; this reserves over 20 mm for tracking error. */
+#define NAV_CURVE_RADIUS_MM 100.0f
 /* Slow only the rounded road bends; straights retain full route speed. */
 #define NAV_CURVE_SPEED 100
 /* Only turns at the centre junction N5 use this lower corner speed. */

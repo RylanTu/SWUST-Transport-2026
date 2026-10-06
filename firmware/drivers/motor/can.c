@@ -13,6 +13,20 @@ uint8_t can_RxFlag = 0;
 uint8_t test4 = 0;
 
 __IO CAN_t can = {0};
+static volatile int32_t chassis_position[4];
+static volatile uint32_t chassis_sequence[4];
+uint32_t chassis_position_snapshot(uint8_t addr,int32_t *position)
+{
+    uint32_t sequence,check;
+    if(addr<1 || addr>4) return 0;
+    do {
+        sequence=chassis_sequence[addr-1];
+        *position=chassis_position[addr-1];
+        check=chassis_sequence[addr-1];
+    } while(sequence!=check);
+    return sequence;
+}
+
 
 /**
 	* @brief   CAN1_RX0接收中断
@@ -30,7 +44,24 @@ void CAN1_RX0_IRQHandler (void)
 //	}
 
 	// 一帧数据接收完成，置位帧标志位
-	can.rxFrameFlag = true;
+	/* Decode chassis actual position in native signed 65536/rev units.
+     * Do not consume or alter the existing CAN frame used by arm feedback. */
+    {
+        uint32_t addr=can.CAN_RxMsg.ExtId>>8;
+        if(can.CAN_RxMsg.IDE==CAN_Id_Extended &&
+           (can.CAN_RxMsg.ExtId&255)==0 && addr>=1 && addr<=4 &&
+           can.CAN_RxMsg.DLC==7 && can.CAN_RxMsg.Data[0]==0x36 &&
+           can.CAN_RxMsg.Data[1]<=1 && can.CAN_RxMsg.Data[6]==0x6B) {
+            uint32_t magnitude=((uint32_t)can.CAN_RxMsg.Data[2]<<24)|
+                ((uint32_t)can.CAN_RxMsg.Data[3]<<16)|
+                ((uint32_t)can.CAN_RxMsg.Data[4]<<8)|can.CAN_RxMsg.Data[5];
+            if(magnitude<=0x7fffffffUL) {
+                chassis_position[addr-1]=can.CAN_RxMsg.Data[1] ? -(int32_t)magnitude:(int32_t)magnitude;
+                ++chassis_sequence[addr-1];
+            }
+        }
+    }
+    can.rxFrameFlag = true;
 	// 清除中断挂起标志位
 	CAN_ClearITPendingBit(CAN1, CAN_IT_FMP0);
 }

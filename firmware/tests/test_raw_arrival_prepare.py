@@ -17,7 +17,7 @@ HARNESS = r'''
 #define YAW_RAW_CENTER_ANGLE_DEG 187.9f
 #define YAW_PROCESS_CENTER_ANGLE_DEG 189.9f
 typedef enum { ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP } Station;
-static unsigned pending_tray_load,yaw_commands,push_commands,camera_commands;
+static unsigned tray_clearance_pending,yaw_commands,push_commands,camera_commands;
 static float push_target,lift_target,yaw_target;
 static void set_yuantai_Angle(float yaw,float time)
 { assert(time==900); yaw_target=yaw; ++yaw_commands; }
@@ -45,10 +45,7 @@ int main(void)
     nav_arm_prepared=0; nav_arrival_target=ST_ROUGH;
     nav_prepare_arrival();
     assert(push_commands==1 && yaw_commands==2); /* Only raw extends to 40. */
-    nav_arm_prepared=0; nav_arrival_target=ST_RAW; pending_tray_load=1;
-    nav_prepare_arrival();
-    assert(!nav_arm_prepared && push_commands==1);
-    pending_tray_load=0;
+    nav_arm_prepared=0; nav_arrival_target=ST_RAW;
     nav_prepare_arrival();
     assert(nav_arm_prepared && push_commands==2);
     puts("raw arrival: 40 mm preparation starts before QR, without restart");

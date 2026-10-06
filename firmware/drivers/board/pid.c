@@ -17,6 +17,10 @@
 #include "turn_settle.h"
 #include "../../app/navigation_config.h"
 
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+#include "chassis_position_stream.h"
+#endif
+
 #define pi  3.1415926/180
 
 float feedbackValue = 0; //这里获取到被控对象的反馈值
@@ -32,7 +36,10 @@ volatile uint8_t PID_control_flag = 0;
 static volatile uint16_t route_ramp_ms = 0;
 /* Only one blocking route move runs at a time; TIM4 reads this profile. */
 static volatile uint8_t route_curve_active = 0;
+static unsigned scan_vertex=0;
+void PID_set_scan_vertex(unsigned vertex) { scan_vertex=vertex; }
 static void (*pid_overlap_work)(void) = 0;
+void PID_set_overlap_work(void (*work)(void)) { pid_overlap_work=work; }
 static void (*pid_arrival_work)(void) = 0;
 static uint32_t pid_arrival_lead_ms;
 static volatile uint8_t route_path_active=0, turn_early_finish=0;
@@ -44,6 +51,19 @@ static volatile float curve_first_mm, curve_second_mm, curve_radius_mm;
 static volatile float curve_first_x, curve_first_y, curve_second_x, curve_second_y;
 static volatile float curve_speed, curve_total_mm;
 static volatile uint32_t curve_total_ms, curve_ramp_ms;
+/* Translation uses one command type at a time; pure turns always retain
+ * the original velocity PID. */
+static void navigation_wheel_output(int lateral,int forward,float yaw)
+{
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+    if(stream_active) {
+        chassis_stream_output(lateral,forward,yaw,real_time,delay_time);
+        return;
+    }
+#endif
+    car_move(lateral,forward,yaw);
+}
+
 uint8_t circle = 0;
 float same_time = 0;   //测量PID计算中角度坐标的信息是否重复，也即PID计算的内容是否有效
 
@@ -169,6 +189,9 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	}else if(target < -180){
 		target = target + 360;
 	}
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+    if(v_x!=0 || v_y!=0) chassis_stream_begin();
+#endif
 	PID_DIL(v_x,v_y,w,time,target);
     turn_early_finish=(v_x==0 && v_y==0 && w==0 &&
                       (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
@@ -194,6 +217,10 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
     }
 	TIM_Cmd(TIM4, DISABLE);
 	TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+    chassis_stream_finish();
+    if(v_x!=0 || v_y!=0) car_move(0,0,0);
+#endif
 	flag = 0;
 	turn_early_finish=0;
 	mypid.maxOutput = 230;
@@ -257,7 +284,7 @@ void TIM4_IRQHandler(void)
                 x_rpm=(int)roundf(x_command); y_rpm=(int)roundf(y_command);
                 path_x_round_error=x_command-(float)x_rpm;
                 path_y_round_error=y_command-(float)y_rpm;
-                car_move(y_rpm,x_rpm,mypid.output);
+                navigation_wheel_output(y_rpm,x_rpm,mypid.output);
             } else if (route_curve_active) {
                 float tx, ty;
                 float scale = route_curve_speed_scale((float)real_time,
@@ -271,21 +298,36 @@ void TIM4_IRQHandler(void)
                     curve_second_x,curve_second_y,&tx,&ty);
                 /* Match the existing 2.440/2.590 single-axis distance scales.
                  * car_move's first axis is lateral, second is forward. */
-                car_move((int)(ty * curve_speed * 2.590f / 2.5f * scale),
+                navigation_wheel_output((int)(ty * curve_speed * 2.590f / 2.5f * scale),
                          (int)(tx * curve_speed * 2.440f / 2.5f * scale),
                          mypid.output);
             } else if (route_ramp_ms != 0) {
-				float scale = 1.0f;
-				if (real_time < route_ramp_ms)
-					scale = (float)real_time / route_ramp_ms;
-				if (delay_time > real_time && delay_time - real_time < route_ramp_ms &&
-				    (float)(delay_time - real_time) / route_ramp_ms < scale)
-					scale = (float)(delay_time - real_time) / route_ramp_ms;
-				if (real_time >= delay_time) scale = 0.0f;
-				car_move((int)(vx * scale), (int)(vy * scale), mypid.output);
-			} else car_move(vx,vy,mypid.output);
+                /* Average the integrated ramp over this 50 ms tick, including
+                 * the partial final tick. Carry rounding instead of losing
+                 * fractional RPM on every update. */
+                float before=route_curve_progress_ms((float)real_time,(float)delay_time,(float)route_ramp_ms);
+                float after=route_curve_progress_ms((float)real_time+50,(float)delay_time,(float)route_ramp_ms);
+                float scale=(after-before)/50.0f;
+                float x_command=vx*scale+path_x_round_error;
+                float y_command=vy*scale+path_y_round_error;
+                int x_rpm=(int)roundf(x_command), y_rpm=(int)roundf(y_command);
+                path_x_round_error=x_command-x_rpm;
+                path_y_round_error=y_command-y_rpm;
+                navigation_wheel_output(x_rpm,y_rpm,mypid.output);
+			} else {
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+                if(stream_active && real_time+50>delay_time) {
+                    float remaining=real_time<delay_time ? (float)(delay_time-real_time)/50.0f:0;
+                    navigation_wheel_output((int)roundf(vx*remaining),(int)roundf(vy*remaining),mypid.output);
+                } else
+#endif
+                navigation_wheel_output(vx,vy,mypid.output);
+            }
 			flag = 0;
 		}else if(PID_control_flag == 0){
+#if NAV_TRANSLATION_CONTROL_MODE == 1
+            if(!stream_active)
+#endif
 			car_move(0,0,0);
 			flag =1;
 		}
@@ -305,17 +347,18 @@ uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned coun
                                    void (*work)(void),void (*arrival)(void))
 {
     uint8_t result;
+    unsigned scan=scan_vertex;
+    scan_vertex=0;
     if(speed<=0 || !route_path_build(&route_path,points,count,radius)) return 0;
-    if(slow_corner) {
-        if(!route_feed_build_corner(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
-                                    NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED)) return 0;
-    } else if(!route_feed_build(&route_feed,&route_path,speed,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS)) return 0;
+    if(!route_feed_build_scan(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
+                             NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED,
+                             scan,NAV_QR_SPEED)) return 0;
     curve_total_mm=route_path.length;
     curve_speed=speed;
     curve_total_ms=(uint32_t)ceilf(route_feed.total_ms);
     path_x_round_error=path_y_round_error=0;
     route_ramp_ms=0; route_path_active=1;
-    pid_overlap_work=work;
+    if(work) pid_overlap_work=work;
     PID_set_arrival_work(arrival,900);
     result=PID_move(1,1,0,curve_total_ms,angle,1);
     route_path_active=0;
@@ -364,14 +407,14 @@ void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
     {
         uint32_t base_ms = (uint32_t)(distance * 80.0 / speed);
         uint32_t total_ms = base_ms;
-        /* Equal linear ramps add one ramp duration. Their integrated
-         * speed equals the old constant-speed duration, preserving the
-         * timed distance estimate while softening both ends. */
+        /* Both ramps together lose one ramp duration at full speed.
+         * Add that duration, preserving the calibrated speed integral. */
         if (speed >= 70.0f && base_ms >= 200) {
             route_ramp_ms = base_ms / 2 < NAV_ROUTE_RAMP_MS ? base_ms / 2 : NAV_ROUTE_RAMP_MS;
             total_ms += route_ramp_ms;
         } else route_ramp_ms = 0;
-        pid_overlap_work = work;
+        path_x_round_error=path_y_round_error=0;
+        if(work) pid_overlap_work=work;
         PID_move(calibrated_y * speed / distance,
                  calibrated_x * speed / distance, 0, total_ms, angel, 1);
         route_ramp_ms = 0;

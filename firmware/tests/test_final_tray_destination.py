@@ -5,7 +5,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
-START = MAIN.index('static void defer_tray_transfer(',
+START = MAIN.index('static void complete_last_tray_transfer(',
                    MAIN.index('/* The final grasp must'))
 FUNCTIONS = MAIN[START:MAIN.index('static void nav_go_path(', START)]
 HARNESS = r'''
@@ -15,8 +15,10 @@ HARNESS = r'''
 #include "placement_config.h"
 static float current_push,current_yaw;
 static int current_lift,match_stats;
+static uint8_t tray_clearance_pending;
+#define YAW_HOME_ANGLE_DEG 90
+static void set_yuantai_Angle(float yaw,float time) {(void)yaw;(void)time;}
 static unsigned tray_slot,releases,slide_retracts;
-static uint8_t pending_tray_load;
 static void delay_ms1(int time) { (void)time; }
 static int yuantai_motion_done(void) { return 1; }
 static void safe_stop(const void *stats,const char *why)
@@ -61,15 +63,16 @@ int main(void)
     (void)arm_stack_retract_pose;
     for (kind=1;kind<=2;kind++) {
         current_push=114; current_lift=kind==1?45:127; current_yaw=180;
-        tray_slot=3; releases=0; slide_retracts=0; pending_tray_load=0;
-        defer_tray_transfer((uint8_t)kind,current_push,current_lift,current_yaw);
-        assert(tray_slot==3 && releases==0 && pending_tray_load==kind);
-        assert(slide_retracts==1 && current_push==ARM_RETRACT_PUSH_MM);
-        assert(current_lift==0);
-        finish_pending_tray_transfer();
-        assert(releases==1 && tray_slot==1 && pending_tray_load==0);
+        tray_slot=3; releases=0; slide_retracts=0;
+        complete_last_tray_transfer(current_push,current_lift,current_yaw);
+        assert(tray_slot==3 && releases==1 && tray_clearance_pending);
+        assert(slide_retracts==1 && current_push==placement_tray.push_mm);
+        assert(current_lift==TRAY_DROPOFF_LIFT_MM);
+        finish_empty_tray_clearance();
+        assert(current_lift==0 && !tray_clearance_pending);
+        assert(releases==1 && tray_slot==1);
     }
-    puts("Final raw/rough grasp: lift leads, release stays in tray slot 3");
+    puts("Final raw/rough grasp completes before departure: lift leads, release stays in tray slot 3");
     return 0;
 }
 '''
@@ -88,3 +91,6 @@ def test_final_destination():
 
 if __name__ == '__main__':
     test_final_destination()
+
+assert "finish_pending_tray_transfer" not in MAIN
+assert "pending_tray_load" not in MAIN
