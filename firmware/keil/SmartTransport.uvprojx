@@ -830,6 +830,11 @@
           <GroupName>Application</GroupName>
           <Files>
             <File>
+              <FileName>navigation_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\navigation_config.h</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\app\main.c</FilePath>
