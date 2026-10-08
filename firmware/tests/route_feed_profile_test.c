@@ -103,8 +103,32 @@ static void check_braking(const RoutePathPoint *points,unsigned count)
     assert(fabsf(feed.parts[feed.count-1].down-600)<.1f);
 }
 
+/* N5 brakes earlier; the other corners and final endpoint keep their profiles. */
+static void check_center_braking(void)
+{
+    const RoutePathPoint points[]={{0,0},{925,0},{925,925},{1850,925}};
+    RoutePathProfile path;
+    RouteFeedProfile old_feed,new_feed;
+    unsigned i;
+    assert(route_path_build(&path,points,4,100));
+    assert(route_feed_build_scan_braking(&old_feed,&path,200,100,450,1,60,0,130,600));
+    assert(route_feed_build_scan_braking_corner(&new_feed,&path,200,100,450,
+                  1,60,0,130,600,NAV_CENTER_CURVE_BRAKE_MS));
+    assert(new_feed.parts[0].decel<old_feed.parts[0].decel);
+    assert(new_feed.parts[0].down>old_feed.parts[0].down);
+    for(i=1;i<path.count;i++)
+        assert(fabsf(new_feed.parts[i].decel-old_feed.parts[i].decel)<.000001f);
+    for(i=0;i+1<path.count;i++) {
+        float end=new_feed.parts[i].peak-new_feed.parts[i].decel*new_feed.parts[i].down;
+        assert(end>0 && fabsf(end-new_feed.parts[i+1].start)<.001f);
+    }
+    assert(fabsf(route_feed_distance(&new_feed,new_feed.total_ms)-path.length)<.001f);
+    puts("N5: earlier incoming braking, continuous joins, unchanged endpoint");
+}
+
 int main(void)
 {
+    check_center_braking();
     const RoutePathPoint left[]={{0,0},{925,0},{925,-925}};
     const RoutePathPoint right[]={{0,0},{925,0},{925,925}};
     const RoutePathPoint zigzag[]={{0,0},{0,925},{925,925},{925,1850},{0,1850}};

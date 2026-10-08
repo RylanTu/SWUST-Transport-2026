@@ -27,6 +27,7 @@ static uint8_t nav_raw_longitudinal_leg(const NavLeg *leg,Station from,Station t
 static float nav_raw_longitudinal_extra(Station from,Station to);
 static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
                            float extra,float *dx,float *dy);
+static void nav_require_motion(void);
 static void nav_world_translate(float x,float y,int speed);
 static void nav_start_diagonal(float x,float y);
 static void nav_compensate_raw_arrival(Station target,float *dx,float *dy);
@@ -42,6 +43,11 @@ static uint8_t station_line_angle(float *angle);
 static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready);
 static uint8_t nav_camera_adjust(float x, float y, int speed);
 static void nav_leave_station(void);
+static float nav_first_raw_lateral_extra(uint8_t zone,Station target,uint8_t visits)
+{
+    return zone==2 && target==ST_RAW && visits==0 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
+}
+
 static void nav_prepare_arrival(void);
 static void nav_go_path(const RouteConfig *config, Station target,
                         uint8_t target_node, const NavLeg *joined,
@@ -193,6 +199,8 @@ void nav_set_heading_reference(float heading_deg)
 }
 
 #define STATION_HEADING_TOLERANCE_DEG 2.0f
+#define STATION_PAIR_SEARCH_MAX 3
+#define STATION_PAIR_SEARCH_STEP_MM 80.0f
 #define STATION_COARSE_TOLERANCE_MM 10.0f
 #define STATION_FINE_TOLERANCE_MM 5.0f
 #define STATION_COARSE_STEP_MM 80.0f
@@ -211,8 +219,11 @@ static uint8_t station_heading_ready_limit(float tolerance);
 static uint8_t nav_raw_longitudinal_leg(const NavLeg *leg,Station from,Station to)
 {
     uint8_t index;
-    if(to!=ST_RAW ||
-       (from!=ST_TEMP && from!=ST_QR && from!=ST_START)) return 0;
+    (void)from;
+    if(to!=ST_RAW) return 0;
+    /* N5 -> N2: apply to this approach regardless of the earlier route. */
+    for(index=1;index<leg->count;++index)
+        if(leg->nodes[index-1]==4 && leg->nodes[index]==1) return index;
     /* Change only one longitudinal segment even on obstacle detours. */
     for(index=leg->count-1;index>0;--index)
         if(nav_points[leg->nodes[index]].y!=nav_points[leg->nodes[index-1]].y)
@@ -224,8 +235,7 @@ static float nav_raw_longitudinal_extra(Station from,Station to)
 {
     if(to!=ST_RAW) return 0.0f;
     if(from==ST_TEMP) return -NAV_TEMP_TO_RAW_SHORTEN_MM;
-    if(from==ST_START || from==ST_QR) return NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM;
-    return 0.0f;
+    return NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM;
 }
 
 static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
@@ -234,17 +244,27 @@ static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
     *dx=nav_points[leg->nodes[index]].x-nav_points[leg->nodes[index-1]].x;
     *dy=nav_points[leg->nodes[index]].y-nav_points[leg->nodes[index-1]].y;
     if(index==shorten && *dy!=0.0f) {
-        float remaining=fabsf(*dy)+extra;
-        if(!(remaining>0.0f)) safe_stop(&match_stats,"NAV DIST ERR");
-        *dy = *dy>0.0f ? remaining : -remaining;
+        /* Positive extra always points from the junction toward raw,
+         * rather than following an arbitrary detour edge's travel sign. */
+        float toward_raw=nav_points[1].y-nav_points[4].y;
+        float corrected=*dy+(toward_raw<0.0f ? -extra:extra);
+        if(corrected * *dy<=0.0f) safe_stop(&match_stats,"NAV DIST ERR");
+        *dy=corrected;
     }
 }
 /* NAV_TEMP_RAW_DISTANCE_END */
 
+static void nav_require_motion(void)
+{
+    unsigned error=PID_motion_error();
+    if(error!=MOTION_OK)
+        safe_stop(&match_stats,error==MOTION_IMU_STALE ? "NAV IMU STALE":"NAV POS TIMEOUT");
+}
+
 static void nav_world_translate(float x,float y,int speed)
 {
-    if (x != 0) PID_car_move_distance(0,-NAV_WORLD_X_SIGN*x,nav_heading_target,speed);
-    if (y != 0) PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,0,nav_heading_target,speed);
+    if (x != 0) { PID_car_move_distance(0,-NAV_WORLD_X_SIGN*x,nav_heading_target,speed); nav_require_motion(); }
+    if (y != 0) { PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,0,nav_heading_target,speed); nav_require_motion(); }
 }
 
 static void nav_start_diagonal(float x,float y)
@@ -254,6 +274,7 @@ static void nav_start_diagonal(float x,float y)
     if(x!=0 || y!=0)
         PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,-NAV_WORLD_X_SIGN*x,
                               nav_heading_target,NAV_START_SPEED);
+    nav_require_motion();
 }
 
 static void nav_compensate_raw_arrival(Station target,float *dx,float *dy)
@@ -286,6 +307,7 @@ static uint8_t nav_turn_checked(float yaw)
     float tolerance = fabsf(yaw)<0.5f ? NAV_ROAD_HEADING_TOLERANCE_DEG :
                                       STATION_HEADING_TOLERANCE_DEG;
     uint8_t long_turn;
+    char diagnostic[32];
     if (turn_delta > 180.0f) turn_delta -= 360.0f;
     else if (turn_delta < -180.0f) turn_delta += 360.0f;
     nav_heading_target = yaw;
@@ -302,6 +324,10 @@ static uint8_t nav_turn_checked(float yaw)
     }
     /* Visual heading trim can make a nominal half-turn 168..180 degrees.
      * Keep the damped turn profile in that whole range on both visits. */
+    /* Framed diagnostic: Jetson logs it without treating it as a command. */
+    snprintf(diagnostic,sizeof(diagnostic),"~TURN:%d:%d\n",
+             (int)yaw,(int)fAngle[2]);
+    Serial_SendString(diagnostic);
     long_turn = fabsf(turn_delta) >= 150.0f;
     mypid.integral = 0;
     if (long_turn)
@@ -411,9 +437,25 @@ static uint8_t station_line_angle(float *angle)
     return 1;
 }
 
+static uint8_t station_search_distance(float *distance,uint8_t *vertical)
+{
+    uint8_t i;
+    unsigned tenths=0;
+    if(!vision_position_valid() || Serial_RxPacket[8]!='3' ||
+       (Serial_RxPacket[9]!='S' && Serial_RxPacket[9]!='V') ||
+       (Serial_RxPacket[10]!='+' && Serial_RxPacket[10]!='-')) return 0;
+    for(i=11;i<15;i++) {
+        if(Serial_RxPacket[i]<'0' || Serial_RxPacket[i]>'9') return 0;
+        tenths=tenths*10+(Serial_RxPacket[i]-'0');
+    }
+    *vertical=Serial_RxPacket[9]=='V';
+    *distance=(Serial_RxPacket[10]=='-' ? -1.0f:1.0f)*tenths/10.0f;
+    return fabsf(*distance)>0;
+}
+
 static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready)
 {
-    uint8_t round, confirmed = 0;
+    uint8_t round, confirmed = 0, searches[2] = {0,0}, retreated = 0;
     float last_angle = 0.0f, last_turn = 0.0f, slope = 1.0f, total = 0.0f;
     *position_ready=0;
     for (round = 0; round < 10; ++round)
@@ -423,13 +465,35 @@ static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready
         if (station_heading_corrections != station_prefetched_corrections)
             station_prefetched_command = 0;
         if (!wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
-        if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("LINE NOT FOUND");
-        return 0; }
+        if (Serial_RxPacket[8] == '4') {
+            if(NAV_STATION_NO_RING_RETREAT_ENABLED && Serial_RxPacket[9]=='N' && !retreated) {
+                retreated=1;
+                hmi_show_vision_state("NO RING RETREAT");
+                if(!nav_camera_adjust(0,-NAV_STATION_NO_RING_RETREAT_MM,NAV_COARSE_ALIGN_SPEED)) return 0;
+                confirmed=0;last_turn=0;
+                continue; /* Fresh observation after movement, never stale alignment. */
+            }
+            hmi_show_vision_state("LINE NOT FOUND"); return 0;
+        }
+        if(Serial_RxPacket[8]=='3') {
+            float search;
+            uint8_t vertical;
+            if(!station_search_distance(&search,&vertical)) {
+                hmi_show_vision_state("SEARCH DATA ERR"); return 0;
+            }
+            if(++searches[vertical]>STATION_PAIR_SEARCH_MAX) {
+                hmi_show_vision_state("SEARCH LIMIT"); return 0;
+            }
+            search=station_step(search,STATION_PAIR_SEARCH_STEP_MM);
+            hmi_show_vision_state(vertical ? "SEARCH VERTICAL":
+                                  (search>0 ? "SEARCH RIGHT":"SEARCH LEFT"));
+            if(!nav_camera_adjust(vertical?0:search,vertical?search:0,NAV_COARSE_ALIGN_SPEED)) return 0;
+            confirmed=0;last_turn=0;
+            continue; /* Re-detect three rings before line/coarse alignment. */
+        }
         if (Serial_RxPacket[9] != 'A')
-        { hmi_show_vision_state("LINE VIS VERSION");
-        return 0; }
-        if (!station_line_angle(&angle)) { hmi_show_vision_state("LINE DATA ERR");
-        return 0; }
+        { hmi_show_vision_state("LINE VIS VERSION"); return 0; }
+        if (!station_line_angle(&angle)) { hmi_show_vision_state("LINE DATA ERR"); return 0; }
         if (fabsf(angle) > 15.0f)
         {
             snprintf(tjcstr, sizeof(tjcstr), "LINE %.1f TOO FAR", angle);
@@ -441,8 +505,7 @@ static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready
             float response = (angle - last_angle) / last_turn;
             if (fabsf(response) >= 0.15f && fabsf(response) <= 4.0f)
                 slope = response;
-            else { hmi_show_vision_state("LINE NO RESPONSE");
-            return 0; }
+            else { hmi_show_vision_state("LINE NO RESPONSE"); return 0; }
         }
         if (fabsf(angle) <= STATION_LINE_TOLERANCE_DEG)
         {
@@ -461,8 +524,7 @@ static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready
         turn = station_step(-angle / slope,
                             round == 0 ? 1.0f : STATION_LINE_STEP_DEG);
         if (total + fabsf(turn) > STATION_LINE_TOTAL_DEG)
-        { hmi_show_vision_state("LINE LIMIT");
-        return 0; }
+        { hmi_show_vision_state("LINE LIMIT"); return 0; }
         last_angle = angle;
         last_turn = turn;
         total += fabsf(turn);
@@ -489,6 +551,7 @@ static void nav_leave_station(void)
      * its configured distance unchanged, without reversing the correction. */
     nav_camera_x = nav_camera_y = 0;
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, NAV_DOCK_SPEED);
+    nav_require_motion();
     nav_turn(0);
     nav_undo_node_trim();
 }
@@ -512,6 +575,7 @@ void raw_request_first(uint8_t batch)
 
 static Station nav_arrival_target;
 static uint8_t nav_arm_prepared;
+
 static void nav_prepare_arrival(void)
 {
     float yaw;
@@ -553,13 +617,51 @@ void nav_depart_after_last_piece(void)
 /* This callback runs inside the first timed route leg. The arm is already
  * folded before departure; the final tray destination remains selected. */
 
+/* NAV_LATERAL_ROUTE_BEGIN */
+/* Offset the last lateral road leg so the following approach stays straight.
+ * A route with no lateral leg carries the offset in its final two-axis move. */
+static uint8_t nav_raw_lateral_leg(const NavLeg *leg,float extra)
+{
+    uint8_t index;
+    if(extra==0 || leg->count<2) return 0;
+    for(index=leg->count-1;index>0;--index)
+        if(nav_points[leg->nodes[index]].x!=nav_points[leg->nodes[index-1]].x)
+            return index;
+    return leg->count-1;
+}
+static void nav_travel_delta(const NavLeg *leg,uint8_t index,uint8_t longitudinal_leg,
+                            float longitudinal_extra,uint8_t lateral_leg,float lateral_extra,
+                            float *dx,float *dy)
+{
+    nav_road_delta(leg,index,longitudinal_leg,longitudinal_extra,dx,dy);
+    if(index==lateral_leg) *dx+=lateral_extra;
+    /* Shorten only the incoming edge of an actual right-angle turn at N5.
+     * The following edge retains its configured vector; do not add it back. */
+    if(index+1<leg->count && leg->nodes[index]==4) {
+        float ax=nav_points[leg->nodes[index]].x-nav_points[leg->nodes[index-1]].x;
+        float ay=nav_points[leg->nodes[index]].y-nav_points[leg->nodes[index-1]].y;
+        float bx=nav_points[leg->nodes[index+1]].x-nav_points[leg->nodes[index]].x;
+        float by=nav_points[leg->nodes[index+1]].y-nav_points[leg->nodes[index]].y;
+        if((ax!=0 && ay==0 && bx==0 && by!=0) ||
+           (ay!=0 && ax==0 && by==0 && bx!=0)) {
+            float length=sqrtf(*dx * *dx + *dy * *dy);
+            if(length<=NAV_CENTER_TURN_APPROACH_SHORTEN_MM)
+                safe_stop(&match_stats,"NAV DIST ERR");
+            *dx*=1.0f-NAV_CENTER_TURN_APPROACH_SHORTEN_MM/length;
+            *dy*=1.0f-NAV_CENTER_TURN_APPROACH_SHORTEN_MM/length;
+        }
+    }
+}
+/* NAV_LATERAL_ROUTE_END */
+
 static void nav_go_path(const RouteConfig *config, Station target,
                         uint8_t target_node, const NavLeg *joined,
                         uint8_t consumed_legs)
 {
     const NavLeg *leg;
     uint8_t i,j,k,shorten,center_corner=0,qr_vertex=0;
-    float longitudinal_extra;
+    float longitudinal_extra,lateral_extra=0;
+    uint8_t lateral_leg;
     const char *stages[5]={"RETURN","TO QR","TO RAW","TO ROUGH","TO TEMP"};
     hmi_show_stats(&match_stats,stages[target]);
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
@@ -576,6 +678,10 @@ static void nav_go_path(const RouteConfig *config, Station target,
         break; }
     shorten=nav_raw_longitudinal_leg(leg,current_station,target);
     longitudinal_extra=nav_raw_longitudinal_extra(current_station,target);
+#if !BASIC_MOTION_ONLY
+    lateral_extra=nav_first_raw_lateral_extra(config->start_zone,target,raw_visit_count);
+#endif
+    lateral_leg=nav_raw_lateral_leg(leg,lateral_extra);
     if(tray_clearance_pending) PID_set_overlap_work(finish_empty_tray_clearance);
     nav_arrival_target=target;
     nav_arm_prepared=0;
@@ -605,7 +711,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 points[k].y=-NAV_WORLD_X_SIGN*nav_points[node].x;
             } else {
                 float dx,dy;
-                nav_road_delta(leg,k,shorten,longitudinal_extra,&dx,&dy);
+                nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
                 /* Accumulate vectors so shortening Y cannot tilt the next
                  * lateral segment or change its commanded X distance. */
                 points[k].x=points[k-1].x-NAV_WORLD_Y_SIGN*dy;
@@ -638,6 +744,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
         }
     }
 #endif
+    nav_require_motion();
     while (i < leg->count)
     {
         float dx,dy;
@@ -648,13 +755,13 @@ static void nav_go_path(const RouteConfig *config, Station target,
 #endif
         /* 连续同方向的前后直行或横向平移合并为一次运动。 */
         j = i;
-        nav_road_delta(leg,i,shorten,longitudinal_extra,&dx,&dy);
+        nav_travel_delta(leg,i,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
         nav_undo_node_trim();
         while (j + 1 < leg->count)
         {
             if(qr_vertex && (j==qr_vertex || j+1==qr_vertex)) break;
             float next_dx,next_dy;
-            nav_road_delta(leg,j+1,shorten,longitudinal_extra,&next_dx,&next_dy);
+            nav_travel_delta(leg,j+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&next_dx,&next_dy);
             if ((dx != 0 && next_dx != 0 && ((dx > 0) == (next_dx > 0))) ||
                 (dy != 0 && next_dy != 0 && ((dy > 0) == (next_dy > 0))))
             {
@@ -672,7 +779,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             nav_node_trims[leg->nodes[j]].y == 0)
         {
             float next_dx,next_dy;
-            nav_road_delta(leg,j+1,shorten,longitudinal_extra,&next_dx,&next_dy);
+            nav_travel_delta(leg,j+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&next_dx,&next_dy);
             if ((dx != 0 && next_dy != 0 && next_dx == 0) ||
                 (dy != 0 && next_dx != 0 && next_dy == 0))
             {
@@ -682,7 +789,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 while (end + 1 < leg->count)
                 {
                     float more_dx,more_dy;
-                    nav_road_delta(leg,end+1,shorten,longitudinal_extra,&more_dx,&more_dy);
+                    nav_travel_delta(leg,end+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&more_dx,&more_dy);
                     if ((curve_dx != 0 && more_dx != 0 &&
                          ((curve_dx > 0) == (more_dx > 0))) ||
                         (curve_dy != 0 && more_dy != 0 &&
@@ -737,7 +844,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                     nav_heading_target,NAV_ROUTE_SPEED,
                     slow_corner,tray_clearance_pending ? finish_empty_tray_clearance:0,
                     j+1==leg->count ? nav_prepare_arrival:0))
-                safe_stop(&match_stats, "CURVE INVALID");
+                { nav_require_motion(); safe_stop(&match_stats, "CURVE INVALID"); }
         }
         else
 #endif
@@ -747,6 +854,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                                              nav_heading_target,
                                              segment_speed,
                                              tray_clearance_pending ? finish_empty_tray_clearance : 0);
+        nav_require_motion();
         for (k = i; k <= j; ++k)
         {
             uint8_t edge=nav_edge_index(leg->nodes[k-1],leg->nodes[k]);
@@ -769,8 +877,16 @@ static void nav_go_path(const RouteConfig *config, Station target,
          * Position requests still wait until both chassis and yaw are still. */
         nav_prepare_arrival();
     }
+#if !BASIC_MOTION_ONLY
+    /* A purely lateral approach has no longitudinal edge to extend.
+     * Apply its raw offset once here, in the same fixed map direction. */
+    if(target==ST_RAW && shorten==0 && longitudinal_extra!=0.0f)
+        nav_world_translate(0,nav_points[1].y<nav_points[4].y ?
+                               -longitudinal_extra:longitudinal_extra,NAV_TRIM_SPEED);
+#endif
     nav_turn(nav_station_yaw[target]);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, NAV_DOCK_SPEED);
+    nav_require_motion();
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
     {
         uint16_t waited = 0;

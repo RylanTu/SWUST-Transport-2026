@@ -41,8 +41,8 @@ static void check(float sign,float offset)
 int main(void)
 {
     check(1,20);check(-1,20);check(1,-20);check(-1,-20);check(1,0);
-    /* Lateral gain is user-tunable; geometry checks must not pin its value. */
-    assert(isfinite(NAV_LATERAL_DISTANCE_GAIN) && NAV_LATERAL_DISTANCE_GAIN>0);
+    /* Lateral scale is user-tunable; geometry checks must not pin its value. */
+    assert(isfinite(NAV_LATERAL_DISTANCE_SCALE) && NAV_LATERAL_DISTANCE_SCALE>0);
     puts("arc correction: left/right inward/outward signs, smooth joins and unchanged endpoints passed");
     return 0;
 }

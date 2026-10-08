@@ -910,6 +910,11 @@
                 <FilePath>..\app\navigation_config.h</FilePath>
               </File>
               <File>
+                <FileName>nav_distance_test.h</FileName>
+                <FileType>5</FileType>
+                <FilePath>..\app\nav_distance_test.h</FilePath>
+              </File>
+              <File>
                 <FileName>robot_build_config.h</FileName>
                 <FileType>5</FileType>
                 <FilePath>..\app\robot_build_config.h</FilePath>

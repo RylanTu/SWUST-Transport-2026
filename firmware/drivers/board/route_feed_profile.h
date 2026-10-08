@@ -14,19 +14,24 @@ typedef struct {
 /* Speed units match the existing timed calibration: 200 ms per mm/RPM.
  * Corner speed limits propagate into neighbouring lines before their joins.
  * The profile remains continuous; intermediate nodes never command a stop. */
-static int route_feed_build_scan_braking(RouteFeedProfile *feed,const RoutePathProfile *path,
+static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
-                            unsigned scan_vertex,float scan_rpm,float brake_ms)
+                            unsigned scan_vertex,float scan_rpm,float brake_ms,float corner_brake_ms)
 {
     float limits[ROUTE_PATH_MAX_PARTS],bounds[ROUTE_PATH_MAX_PARTS+1];
     float accel, decels[ROUTE_PATH_MAX_PARTS], s=0;
     unsigned i;
+    if(corner_brake_ms<=0) return 0;
     if(!path->count || straight_rpm<=0 || corner_rpm<=0 || ramp_ms<=0 || brake_ms<=0 ||
        (slow_corner && slow_corner_rpm<=0) || (scan_vertex && scan_rpm<=0)) return 0;
     accel=straight_rpm/(200.0f*ramp_ms);
     for(i=0;i<path->count;++i) {
-        decels[i]=i+1==path->count ? straight_rpm/(200.0f*brake_ms):accel;
+        /* Start slowing on the straight before the selected junction. */
+        float down_ms=i+1==path->count ? brake_ms:
+            (slow_corner && path->parts[i].radius==0 &&
+             path->parts[i].edge+1==slow_corner ? corner_brake_ms:ramp_ms);
+        decels[i]=straight_rpm/(200.0f*down_ms);
         float corner=path->parts[i].edge+1==slow_corner ?
                          fminf(corner_rpm,slow_corner_rpm):corner_rpm;
         limits[i]=(path->parts[i].radius>0 ? fminf(straight_rpm,corner):straight_rpm)/200.0f;
@@ -56,6 +61,16 @@ static int route_feed_build_scan_braking(RouteFeedProfile *feed,const RoutePathP
         s+=part->length;
     }
     return feed->total_ms>0 && feed->total_ms<=60000;
+}
+
+/* Retain the existing API for callers without a separate corner brake. */
+static int route_feed_build_scan_braking(RouteFeedProfile *feed,const RoutePathProfile *path,
+                            float straight_rpm,float corner_rpm,float ramp_ms,
+                            unsigned slow_corner,float slow_corner_rpm,
+                            unsigned scan_vertex,float scan_rpm,float brake_ms)
+{
+    return route_feed_build_scan_braking_corner(feed,path,straight_rpm,corner_rpm,ramp_ms,
+                        slow_corner,slow_corner_rpm,scan_vertex,scan_rpm,brake_ms,ramp_ms);
 }
 
 /* Compatibility entry point retains symmetric profiles for callers/tests. */

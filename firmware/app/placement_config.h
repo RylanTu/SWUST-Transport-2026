@@ -51,7 +51,7 @@ static const PlacementPose placement_rough_flat[3] = {
     {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}
 };
 static const PlacementPose placement_rough_pickup[3] = {
-    {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}
+    {111.5f, 125, 141.9f, 1}, {47.0f, 125, 189.9f, 1}, {113.5f, 125, 236.9f, 1}
 };
 static const PlacementPose placement_temp_flat[3] = {
     {111.5f, 115, 141.9f, 1}, {47.0f, 115, 189.9f, 1}, {113.5f, 115, 236.9f, 1}

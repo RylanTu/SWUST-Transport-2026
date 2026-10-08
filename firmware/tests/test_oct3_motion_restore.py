@@ -13,7 +13,7 @@ assert 'nav_start_pending' not in main
 assert 'recover_first_task' not in main
 assert 'curve_ramp_ms = base_ms >=' in pid
 assert 'route_ramp_ms = 0;' in pid
-assert 'navigation_wheel_output(y_rpm,x_rpm,mypid.output)' in pid
+assert 'navigation_wheel_output(y_rpm,x_rpm,pid->output)' in pid
 assert 'change_A(230)' in pid
 start=pid.index('void PID_car_move_distance_with_work(')
 function=pid[start:pid.index('void PID_car_move_distance(',start)]
@@ -42,16 +42,19 @@ harness=harness.replace('#include <stdio.h>', '#include <stdio.h>\n#include "rou
 harness+=r'''
 static unsigned real_time,delay_time;
 static int vx,vy;
-static struct { int output; } mypid;
+typedef struct {int output;} PID;
+static PID mypid;
 static float x_sum,y_sum;
 static void navigation_wheel_output(int x,int y,int w) { x_sum+=x*50.0f;y_sum+=y*50.0f;assert(w==0); }
 static void ramp_tick(void) {
+    PID *pid=&mypid;
 '''+ramp+'\n}\n'
 tail=r'''
 int main(void) {
-    expected_ms=800+(300+400)/2;PID_car_move_distance_with_work(800,0,0,200,0);
-    expected_ms=(unsigned)(800*NAV_LATERAL_DISTANCE_GAIN);
-    expected_ms+=(300+expected_ms/2)/2;PID_car_move_distance_with_work(0,800,0,200,0);
+    expected_ms=(unsigned)(800*NAV_FORWARD_DISTANCE_SCALE*80/200);
+    expected_ms+=(300+expected_ms/2)/2;PID_car_move_distance_with_work(800,0,0,200,0);
+    expected_ms=(unsigned)(800*NAV_LATERAL_DISTANCE_SCALE*80/200);
+    expected_ms+=(300+(expected_ms/2<NAV_ROUTE_BRAKE_MS?expected_ms/2:NAV_ROUTE_BRAKE_MS))/2;PID_car_move_distance_with_work(0,800,0,200,0);
     assert(calls==2 && !route_ramp_ms);
     /* Live ISR ramp code: reverse and diagonal commands, short final ticks. */
     for(unsigned base=200;base<1700;base+=37) {
@@ -64,7 +67,7 @@ int main(void) {
         assert(fabsf(y_sum-vy*(float)base)<=25.1f+fabsf((float)vy)*.5f);
     }
     puts("50 ms ramp integration + fractional RPM: preserved integral within half an RPM-tick");
-    puts("Motion timing: shared 2.500/2.500 with distance-preserving startup/braking time");
+    puts("Motion timing: shared axis coefficients with distance-preserving startup/braking time");
     return 0;
 }
 '''

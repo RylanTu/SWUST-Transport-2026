@@ -29,6 +29,7 @@ static float station_heading_error(float measured) {
     while(error< -180)error+=360;
     return error;
 }
+static void Serial_SendString(const char *text) {(void)text;}
 static void hmi_show_vision_state(const char *text) {(void)text;}
 static void imu_scan(float *a,float *g,float *angle) {(void)a;(void)g;(void)angle;}
 static void USART_ITConfig(int u,int it,int enable) {(void)u;(void)it;(void)enable;}

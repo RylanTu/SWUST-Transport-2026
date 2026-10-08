@@ -204,9 +204,13 @@ uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats)
 
 void safe_stop(const MatchStats *stats, const char *reason)
 {
+    char diagnostic[32];
     car_move(0, 0, 0);
     TIM_SetCompare1(TIM3, 0);
+    PID_motion_diagnostics();
     hmi_show_stats(stats, reason);
+    snprintf(diagnostic,sizeof(diagnostic),"~FAULT:%.20s\n",reason);
+    Serial_SendString(diagnostic);
     while (1)
     {
         LED_Toggle2();

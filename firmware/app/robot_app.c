@@ -16,11 +16,19 @@ uint8_t station_prefetched_command = 0;
 uint8_t station_heading_corrections = 0;
 uint8_t station_prefetched_corrections = 0;
 
+#if NAV_DISTANCE_TEST_MODE
+#include "nav_distance_test.h"
+#endif
+
 void robot_run(void)
 {
     robot_init_2026();
     memset(&task_plan, 0, sizeof(task_plan));
     memset(&match_stats, 0, sizeof(match_stats));
+
+#if NAV_DISTANCE_TEST_MODE
+    nav_distance_test_run(); /* Screen start only; no vision or arm workflow. */
+#endif
 
 #if PLACEMENT_CALIBRATION_MODE
     /* Dedicated calibration images enter the G-protocol loop immediately.

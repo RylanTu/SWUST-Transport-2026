@@ -6,6 +6,7 @@
 #include "LED.h"
 #include "Emm_V5.h"
 #include "route_path_profile.h"
+#include "motion_status.h"
 
 typedef struct
 {

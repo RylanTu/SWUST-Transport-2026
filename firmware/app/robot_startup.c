@@ -105,8 +105,24 @@ void hmi_number(const char *name,uint32_t value)
     snprintf(command,sizeof(command),"%s=%u",name,(unsigned)value);
     hmi_command(command);
 }
+static uint8_t hmi_route_reply_valid;
+static uint32_t hmi_route_reply_snapshot[6];
 static void hmi_prestart_reply(const PrestartState *s)
 {
+    uint32_t snapshot[6];
+    uint8_t i, changed=!hmi_route_reply_valid;
+    snapshot[0]=s->current.sequence;
+    snapshot[1]=s->current.start_zone;
+    snapshot[2]=s->current.obstacle_mask;
+    snapshot[3]=s->nonce;
+    snapshot[4]=nav_mission.valid?nav_mission.preview:0;
+    snapshot[5]=s->reply;
+    for(i=0;i<6;i++) if(snapshot[i]!=hmi_route_reply_snapshot[i]) changed=1;
+    /* State 3 must repeat the start handshake if its response was lost. */
+    if(!changed && s->reply!=3) return;
+    for(i=0;i<6;i++) hmi_route_reply_snapshot[i]=snapshot[i];
+    hmi_route_reply_valid=1;
+    /* Reply on the current page: forcing page 0 reloads and flashes the map. */
     /* Callback compares sequence AND full selection; stale replies do not overwrite edits. */
     hmi_number("ackseq",s->current.sequence);
     hmi_number("ackzone",s->current.start_zone);
@@ -290,6 +306,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
         }
         if(HMI_TakeRoutePacket(&packet))
         {
+            hmi_route_reply_valid=0;
             if (screen_imu_handle(&packet)) continue;
 
             if(packet.kind==5 && packet.token==1 && !calibration.pending)

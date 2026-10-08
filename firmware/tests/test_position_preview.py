@@ -5,7 +5,7 @@ import tempfile
 
 root=Path(__file__).resolve().parents[2]
 pid=(root/'firmware/drivers/board/pid.c').read_text(encoding='utf-8')
-start=pid.index('static void navigation_plan_position(')
+start=pid.index('static void navigation_plan_position(') if 'static void navigation_plan_position(' in pid else pid.index('static void navigation_preview(')
 preview=pid[start:pid.index('\n#endif',start)]
 start=pid.index('static uint32_t translation_imu_sequence')
 heading=pid[start:pid.index('\n#if NAV_TRANSLATION_CONTROL_MODE',start)]
@@ -13,6 +13,8 @@ fixture=(root/'firmware/tests/chassis_position_stream_test.c').read_text()
 fixture=fixture[:fixture.index('int main(void)')]
 fixture=fixture.replace('"../app/', '"').replace('"../drivers/board/', '"')
 harness=r'''
+#include "motion_status.h"
+#include "heading_pd.h"
 #include "route_curve_profile.h"
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
@@ -25,7 +27,7 @@ static float curve_first_x,curve_first_y,curve_second_x,curve_second_y;
 static unsigned curve_total_ms,curve_ramp_ms;
 static unsigned imu_sequence,now;
 static float fAngle[3];
-static struct { float output; } mypid;
+static struct { float output; } heading_pid;
 static uint32_t imu_angle_sequence(void) { return imu_sequence; }
 static uint32_t pwm_millis(void) { return now; }
 '''
@@ -43,9 +45,9 @@ static void braking(int direction) {
         navigation_preview(&pf,&pl);
         chassis_stream_output(0,rpm,0,real_time,600,pf,pl);
         /* No target outside the endpoint, allowing quantization of this tick. */
-        double endpoint=route_stop_progress_ms(600,600,1,600)*CAR_Y_PULSES_PER_MM;
+        double endpoint=route_stop_progress_ms(600,600,1,600)*2.5f/NAV_FORWARD_DISTANCE_SCALE*NAV_POSITION_FORWARD_PULSES_PER_MM;
         assert(direction*target[1]<=endpoint+2);
-        float expected=route_stop_progress_ms(fminf(real_time+150,600),600,1,600)*CAR_Y_PULSES_PER_MM;
+        float expected=route_stop_progress_ms(fminf(real_time+150,600),600,1,600)*2.5f/NAV_FORWARD_DISTANCE_SCALE*NAV_POSITION_FORWARD_PULSES_PER_MM;
         assert(fabs(direction*target[1]-expected)<2);
     }
     route_ramp_ms=0;
@@ -58,9 +60,11 @@ static int hold(void) {
     return hold_calls>=3;
 }
 int main(void) {
+    heading_pd_reset(&translation_pd,0);
+    heading_pid_sequence=0; assert(PID_motion_error()==MOTION_OK);
     imu_sequence=1;now=0;assert(translation_heading_valid());
     now=249;assert(translation_heading_valid());
-    now=251;mypid.output=40;assert(!translation_heading_valid() && mypid.output==0);
+    now=251;heading_pid.output=40;assert(!translation_heading_valid() && heading_pid.output==0);
     imu_sequence=2;assert(translation_heading_valid());
     fAngle[2]=NAN;assert(!translation_heading_valid());fAngle[2]=0;
     braking(1);braking(-1);
@@ -74,7 +78,7 @@ int main(void) {
         route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,fminf(real_time+50,delay_time)),20,&x0,&y0);
         route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,fminf(real_time+150,delay_time)),20,&x1,&y1);
         assert(fabsf(pf-(x1-x0))<.001f);
-        assert(fabsf(pl-(y1-y0)*NAV_LATERAL_DISTANCE_GAIN)<.001f);
+        assert(fabsf(pl-(y1-y0))<.001f);
     }
     /* Unknown future yaw is not extrapolated along with the path preview. */
     assert(chassis_stream_begin());

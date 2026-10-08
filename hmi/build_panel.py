@@ -57,6 +57,7 @@ def panel_simulator(page):
             self.enabled = dict.fromkeys(blocks, True)
             self.visible = dict.fromkeys(blocks, True)
             self.tx = bytearray()
+            self.writes = []
             for b in page.blocks:
                 for f in b.fields:
                     self.values[f'{b.objname}.{f.name}'] = (f.value.decode('utf-8') if f.name == 'txt'
@@ -78,6 +79,8 @@ def panel_simulator(page):
                     if isinstance(n.op,ast.BitXor): return a^b
                 if isinstance(n,ast.Compare) and len(n.ops)==1 and isinstance(n.ops[0],ast.Eq):
                     return walk(n.left)==walk(n.comparators[0])
+                if isinstance(n,ast.Compare) and len(n.ops)==1 and isinstance(n.ops[0],ast.NotEq):
+                    return walk(n.left)!=walk(n.comparators[0])
                 raise ValueError(source)
             return walk(ast.parse(source,mode='eval').body)
 
@@ -107,7 +110,7 @@ def panel_simulator(page):
                     name,value=line[6:].split(',')
                     self.event(name,'codesdown-' if value=='1' else 'codesup-',True)
                 elif '=' in line:
-                    name,value=line.split('=',1);self.values[name]=self.expr(value)
+                    name,value=line.split('=',1);self.values[name]=self.expr(value);self.writes.append(name)
                 else: raise ValueError(line)
                 pos+=1
 

@@ -4,6 +4,8 @@ import unittest
 import ast
 import os
 import time
+import json
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,6 +18,34 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_jetson_large_outline_seed_on_reflective_middle_ring(self):
+        from station_ring import refine_ring_center
+        image = cv2.imread(str(Path(__file__).with_name('testdata') /
+                               'station_glare_native_crop.jpg'))
+        # Seed emitted by Jetson OpenCV on the actual three-ring capture.
+        center, accepted = refine_ring_center(image, (399.55, 401.82, 284.15))
+        self.assertTrue(accepted)
+        self.assertAlmostEqual(center[0], 400, delta=5)
+        self.assertAlmostEqual(center[1], 408, delta=9)
+        self.assertEqual(center[2], 284.15)
+
+    def test_station_failure_archive_is_bounded_and_has_metadata(self):
+        from station_ring import save_station_failure
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            image = np.zeros((20, 30, 3), np.uint8)
+            for index in range(14):
+                saved = save_station_failure(image, dict(frames_read=index), folder)
+            records = list(Path(folder).glob('*.json'))
+            self.assertEqual(len(records), 12)
+            self.assertEqual(len(list(Path(folder).glob('*.jpg'))), 12)
+            details = json.loads(Path(saved).with_suffix('.json').read_text())
+            self.assertEqual(details['frames_read'], 13)
+            self.assertEqual(details['image'], Path(saved).name)
+            self.assertIsNone(save_station_failure(None, {}, folder))
+
+
+
+
     def test_packet_coordinates_are_python_ints_on_legacy_numpy(self):
         class LegacyFloat(float):
             def __round__(self,*args):return float(super().__round__(*args))
@@ -25,6 +55,53 @@ class StationRingTests(unittest.TestCase):
         packet=station_coarse_packet(dict(u=LegacyFloat(364.89),v=LegacyFloat(147.69),line_angle_deg=-1.8))
         self.assertEqual(len(packet),15)
         self.assertEqual(packet,'034102462A-0018')
+
+    def test_coarse_tracks_current_three_rings_then_falls_back_after_shift(self):
+        from unittest.mock import patch
+        image=np.full((480,640,3),180,np.uint8)
+        for x in (113,320,523):
+            for radius in (32,46,60):
+                cv2.circle(image,(x,140),radius,(25,25,25),3)
+        first=find_station_center(image)
+        with patch('station_ring.cv2.HoughCircles',side_effect=AssertionError('tracking must skip Hough')):
+            second=find_station_center(image,previous=first['circles'])
+        self.assertAlmostEqual(second['u'],first['u'],delta=3)
+        self.assertEqual(len(second['circles']),3)
+        shifted=np.roll(image,40,axis=1)
+        with patch('station_ring.cv2.HoughCircles',wraps=cv2.HoughCircles) as search:
+            find_station_center(shifted,previous=first['circles'])
+        self.assertGreater(search.call_count,0)
+
+    def test_outside_third_search_does_not_require_pair_on_same_side(self):
+        from station_ring import clipped_ring_search
+        for rows,direction in (([(270,140,58),(474,136,58)],1),
+                               ([(165,140,58),(369,144,58)],-1)):
+            result=clipped_ring_search(rows)
+            self.assertEqual(result['kind'],'search')
+            self.assertGreater(direction*result['search_mm'],0)
+        self.assertIsNone(clipped_ring_search([(200,140,50),(400,140,50)]))
+        self.assertIsNone(clipped_ring_search([(200,140,50)]))
+        image=cv2.imread(str(Path(__file__).with_name('testdata')/'station_short_right_arc.jpg'))
+        result=find_station_center(image)
+        self.assertIsNotNone(result)
+        if result.get('kind')=='search':
+            self.assertGreater(result['search_mm'],0)
+        else:
+            self.assertEqual(len(result['circles']),3)
+
+    def test_clipped_third_ring_is_measured_before_line_alignment(self):
+        image=cv2.imread(str(Path(__file__).with_name('testdata')/'station_two_rings_left_edge.jpg'))
+        for frame,expected in ((image,181),(cv2.flip(image,1),458)):
+            result=find_station_center(frame)
+            self.assertIsNotNone(result)
+            self.assertEqual(len(result['circles']),3)
+            self.assertAlmostEqual(result['u'],expected,delta=5)
+            self.assertLess(abs(result['line_angle_deg']),3)
+            self.assertIn('2A',station_coarse_packet(result))
+        # Erase the third arc: pair geometry alone must not create a circle.
+        erased=image.copy();erased[:,:450]=erased[:,600:601]
+        missing=find_station_center(erased)
+        self.assertTrue(missing is None or missing.get('kind')=='search')
 
     def test_native_laminate_weave_keeps_the_middle_ground_ring(self):
         from station_ring import refine_ring_center
@@ -131,7 +208,7 @@ class StationRingTests(unittest.TestCase):
             station_undistort(image, matrix, np.zeros(5))
             station_undistort(image, matrix, np.zeros(5))
             self.assertEqual(maps.call_count, 1)
-            native_matrix = maps.call_args.args[0]
+            native_matrix = maps.call_args[0][0]
             self.assertAlmostEqual(native_matrix[0, 2], (320-2+0.5)*3264/636-0.5)
             self.assertAlmostEqual(native_matrix[1, 2], 240.5*2464/480-0.5)
 
@@ -191,8 +268,16 @@ class StationRingTests(unittest.TestCase):
         self.assertEqual(station_coarse_packet(dict(u=320, v=80, line_angle_deg=-2.5),
                                                (340, 140)), '029601782A-0025')
 
+    def test_diagnostic_distinguishes_blank_from_single_ring(self):
+        image=np.full((480,640,3),125,np.uint8);diagnostics={}
+        self.assertIsNone(find_station_center(image,diagnostics=diagnostics))
+        self.assertEqual(diagnostics['ground_rings'],0)
+        for radius in (35,48,60):cv2.circle(image,(320,140),radius,(70,70,70),2)
+        self.assertIsNone(find_station_center(image,diagnostics=diagnostics))
+        self.assertEqual(diagnostics['ground_rings'],1)
+
     def test_production_sends_median_middle_ring_to_chassis(self):
-        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -213,12 +298,52 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
+        self.assertTrue(scope['run_station_center']('coarse'))
         send.assert_called_once_with('029601782A-0025', ord('P'))
         self.assertEqual(detector.call_count, 2)
+        def blank(frame,**kw):kw['diagnostics']['ground_rings']=0
+        detector.reset_mock();send.reset_mock();detector.side_effect=blank
+        archive=Mock(return_value=None)
+        scope.update(save_station_failure=archive,Path=Path,__file__=__file__)
+        self.assertFalse(scope['run_station_center']('coarse'))
+        send.assert_called_once_with('000000004N',ord('P'))
+        self.assertEqual(detector.call_count,3)
+        self.assertEqual(archive.call_args[0][1]['reason'],'no_ground_ring')
+
+    def test_production_confirms_pair_before_search(self):
+        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        node = next(item for item in ast.parse(source).body
+                    if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.read.return_value = (True, np.zeros((480, 640, 3), np.uint8))
+        readings = [(320, 79), (320, 81)]
+        detector = Mock(side_effect=[dict(u=x, v=y, line_angle_deg=-2.5, kind='search', search_mm=94.4)
+                                     for x, y in readings])
+        send = Mock()
+        scope = dict(os=os, cv2=cv2, np=np, time=time, cap=capture, cap2=None,
+                     prepare_raw_camera=Mock(), open_camera=Mock(),
+                     station_view=lambda frame, fine, target, calibration: frame,
+                     load_height_vision_config=lambda: {},
+                     find_station_center=detector, send_data=send,
+                     load_station_target=lambda: (340, 140),
+                     coarse_packet_center=coarse_packet_center,
+                     station_coarse_packet=station_coarse_packet,
+                     MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
+                     RecognitionError=RuntimeError)
+        exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
+        self.assertTrue(scope['run_station_center']('coarse'))
+        send.assert_called_once_with('000000003S+0944', ord('P'))
+        self.assertEqual(detector.call_count, 2)
+        detector.reset_mock();send.reset_mock()
+        detector.side_effect=[dict(u=320,v=80,line_angle_deg=0,kind='search',search_axis=axis,search_mm=distance)
+                              for axis,distance in [('x',94.4),('y',-139),('y',-141)]]
+        self.assertTrue(scope['run_station_center']('coarse'))
+        send.assert_called_once_with('000000003V-1400',ord('P'))
+        self.assertEqual(detector.call_count,3)
 
     def test_fine_uses_two_stable_frames(self):
-        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -238,7 +363,7 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'fine'))
+        self.assertTrue(scope['run_station_center']('fine'))
         send.assert_called_once_with('095505192', ord('P'))
         self.assertEqual(detector.call_count, 2)
 
