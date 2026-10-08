@@ -149,9 +149,8 @@ void servo_update(Servo_t *servo) {
 //77.4度为初始位置
 void set_yuantai_Angle(float target, float time){
     Servo_t *servo = &yuantai;
-	target -=7.9f;
-	if(target<=25.8f){
-		target = 25.8f;
+	if(target<0.0f){
+		target = 0.0f;
 	}
     servo->target_angle = target;
 	servo->time = time;
@@ -180,7 +179,6 @@ int wukuaipingtai_motion_done(void)
 }
 
 void set_zhuashou_Angle(float target, float time){
-	target -=1.0f; 
     Servo_t *servo = &zhuashou;
     if((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
        (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) {
@@ -199,12 +197,12 @@ void set_zhuashou_Angle(float target, float time){
 
 void set_zhuashou_he(void)
 {
-	set_zhuashou_Angle(6.0f,300);
+	set_zhuashou_Angle(5.0f,300);
 }	
 
 void set_zhuashou_kai(void)
 {
-	set_zhuashou_Angle(45.0f,300);
+	set_zhuashou_Angle(44.0f,300);
 }	
 	
 //20.0f度放置物块一
@@ -212,7 +210,6 @@ void set_zhuashou_kai(void)
 //20.0f+113.0f+117.0f度放置物块三
 void set_wukuaipingtai_Angle(float target, float time){
     tray_yaw_gate.slot=0; /* Explicit/manual indexing cancels stale deferred work. */
-	target -=0.0f; 
     Servo_t *servo = &wukuaipingtai;
     /* Repeated commands keep position; retarget from the current PWM angle. */
     if ((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
@@ -276,10 +273,10 @@ void TIM2_IRQHandler(void) {
 */
 static double yuantai_move_time(float command_angle)
 {
-    float physical_angle = command_angle - 7.9f;
+    float physical_angle = command_angle;
     float difference;
     double time;
-    if (physical_angle < 25.8f) physical_angle = 25.8f;
+    if (physical_angle < 0.0f) physical_angle = 0.0f;
     difference = fabsf(physical_angle - yuantai.current_angle);
     if (yuantai.moving_flag &&
         fabsf(physical_angle - yuantai.target_angle) < 0.1f)

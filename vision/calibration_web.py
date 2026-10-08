@@ -186,7 +186,7 @@ def render_header(settings):
                 if '.' not in value: value+='.0'
                 value+='f'
             rows.append('#define %s %s'%(spec[4],value))
-    rows.append('#define RAW_DEBUG_YAW_COMMAND_DEG %.6ff'%(s['yaw_actual_deg']+7.9))
+    rows.append('#define RAW_DEBUG_YAW_COMMAND_DEG %.6ff'%(s['yaw_actual_deg']))
     rows.extend(['','#endif',''])
     return '\n'.join(rows)
 
