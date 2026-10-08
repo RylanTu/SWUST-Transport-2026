@@ -22,19 +22,19 @@ static int match_stats;
 static void safe_stop(const void *s,const char *why) {(void)s;(void)why;assert(0);}
 """
 suite=r"""
-static void check(const NavLeg *leg) {
+static void check(const NavLeg *leg,Station from,float lateral) {
  unsigned i,changed=0;
  float x=0,y=0,nx=0,ny=0;
- uint8_t lon=nav_raw_longitudinal_leg(leg,ST_QR,ST_RAW);
- uint8_t lat=nav_raw_lateral_leg(leg,-40);
+ uint8_t lon=nav_raw_longitudinal_leg(leg,from,ST_RAW);
+ uint8_t lat=nav_raw_lateral_leg(leg,lateral);
  for(i=1;i<leg->count;i++) {
   float dx,dy,bx,by;
-  nav_travel_delta(leg,i,lon,nav_raw_longitudinal_extra(ST_QR,ST_RAW),lat,-40,&dx,&dy);
+  nav_travel_delta(leg,i,lon,nav_raw_longitudinal_extra(from,ST_RAW),lat,lateral,&dx,&dy);
   nav_travel_delta(leg,i,0,0,0,0,&bx,&by);
   x+=dx;y+=dy;nx+=bx;ny+=by;
-  if(dx!=bx) {++changed;assert(i==lat && dx-bx==-40);}
+  if(dx!=bx) {++changed;assert(i==lat && fabsf(dx-bx-lateral)<.001f);}
  }
- assert(changed==1 && fabsf(x-nx+40)<.001f && fabsf(y-ny+30)<.001f);
+ assert(changed==1 && fabsf(x-nx-lateral)<.001f && fabsf(y-ny+nav_raw_longitudinal_extra(from,ST_RAW))<.001f);
  assert(nav_raw_lateral_leg(leg,0)==0);
 }
 static void check_center_turns(void) {
@@ -47,7 +47,7 @@ static void check_center_turns(void) {
   nav_travel_delta(&leg,1,0,0,0,0,&dx,&dy);
   nav_travel_delta(&leg,2,0,0,0,0,&next_x,&next_y);
   if(ax*bx+ay*by==0) {
-   float length=sqrtf(ax*ax+ay*ay),ratio=(length-10)/length;
+   float length=sqrtf(ax*ax+ay*ay),ratio=(length-NAV_CENTER_TURN_APPROACH_SHORTEN_MM)/length;
    x=ax*ratio;y=ay*ratio;
    assert(fabsf(dx-x)<.001f && fabsf(dy-y)<.001f);
   } else assert(dx==ax && dy==ay);
@@ -58,12 +58,13 @@ static void check_center_turns(void) {
    nav_travel_delta(&elsewhere,1,0,0,0,0,&dx,&dy);
    assert(dx==bx && dy==by);
  }
- puts("N5: all right-angle approaches shortened10, straight/U-turn/next edge unchanged");
+ puts("N5: all right-angle approaches shortened by configured distance, straight/U-turn/next edge unchanged");
 }
 int main(void) {
  check_center_turns();
  NavLeg usual={3,{5,4,1}}, vertical={2,{4,1}}, detour={7,{5,8,7,6,3,0,1}};
- check(&usual);check(&vertical);check(&detour);
+ check(&usual,ST_QR,-40);check(&vertical,ST_QR,-40);check(&detour,ST_QR,-40);
+ check(&usual,ST_TEMP,30);check(&vertical,ST_TEMP,30);check(&detour,ST_TEMP,30);
  assert(nav_raw_lateral_leg(&usual,-40)==1);
  assert(nav_raw_lateral_leg(&vertical,-40)==1);
  assert(nav_raw_lateral_leg(&detour,-40)==6);

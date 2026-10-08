@@ -83,24 +83,36 @@ def station_undistort(frame, matrix, distortion):
     return cv2.remap(frame, *_undistort_maps, cv2.INTER_LINEAR)
 
 
+def _normalize_ring_lighting(gray, radius):
+    """Estimate slow lighting variation cheaply; retain native edge pixels."""
+    scale=min(1.0,64.0/max(gray.shape))
+    size=(max(1,round(gray.shape[1]*scale)),max(1,round(gray.shape[0]*scale)))
+    background=cv2.resize(gray,size,interpolation=cv2.INTER_AREA)
+    background=cv2.GaussianBlur(background,(0,0),max(1.0,radius*.35*scale))
+    background=cv2.resize(background,(gray.shape[1],gray.shape[0]),interpolation=cv2.INTER_LINEAR)
+    return cv2.divide(gray,np.maximum(background,1),scale=128)
+
+
 def refine_ring_center(frame, circle):
-    """Keep clean native edges; retry textured laminate with scaled blur."""
+    """Keep clean native edges; retry laminate and uneven light only on failure."""
     fitted,accepted=_refine_ring_center(frame,circle)
-    if not accepted and circle[2]>90:
-        fitted,accepted = _refine_ring_center(frame,circle,smooth_texture=True)
-        if not accepted:
-            # OpenCV versions can select different outlines of the same ring.
-            # Retry an inner-outline seed; concentric edge validation remains
-            # mandatory and the original radius is retained for line geometry.
-            inner = (circle[0], circle[1], circle[2]*0.8)
-            fitted,accepted = _refine_ring_center(frame,inner)
-            if not accepted:
-                fitted,accepted = _refine_ring_center(frame,inner,smooth_texture=True)
-            fitted = (fitted[0], fitted[1], circle[2])
-    return fitted,accepted
+    if accepted or circle[2]<=90:
+        return fitted,accepted
+    inner=(circle[0],circle[1],circle[2]*.8)
+    # Preserve the clean-frame fast path. Every retry must pass the same
+    # concentric edge, coverage, residual and shared-centre validation.
+    retries=((circle,True,False),(circle,False,True),(circle,True,True),
+             (inner,False,False),(inner,True,False),
+             (inner,False,True),(inner,True,True))
+    for seed,smooth,normalize in retries:
+        fitted,accepted=_refine_ring_center(frame,seed,smooth_texture=smooth,
+                                           normalize_lighting=normalize)
+        if accepted:
+            break
+    return (fitted[0],fitted[1],circle[2]),accepted
 
 
-def _refine_ring_center(frame, circle, smooth_texture=False):
+def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=False):
     """Fit exposed concentric ground edges in a native-resolution ROI.
     A single disc outline is insufficient evidence of a printed ground ring.
     Ellipses accommodate moderate obliquity and partial occlusion.
@@ -112,13 +124,16 @@ def _refine_ring_center(frame, circle, smooth_texture=False):
     left, top = max(0, int(u) - margin), max(0, int(v) - margin)
     right, bottom = min(width, int(u) + margin + 1), min(height, int(v) + margin + 1)
     gray = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2GRAY)
+    if normalize_lighting:
+        gray=_normalize_ring_lighting(gray,radius)
     # Native captures show the laminate's fine weave, which splits printed
     # rings into many short contours. A fixed three-pixel blur suppressed it
     # only in the 640 view. Scale smoothing with ring size without resizing
     # the pixels used for the ellipse fit; retain the low-resolution path.
     sigma=max(.7,radius/60*.5) if smooth_texture else .7
     kernel=max(3,int(math.ceil(6*sigma))|1) if smooth_texture else 3
-    edges = cv2.Canny(cv2.GaussianBlur(gray, (kernel, kernel), sigma), 20, 70)
+    low,high=(10,35) if normalize_lighting else (20,70)
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (kernel, kernel), sigma), low, high)
     if not smooth_texture and radius>90 and np.count_nonzero(edges)>edges.size*.04:
         # Dense laminate texture is identifiable before constructing thousands
         # of short contours. Suppress it early to keep serial replies timely.
