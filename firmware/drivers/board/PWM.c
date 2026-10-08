@@ -143,9 +143,8 @@ void servo_update(Servo_t *servo) {
 //77.4度为初始位置
 void set_yuantai_Angle(float target, float time){
     Servo_t *servo = &yuantai;
-	target -=7.9f;
-	if(target<=25.8f){
-		target = 25.8f;
+	if(target<0.0f){
+		target = 0.0f;
 	}
     servo->target_angle = target;
 	servo->time = time;
@@ -159,7 +158,6 @@ void set_yuantai_Angle(float target, float time){
 //10度为抓物块的位置
 //60度张开夹爪
 void set_zhuashou_Angle(float target, float time){
-	target -=1.0f; 
     Servo_t *servo = &zhuashou;
     servo->target_angle = target;
 	servo->time = time;
@@ -171,19 +169,18 @@ void set_zhuashou_Angle(float target, float time){
 
 void set_zhuashou_he(void)
 {
-	set_zhuashou_Angle(6.0f,300);
+	set_zhuashou_Angle(5.0f,300);
 }	
 
 void set_zhuashou_kai(void)
 {
-	set_zhuashou_Angle(45.0f,300);
+	set_zhuashou_Angle(44.0f,300);
 }	
 	
 //20.0f度放置物块一
 //20.0f+113.0f度放置物块二
 //20.0f+113.0f+117.0f度放置物块三
-void set_wukuaipingtai_Angle(float target, float time){
-	target -=0.0f; 
+void set_wukuaipingtai_Angle(float target, float time){ 
     Servo_t *servo = &wukuaipingtai;
     servo->target_angle = target;
 	servo->time = time;
