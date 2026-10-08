@@ -18,6 +18,36 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_reflective_middle_ring_remains_confirmable_across_real_frames(self):
+        from station_ring import refine_ring_center
+        folder=Path(__file__).with_name('testdata')
+        frames=[cv2.imread(str(folder/name)) for name in
+                ('station_middle_lighting_a.jpg','station_middle_lighting_b.jpg')]
+        results=[]
+        previous=None
+        for frame in frames:
+            result=find_station_center(frame,previous=previous)
+            self.assertIsNotNone(result)
+            self.assertEqual(len(result['circles']),3)
+            self.assertAlmostEqual(result['u'],338,delta=5)
+            self.assertAlmostEqual(result['v'],184,delta=5)
+            previous=result['circles'];results.append(result)
+        self.assertLess(np.hypot(results[0]['u']-results[1]['u'],
+                                 results[0]['v']-results[1]['v']),4)
+        self.assertLess(abs(results[0]['line_angle_deg']-results[1]['line_angle_deg']),1.2)
+        # An absent middle circle must not be inferred from the visible pair.
+        missing=frames[1].copy();missing[530:1330,1300:2150]=160
+        self.assertIsNone(find_station_center(missing))
+
+    def test_lighting_retry_does_not_accept_single_native_disc(self):
+        from station_ring import refine_ring_center
+        y,x=np.indices((1000,1000))
+        gray=np.clip(140+70*x/1000-50*np.exp(-((x-540)/220)**2),0,255).astype(np.uint8)
+        image=cv2.cvtColor(gray,cv2.COLOR_GRAY2BGR)
+        cv2.circle(image,(500,500),180,(35,35,35),-1)
+        self.assertFalse(refine_ring_center(image,(500,500,180))[1])
+
+
     def test_jetson_large_outline_seed_on_reflective_middle_ring(self):
         from station_ring import refine_ring_center
         image = cv2.imread(str(Path(__file__).with_name('testdata') /

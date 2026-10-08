@@ -14,15 +14,16 @@ typedef struct {
 /* Speed units match the existing timed calibration: 200 ms per mm/RPM.
  * Corner speed limits propagate into neighbouring lines before their joins.
  * The profile remains continuous; intermediate nodes never command a stop. */
-static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
+static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
-                            unsigned scan_vertex,float scan_rpm,float brake_ms,float corner_brake_ms)
+                            unsigned scan_vertex,float scan_rpm,float brake_ms,float corner_brake_ms,
+                            float corner_ramp_ms)
 {
     float limits[ROUTE_PATH_MAX_PARTS],bounds[ROUTE_PATH_MAX_PARTS+1];
-    float accel, decels[ROUTE_PATH_MAX_PARTS], s=0;
+    float accel, accels[ROUTE_PATH_MAX_PARTS], decels[ROUTE_PATH_MAX_PARTS], s=0;
     unsigned i;
-    if(corner_brake_ms<=0) return 0;
+    if(corner_brake_ms<=0 || corner_ramp_ms<=0) return 0;
     if(!path->count || straight_rpm<=0 || corner_rpm<=0 || ramp_ms<=0 || brake_ms<=0 ||
        (slow_corner && slow_corner_rpm<=0) || (scan_vertex && scan_rpm<=0)) return 0;
     accel=straight_rpm/(200.0f*ramp_ms);
@@ -32,6 +33,11 @@ static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const Rou
             (slow_corner && path->parts[i].radius==0 &&
              path->parts[i].edge+1==slow_corner ? corner_brake_ms:ramp_ms);
         decels[i]=straight_rpm/(200.0f*down_ms);
+        /* Ease back to cruise after this corner, preserving moving joins. */
+        accels[i]=(slow_corner && i>0 && path->parts[i].radius==0 &&
+                   path->parts[i-1].radius>0 &&
+                   path->parts[i-1].edge+1==slow_corner) ?
+                      straight_rpm/(200.0f*corner_ramp_ms):accel;
         float corner=path->parts[i].edge+1==slow_corner ?
                          fminf(corner_rpm,slow_corner_rpm):corner_rpm;
         limits[i]=(path->parts[i].radius>0 ? fminf(straight_rpm,corner):straight_rpm)/200.0f;
@@ -41,7 +47,7 @@ static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const Rou
     bounds[0]=bounds[path->count]=0;
     for(i=1;i<path->count;++i) bounds[i]=fminf(limits[i-1],limits[i]);
     for(i=0;i<path->count;++i)
-        bounds[i+1]=fminf(bounds[i+1],sqrtf(bounds[i]*bounds[i]+2*accel*path->parts[i].length));
+        bounds[i+1]=fminf(bounds[i+1],sqrtf(bounds[i]*bounds[i]+2*accels[i]*path->parts[i].length));
     for(i=path->count;i>0;--i)
         bounds[i-1]=fminf(bounds[i-1],sqrtf(bounds[i]*bounds[i]+2*decels[i-1]*path->parts[i-1].length));
     feed->count=path->count; feed->total_ms=0; feed->length=path->length;
@@ -49,10 +55,10 @@ static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const Rou
         RouteFeedPart *part=&feed->parts[i];
         float end=bounds[i+1], up_distance,down_distance;
         part->s=s; part->length=path->parts[i].length; part->start=bounds[i];
-        part->accel=accel; part->decel=decels[i];
-        part->peak=fminf(limits[i],sqrtf((2*accel*part->decel*part->length+
-                         part->decel*part->start*part->start+accel*end*end)/(accel+part->decel)));
-        part->up=fmaxf(0,(part->peak-part->start)/accel);
+        part->accel=accels[i]; part->decel=decels[i];
+        part->peak=fminf(limits[i],sqrtf((2*part->accel*part->decel*part->length+
+                         part->decel*part->start*part->start+part->accel*end*end)/(part->accel+part->decel)));
+        part->up=fmaxf(0,(part->peak-part->start)/part->accel);
         part->down=fmaxf(0,(part->peak-end)/part->decel);
         up_distance=(part->start+part->peak)*part->up/2;
         down_distance=(part->peak+end)*part->down/2;
@@ -61,6 +67,16 @@ static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const Rou
         s+=part->length;
     }
     return feed->total_ms>0 && feed->total_ms<=60000;
+}
+
+/* Compatibility API retains the previous exit acceleration. */
+static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
+                            float straight_rpm,float corner_rpm,float ramp_ms,
+                            unsigned slow_corner,float slow_corner_rpm,
+                            unsigned scan_vertex,float scan_rpm,float brake_ms,float corner_brake_ms)
+{
+    return route_feed_build_scan_corner_soft(feed,path,straight_rpm,corner_rpm,ramp_ms,
+                 slow_corner,slow_corner_rpm,scan_vertex,scan_rpm,brake_ms,corner_brake_ms,ramp_ms);
 }
 
 /* Retain the existing API for callers without a separate corner brake. */

@@ -126,8 +126,43 @@ static void check_center_braking(void)
     puts("N5: earlier incoming braking, continuous joins, unchanged endpoint");
 }
 
+static void check_soft_center_exit(void)
+{
+    const RoutePathPoint points[]={{0,0},{925,0},{925,925},{1850,925}};
+    RoutePathProfile path;
+    RouteFeedProfile feed,normal;
+    unsigned i;
+    float t,last=0;
+    assert(route_path_build(&path,points,4,NAV_CURVE_RADIUS_MM));
+    assert(route_feed_build_scan_corner_soft(&feed,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+             NAV_ROUTE_RAMP_MS,1,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
+             NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
+    assert(route_feed_build_scan_braking_corner(&normal,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+             NAV_ROUTE_RAMP_MS,1,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
+             NAV_CENTER_CURVE_BRAKE_MS));
+    assert(feed.parts[2].accel<normal.parts[2].accel);
+    assert(fabsf(feed.parts[2].accel-NAV_ROUTE_SPEED/(200.0f*NAV_CENTER_CURVE_RAMP_MS))<.000001f);
+    for(i=0;i<feed.count;i++) {
+        assert(feed.parts[i].decel==normal.parts[i].decel);
+        if(i!=2) assert(feed.parts[i].accel==normal.parts[i].accel);
+        if(path.parts[i].radius>0 && path.parts[i].edge==0)
+            assert(feed.parts[i].peak<=NAV_CENTER_CURVE_SPEED/200.0f+.001f);
+        if(i+1<feed.count) {
+            float end=feed.parts[i].peak-feed.parts[i].decel*feed.parts[i].down;
+            assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
+        }
+    }
+    for(t=0;t<feed.total_ms;t+=7) {
+        float distance=route_feed_distance(&feed,t);
+        assert(distance>=last-.001f && distance<=path.length+.001f);last=distance;
+    }
+    assert(fabsf(route_feed_distance(&feed,feed.total_ms)-path.length)<.001f);
+    puts("N5 soft exit: lower curve speed, gentler exit only, continuous speed and unchanged endpoint");
+}
+
 int main(void)
 {
+    check_soft_center_exit();
     check_center_braking();
     const RoutePathPoint left[]={{0,0},{925,0},{925,-925}};
     const RoutePathPoint right[]={{0,0},{925,0},{925,925}};

@@ -20,7 +20,7 @@
  * departing; graph connectivity and obstacle-mask numbering stay unchanged. */
 /* Shift the whole temp-side road inward, for both travel directions.
  * Shared column geometry avoids adding a second departure retreat. */
-#define NAV_TEMP_ROAD_INSET_MM 30
+#define NAV_TEMP_ROAD_INSET_MM 40
 #define NAV_GRID_X0 (275 + NAV_TEMP_ROAD_INSET_MM)
 #define NAV_GRID_X1 1200
 #define NAV_GRID_X2 2125
@@ -67,9 +67,16 @@
 #define NAV_ROUTE_SPEED 200
 #define NAV_START_SPEED 200
 #define NAV_DOCK_SPEED 55
+/* 1: leave temp facing -180 and reverse road commands; 0: return to yaw0. */
+#ifndef NAV_TEMP_REVERSE_DEPARTURE_ENABLED
+#define NAV_TEMP_REVERSE_DEPARTURE_ENABLED 1
+#endif
+#if NAV_TEMP_REVERSE_DEPARTURE_ENABLED != 0 && NAV_TEMP_REVERSE_DEPARTURE_ENABLED != 1
+#error Invalid NAV_TEMP_REVERSE_DEPARTURE_ENABLED
+#endif
 /* Softer route acceleration; integrated distance and peak speed preserved. */
 #define NAV_ROUTE_RAMP_MS 450
-/* Endpoint braking only; corner transitions share the acceleration ramp. */
+/* Final road stop; N5 has separate entry/exit ramps below. */
 #define NAV_ROUTE_BRAKE_MS 600
 /* Translation heading correction, updated every 50 ms. */
 #define NAV_HEADING_KP 4.0f
@@ -124,11 +131,13 @@
 /* Slow only the rounded road bends; straights retain full route speed. */
 #define NAV_CURVE_SPEED 100
 /* Only turns at the centre junction N5 use this lower corner speed. */
-#define NAV_CENTER_CURVE_SPEED 60
+#define NAV_CENTER_CURVE_SPEED 55
 /* Earlier braking on the incoming straight at N5; distance is integrated. */
-#define NAV_CENTER_CURVE_BRAKE_MS 900
+#define NAV_CENTER_CURVE_BRAKE_MS 700
+/* Gentle acceleration on the straight immediately after N5. */
+#define NAV_CENTER_CURVE_RAMP_MS 700
 /* Shorten the incoming road edge only when turning 90 degrees at N5. */
-#define NAV_CENTER_TURN_APPROACH_SHORTEN_MM 10.0f
+#define NAV_CENTER_TURN_APPROACH_SHORTEN_MM 15.0f
 #define NAV_TRIM_SPEED 25
 /* Road departure needs tighter yaw than the station's 2-degree acceptance.
  * One degree corresponds to about 16 mm lateral error over a 925 mm leg. */
@@ -142,8 +151,9 @@
 #define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM 30.0f
 /* Start zone 2, first raw visit only: left, integrated into the road path. */
 #define NAV_FIRST_RAW_LATERAL_EXTRA_MM (-40.0f)
-/* Return from temp to raw: positive shortens, negative extends the last
- * longitudinal segment. Lateral travel and
- * the initial raw visit stay unchanged. 0 disables this correction. */
+/* Temp -> raw longitudinal offset: positive shortens, negative extends.
+ * Independent from the lateral offset below; 0 disables either offset. */
 #define NAV_TEMP_TO_RAW_SHORTEN_MM 20.0f
+/* Temp -> raw only: right in the start-zone-2-to-raw view, integrated in road X. */
+#define NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM 30.0f
 #endif

@@ -43,9 +43,11 @@ static uint8_t station_line_angle(float *angle);
 static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready);
 static uint8_t nav_camera_adjust(float x, float y, int speed);
 static void nav_leave_station(void);
-static float nav_first_raw_lateral_extra(uint8_t zone,Station target,uint8_t visits)
+static float nav_raw_lateral_extra(uint8_t zone,Station from,Station target,uint8_t visits)
 {
-    return zone==2 && target==ST_RAW && visits==0 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
+    if(target!=ST_RAW) return 0;
+    if(from==ST_TEMP) return NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM;
+    return zone==2 && visits==0 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
 }
 
 static void nav_prepare_arrival(void);
@@ -191,6 +193,16 @@ static const float nav_dock_mm[5] = NAV_DOCK_INITIALIZER;
 static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;
 static float nav_heading_target = 0; /* 平移时保持最近一次nav_turn的目标角度。 */
+/* Road vectors stay in map coordinates; only chassis commands are reversed. */
+static uint8_t nav_road_reversed = 0;
+/* Convert map X/Y to chassis forward/lateral exactly once at the boundary.
+ * Temp departure uses the same roads with the chassis facing 180 degrees. */
+static void nav_road_axes(float x, float y, float *forward, float *lateral)
+{
+    float direction = nav_road_reversed ? -1.0f : 1.0f;
+    *forward = -direction * NAV_WORLD_Y_SIGN * y;
+    *lateral = -direction * NAV_WORLD_X_SIGN * x;
+}
 static float nav_trim_x = 0, nav_trim_y = 0;
 
 void nav_set_heading_reference(float heading_deg)
@@ -263,17 +275,26 @@ static void nav_require_motion(void)
 
 static void nav_world_translate(float x,float y,int speed)
 {
-    if (x != 0) { PID_car_move_distance(0,-NAV_WORLD_X_SIGN*x,nav_heading_target,speed); nav_require_motion(); }
-    if (y != 0) { PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,0,nav_heading_target,speed); nav_require_motion(); }
+    float forward, lateral;
+    nav_road_axes(x, y, &forward, &lateral);
+    if (lateral != 0) {
+        PID_car_move_distance(0, lateral, nav_heading_target, speed);
+        nav_require_motion();
+    }
+    if (forward != 0) {
+        PID_car_move_distance(forward, 0, nav_heading_target, speed);
+        nav_require_motion();
+    }
 }
 
 static void nav_start_diagonal(float x,float y)
 {
     /* One coordinated two-axis move between the start centre and road node.
      * PID maintains chassis yaw and integrates a single start/stop ramp. */
-    if(x!=0 || y!=0)
-        PID_car_move_distance(-NAV_WORLD_Y_SIGN*y,-NAV_WORLD_X_SIGN*x,
-                              nav_heading_target,NAV_START_SPEED);
+    float forward, lateral;
+    nav_road_axes(x, y, &forward, &lateral);
+    if (forward != 0 || lateral != 0)
+        PID_car_move_distance(forward, lateral, nav_heading_target, NAV_START_SPEED);
     nav_require_motion();
 }
 
@@ -362,6 +383,15 @@ static uint8_t nav_turn_checked(float yaw)
 static void nav_turn(float yaw)
 {
     if(!nav_turn_checked(yaw)) safe_stop(&match_stats,"TURN NOT READY");
+}
+
+/* Returning to the start zone keeps the road heading and body-frame sign.
+ * The final diagonal connector must use that same frame. */
+static void nav_face_arrival(Station target)
+{
+    if(target==ST_START) return;
+    nav_turn(nav_station_yaw[target]);
+    nav_road_reversed=0;
 }
 
 static float station_heading_error(float measured)
@@ -550,9 +580,11 @@ static void nav_leave_station(void)
     /* Local camera corrections end at this station. The next graph leg uses
      * its configured distance unchanged, without reversing the correction. */
     nav_camera_x = nav_camera_y = 0;
+    nav_road_reversed=NAV_TEMP_REVERSE_DEPARTURE_ENABLED && current_station==ST_TEMP;
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, NAV_DOCK_SPEED);
     nav_require_motion();
-    nav_turn(0);
+    /* Keep the nominal half-turn frame; only correct small visual yaw trim. */
+    nav_turn(nav_road_reversed ? nav_station_yaw[ST_TEMP]:0);
     nav_undo_node_trim();
 }
 
@@ -679,12 +711,13 @@ static void nav_go_path(const RouteConfig *config, Station target,
     shorten=nav_raw_longitudinal_leg(leg,current_station,target);
     longitudinal_extra=nav_raw_longitudinal_extra(current_station,target);
 #if !BASIC_MOTION_ONLY
-    lateral_extra=nav_first_raw_lateral_extra(config->start_zone,target,raw_visit_count);
+    lateral_extra=nav_raw_lateral_extra(config->start_zone,current_station,target,raw_visit_count);
 #endif
     lateral_leg=nav_raw_lateral_leg(leg,lateral_extra);
     if(tray_clearance_pending) PID_set_overlap_work(finish_empty_tray_clearance);
     nav_arrival_target=target;
     nav_arm_prepared=0;
+    nav_road_reversed=NAV_TEMP_REVERSE_DEPARTURE_ENABLED && current_station==ST_TEMP;
     /* QR is already docked at road yaw 0 without visual/dock translations.
      * Two redundant nav_turn(0) calls otherwise hold still for about 8 seconds.
      * Translation PID still maintains yaw; other departures keep alignment. */
@@ -693,7 +726,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
     {
         if (current_station != ST_START && !nav_departed_early)
             nav_leave_station();
-        nav_turn(0);
+        if(!nav_road_reversed) nav_turn(0);
     }
     nav_departed_early = 0;
     if(target==ST_QR || (current_station==ST_START && joined)) {
@@ -707,15 +740,17 @@ static void nav_go_path(const RouteConfig *config, Station target,
         for(k=0;k<leg->count;++k) {
             uint8_t node=leg->nodes[k];
             if(k==0) {
-                points[k].x=-NAV_WORLD_Y_SIGN*nav_points[node].y;
-                points[k].y=-NAV_WORLD_X_SIGN*nav_points[node].x;
+                nav_road_axes(nav_points[node].x, nav_points[node].y,
+                              &points[k].x, &points[k].y);
             } else {
                 float dx,dy;
                 nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
                 /* Accumulate vectors so shortening Y cannot tilt the next
                  * lateral segment or change its commanded X distance. */
-                points[k].x=points[k-1].x-NAV_WORLD_Y_SIGN*dy;
-                points[k].y=points[k-1].y-NAV_WORLD_X_SIGN*dx;
+                float forward, lateral;
+                nav_road_axes(dx, dy, &forward, &lateral);
+                points[k].x = points[k-1].x + forward;
+                points[k].y = points[k-1].y + lateral;
             }
             if(nav_node_trims[node].x!=0 || nav_node_trims[node].y!=0)
                 eligible=0;
@@ -836,10 +871,10 @@ static void nav_go_path(const RouteConfig *config, Station target,
         {
             RoutePathPoint corner_points[3];
             corner_points[0].x=corner_points[0].y=0;
-            corner_points[1].x=-NAV_WORLD_Y_SIGN*dy;
-            corner_points[1].y=-NAV_WORLD_X_SIGN*dx;
-            corner_points[2].x=corner_points[1].x-NAV_WORLD_Y_SIGN*curve_dy;
-            corner_points[2].y=corner_points[1].y-NAV_WORLD_X_SIGN*curve_dx;
+            nav_road_axes(dx, dy, &corner_points[1].x, &corner_points[1].y);
+            nav_road_axes(curve_dx, curve_dy, &corner_points[2].x, &corner_points[2].y);
+            corner_points[2].x += corner_points[1].x;
+            corner_points[2].y += corner_points[1].y;
             if (!PID_car_move_path_with_corner(corner_points,3,NAV_CURVE_RADIUS_MM,
                     nav_heading_target,NAV_ROUTE_SPEED,
                     slow_corner,tray_clearance_pending ? finish_empty_tray_clearance:0,
@@ -848,12 +883,12 @@ static void nav_go_path(const RouteConfig *config, Station target,
         }
         else
 #endif
-        if (dx != 0 || dy != 0)
-            PID_car_move_distance_with_work(-NAV_WORLD_Y_SIGN * dy,
-                                             -NAV_WORLD_X_SIGN * dx,
-                                             nav_heading_target,
-                                             segment_speed,
-                                             tray_clearance_pending ? finish_empty_tray_clearance : 0);
+        if (dx != 0 || dy != 0) {
+            float forward, lateral;
+            nav_road_axes(dx, dy, &forward, &lateral);
+            PID_car_move_distance_with_work(forward, lateral, nav_heading_target,
+                        segment_speed, tray_clearance_pending ? finish_empty_tray_clearance : 0);
+        }
         nav_require_motion();
         for (k = i; k <= j; ++k)
         {
@@ -884,7 +919,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
         nav_world_translate(0,nav_points[1].y<nav_points[4].y ?
                                -longitudinal_extra:longitudinal_extra,NAV_TRIM_SPEED);
 #endif
-    nav_turn(nav_station_yaw[target]);
+    nav_face_arrival(target);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, NAV_DOCK_SPEED);
     nav_require_motion();
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
@@ -1033,6 +1068,7 @@ void navigate_temp_to_start(const RouteConfig *config)
     nav_undo_node_trim();
     nav_start_diagonal(nav_start_points[config->start_zone-1].x-nav_points[nav_current_node].x,
                        nav_start_points[config->start_zone-1].y-nav_points[nav_current_node].y);
+    nav_road_reversed=0; /* Clear only after entering the start zone. */
 }
 
 /* Station line, coarse and fine positioning retries.

@@ -480,9 +480,10 @@ uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned coun
     motion_error=MOTION_OK;
     scan_vertex=0;
     if(speed<=0 || !route_path_build(&route_path,points,count,radius)) return 0;
-    if(!route_feed_build_scan_braking_corner(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
+    if(!route_feed_build_scan_corner_soft(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
                              NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED,
-                             scan,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,NAV_CENTER_CURVE_BRAKE_MS)) return 0;
+                             scan,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,NAV_CENTER_CURVE_BRAKE_MS,
+                             NAV_CENTER_CURVE_RAMP_MS)) return 0;
     curve_total_mm=route_path.length;
     curve_speed=speed;
     curve_total_ms=(uint32_t)ceilf(route_feed.total_ms);

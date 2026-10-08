@@ -7,7 +7,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 source = read_main(ROOT/'firmware/app/main.c')
 start = source.index('static uint8_t nav_turn_checked(float yaw)\n{')
-function = source[start:source.index('static float station_heading_error(float measured)\n{',start)]
+end = source.index('static void nav_face_arrival(Station target)\n{',start)
+function = source[start:end]
 harness = r'''
 #include <assert.h>
 #include <stdint.h>
