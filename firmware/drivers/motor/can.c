@@ -1,4 +1,5 @@
 #include "can.h"
+#include "can_tx_ordered.h"
 
 /**********************************************************
 ***	ZDT_X57步进闭环控制例程
@@ -75,6 +76,16 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 {
 	__IO uint8_t i = 0, j = 0, k = 0, l = 0, packNum = 0;
     CanTxMsg tx = {0};
+    uint32_t saved;
+    if(!cmd || len<3) return;
+    saved=can_tx_lock();
+    /* A failed wheel batch must never release a mixture of old/new targets. */
+    if(cmd[0]==0 && cmd[1]==0xFF && can_chassis_stage_failed) {
+        can_chassis_stage_failed=0;
+        ++can_sync_skipped;
+        __set_BASEPRI(saved);
+        return;
+    }
 
 	// 除去ID地址和功能码后的数据长度
 	j = len - 2;
@@ -104,11 +115,18 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 		}
 
 		// 发送数据
-		CAN_Transmit(CAN1, &tx);
+		if(!can_tx_frame(&tx)) {
+            if(cmd[0]>=1 && cmd[0]<=4 &&
+               (cmd[1]==0xFD || cmd[1]==0xF6 || cmd[1]==0xFE))
+                can_chassis_stage_failed=1;
+            __set_BASEPRI(saved);
+            return;
+        }
 
 		// 记录发送的第几包的数据
 		++packNum;
 	}
+    __set_BASEPRI(saved);
 }
 
 uint8_t can_GetRxFlag(void)

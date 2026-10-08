@@ -835,6 +835,11 @@
               <FilePath>..\app\navigation_config.h</FilePath>
             </File>
             <File>
+              <FileName>nav_distance_test.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\nav_distance_test.h</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\app\main.c</FilePath>

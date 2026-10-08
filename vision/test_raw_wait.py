@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class RawWaitTests(unittest.TestCase):
     def scope(self):
         tree = ast.parse((ROOT/'vision/SWUST2026.py').read_text(encoding='utf-8'))
-        names = {'RecognitionError', 'read_raw_frame', 'prepare_raw_camera', 'SerialInterruptHandler', 'open_camera'}
+        names = {'RecognitionError', 'read_raw_frame', 'prepare_raw_camera', 'SerialInterruptHandler', 'open_camera', 'restart_program'}
         nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
         scope = dict(time=time, os=__import__('os'), cv2=SimpleNamespace(error=RuntimeError, CAP_V4L2=1,
                      CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_GSTREAMER=1800, VideoCapture=Mock()), cap=None,
@@ -63,6 +63,31 @@ class RawWaitTests(unittest.TestCase):
         frame = SimpleNamespace(shape=(480, 640, 3))
         camera.read.return_value = (True, frame)
         self.assertIs(scope['read_raw_frame'](camera), frame)
+
+    def test_failed_warmup_releases_session_and_retry_reopens(self):
+        scope=self.scope();bad=Mock();good=Mock()
+        bad.isOpened.return_value=True;bad.read.return_value=(False,None)
+        good.isOpened.return_value=True;good.read.return_value=(True,object())
+        scope['open_camera'].side_effect=[bad,good]
+        with self.assertRaisesRegex(scope['RecognitionError'],'FRAME ERROR'):
+            scope['prepare_raw_camera']()
+        bad.release.assert_called_once();self.assertIsNone(scope['cap'])
+        scope['prepare_raw_camera']()
+        self.assertIs(scope['cap'],good)
+        self.assertEqual(scope['open_camera'].call_count,2)
+
+    def test_restart_releases_shared_session_once_before_exec(self):
+        scope=self.scope();camera=Mock();qr=Mock();events=[]
+        camera.release.side_effect=lambda:events.append('material-release')
+        qr.release.side_effect=lambda:events.append('qr-release')
+        scope.update(cap=camera,cap2=camera,task_cap=qr,
+                     time=SimpleNamespace(sleep=lambda _:events.append('wait')),
+                     sys=SimpleNamespace(executable='python',argv=['vision.py']),
+                     os=SimpleNamespace(execl=lambda *args:events.append('exec')))
+        scope['restart_program']()
+        self.assertEqual(events,['material-release','qr-release','wait','exec'])
+        camera.release.assert_called_once();qr.release.assert_called_once()
+        self.assertIsNone(scope['cap'])
 
     def test_raw_camera_opens_without_prior_qr(self):
         scope = self.scope()

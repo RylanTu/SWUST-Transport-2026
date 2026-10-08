@@ -6,8 +6,7 @@
 
 /* Measured over a 1000 mm chassis translation. The first argument is the
  * forward axis used by PID_car_move_distance; the second is lateral. */
-#define CAR_X_PULSES_PER_MM 11.230f
-#define CAR_Y_PULSES_PER_MM 10.674f
+#include "car_xy_scale.h"
 
 typedef struct {
     int32_t wheel[4]; /* CAN addresses 2, 1, 3, 4 in this order. */

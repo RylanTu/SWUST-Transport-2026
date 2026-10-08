@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from build_panel import GLOBAL_NAMES, serialize_utf8, verify_utf8_payload
+from compact_fonts import compact_font
 
 PANEL_GLOBALS = GLOBAL_NAMES + ['pageview', 'jetconfirm', 'rebootseq', 'imuconfirm', 'imuseq', 'imutoken']
 
@@ -58,7 +59,7 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
     # Keep the old V4 packet encoder/ACK handler exactly as it is.
     root.set_int('bco', 0x1084)
     old_root = old_page.blocks[0]
-    root.set_event('codesload-', ['pageview=0', 'jetconfirm=0', 'rebootseq=0', 'imuconfirm=0', 'imuseq=0'] +
+    root.set_event('codesload-', ['pageview=3', 'jetconfirm=0', 'rebootseq=0', 'imuconfirm=0', 'imuseq=0'] +
                    [x for x in old_root.event_tokens[1:1 + int(old_root.event_tokens[0].split('-')[1])]])
     page = donor_page
     page.blocks = [root]
@@ -179,10 +180,26 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
              'task': ['t30','t31','t32','t33','t34','t45','t46','t47','b31','b32'],
              'result': ['t30','t35','t42','t43','t44','t40','t41','b33','b34']}
     def show(view):
-        return ['pageview='+str({'route':0,'task':1,'result':2}[view]),
-                'jetconfirm=0','b38.txt="重启"'] + [
-            'vis '+name+','+('1' if name in views[view] else '0')
-            for names in views.values() for name in names if name not in ('b25','b26','b27','b28')]
+        ids={'route':0,'task':1,'result':2}
+        helpers={'b25','b26','b27','b28','b35','b36','b39'}
+        names=list(dict.fromkeys(name for group in views.values() for name in group
+                                 if name not in helpers))
+        target=[name for name in views[view] if name not in helpers]
+        lines=['if(pageview!='+str(ids[view])+')','{',
+               'jetconfirm=0','b38.txt="重启"']
+        # Hide outgoing controls before drawing the incoming background/text.
+        # Common controls (especially t30) remain visible through transitions.
+        for old,code in list(ids.items())+[('startup',3)]:
+            if old==view:
+                continue
+            previous=views[old] if old!='startup' else names
+            lines += ['if(pageview=='+str(code)+')','{']
+            lines += ['vis '+name+',0' for name in dict.fromkeys(previous)
+                      if name not in helpers and name not in target]
+            lines += ['vis '+name+',1' for name in target
+                      if old=='startup' or name not in previous]
+            lines += ['}']
+        return lines+['pageview='+str(ids[view]),'}']
     route_view.set_event('codesdown-', show('route'))
     result_view.set_event('codesdown-', show('result'))
     task_view.set_event('codesdown-', show('task'))
@@ -227,7 +244,7 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
         'printh A7 04 06','prints imuseq,2','prints imutoken,2',
         'printh 01 00 00 00 00','prints sys2,1','printh 7A','}',
         'if(imuconfirm==3)','{','if(imutoken==1)','{','imuconfirm=2','}',
-        'else','{','imuconfirm=1','}','}',
+        'if(imutoken==3)','{','imuconfirm=1','}','}',
         'if(imuconfirm==4)','{','imuconfirm=0','imutoken=0','}', '}'])
 
     # The route editor invalidates pending reboot confirmation on any edit.
@@ -255,11 +272,31 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
                            program_entry.data_offset + program_entry.length].decode('utf-8')
     program = (''.join('int '+name+'=0\r\n' for name in PANEL_GLOBALS) +
                original_program).encode('utf-8')
-    program_offset = len(raw)
+    # Keep original sizes/encoding. Large task font needs only digits;
+    # smaller fonts retain ASCII plus every Chinese character used by the
+    # generator and firmware (including dynamically sent screen messages).
+    small_text=''.join(chr(i) for i in range(32,127))
+    sources=[Path(__file__),Path(__file__).with_name('build_panel.py')]
+    sources += list(Path('firmware/app').glob('*.c')) + list(Path('firmware/app').glob('*.h'))
+    sources += list(Path('firmware/drivers/hmi_uart').glob('*.c'))
+    for source in sources:
+        small_text += ''.join(c for c in source.read_text(encoding='utf-8',errors='replace')
+                              if '\u4e00'<=c<='\u9fff')
+    font_payloads={key:compact_font(font,'0123456789 ?+-' if key==0 else small_text)
+                   for key,font in fonts.items()}
+    result=bytearray(raw[:first_font])
+    font_locations={}
+    for key,data in font_payloads.items():
+        font_locations[key]=len(result)
+        result.extend(data)
+    program_offset = len(result)
     new_page_offset = program_offset + len(program)
-    result = bytearray(raw + program + payload)
-    for item, offset, resource in ((program_entry, program_offset, program),
-                                   (donor_page_entry, new_page_offset, payload)):
+    result.extend(program+payload)
+    replacements=[(entries[str(key)+'.zi'],font_locations[key],data)
+                  for key,data in font_payloads.items()]
+    replacements += [(program_entry,program_offset,program),
+                     (donor_page_entry,new_page_offset,payload)]
+    for item, offset, resource in replacements:
         native = find_native_cfs_record(table, item.name)
         if native is None:
             raise ValueError('Resource absent from native directory: '+item.name)
@@ -274,6 +311,11 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
     saved = parse_page_data(result[entry.data_offset:entry.data_offset+entry.length])
     if serialize_utf8(saved) != payload or len(saved.blocks) != len(page.blocks):
         raise ValueError('Saved page did not round-trip')
+    # This screen firmware accepts nested if blocks, but rejects standalone
+    # else. Check every saved event, including inherited route handlers.
+    for block in saved.blocks:
+        if any(token.strip() == 'else' for token in block.event_tokens):
+            raise ValueError('Unsupported else in '+block.objname)
     final_program = next(e for e in final.entries if e.name == 'Program.s')
     if result[final_program.data_offset:final_program.data_offset+final_program.length] != program:
         raise ValueError('Global declarations were not persisted in Program.s')
@@ -320,6 +362,9 @@ def build(donor: Path, route_source: Path, output: Path, toolchain: Path) -> Non
                   resolution=[480,272], widget_count=len(records),
                   views=['route','task','result'], route_protocol='A7 04 V4',
                   task_group_font_height_px=128, official_compile_verified=False,
+                  font_bytes_before=sum(len(font.raw) for font in fonts.values()),
+                  font_bytes_after=sum(len(data) for data in font_payloads.values()),
+                  project_bytes=len(result), font_pixels_preserved=True,
                   declared_globals=PANEL_GLOBALS, globals_persisted=True,
                   hardware_tested=False, resource_checks_passed=True,
                   widgets=records, events={b.objname:b.event_tokens for b in saved.blocks})
@@ -334,7 +379,7 @@ if __name__ == '__main__':
     parser.add_argument('--donor',type=Path,default=Path(r'C:\Users\Rylan\Downloads\4.8.HMI'))
     parser.add_argument('--route-source',type=Path,
                         default=Path('hmi/SmartTransport_TJC3224_MAP21_SCREENSTART_CURRENT.HMI'))
-    parser.add_argument('--output',type=Path,default=Path('hmi/SmartTransport_4_8_TASK_ROUTE_LAYOUT.HMI'))
+    parser.add_argument('--output',type=Path,default=Path('hmi/SmartTransport_4_8_IMU_COMPACT.HMI'))
     parser.add_argument('--toolchain',type=Path,default=Path('tmp/tjc-usart-hmi-toolchain'))
     args=parser.parse_args()
     build(args.donor,args.route_source,args.output,args.toolchain)

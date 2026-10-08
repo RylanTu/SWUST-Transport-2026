@@ -17,7 +17,7 @@ from build_48_task_panel import PANEL_GLOBALS
 class NewPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = BASE / 'hmi/SmartTransport_4_8_TASK_ROUTE_LAYOUT.HMI'
+        path = BASE / 'hmi/SmartTransport_4_8_IMU_COMPACT.HMI'
         raw = path.read_bytes()
         info = inspect_hmi(path)
         entry = next(e for e in info.entries if e.name == '0.pa')
@@ -51,6 +51,32 @@ class NewPanelTests(unittest.TestCase):
         self.assertTrue(panel.visible['b0'])
         self.assertEqual(panel.values['sys1'], 1)
 
+    def test_switches_keep_background_and_only_refresh_changed_controls(self):
+        class CountVisibility(dict):
+            writes = 0
+            def __setitem__(self, key, value):
+                self.writes += 1
+                super().__setitem__(key, value)
+        panel=self.Panel()
+        panel.visible=CountVisibility(panel.visible)
+        panel.event('b30')
+        self.assertTrue(panel.visible['t30'])
+        self.assertTrue(panel.visible['t31'])
+        self.assertFalse(panel.visible['t40'])
+        panel.visible.writes=0
+        panel.event('b39','codesdown-',True)
+        self.assertEqual(panel.visible.writes,0)
+        panel.event('b32')
+        self.assertTrue(panel.visible['t30'])
+        self.assertTrue(panel.visible['t40'])
+        self.assertFalse(panel.visible['t31'])
+        self.assertLessEqual(panel.visible.writes,18)
+        panel.visible.writes=0
+        panel.event('b34')
+        self.assertTrue(panel.visible['t30'])
+        self.assertTrue(panel.visible['t31'])
+        self.assertLessEqual(panel.visible.writes,18)
+
     def test_reboot_needs_two_taps_and_is_locked_while_running(self):
         panel = self.Panel()
         panel.event('b38')
@@ -78,6 +104,23 @@ class NewPanelTests(unittest.TestCase):
         cancelled.event('b38')
         self.assertEqual(len(cancelled.tx),before)
 
+    def test_imu_button_emits_enter_confirm_exit_without_else(self):
+        self.assertFalse(any(token.strip() == 'else'
+                             for block in self.blocks.values() for token in block.event_tokens))
+        panel = self.Panel()
+        for token, state in ((3, 1), (1, 2), (2, 0)):
+            before = len(panel.tx)
+            panel.event('b40')
+            frame = bytes([0xA7, 4, 6]) + panel.values['imuseq'].to_bytes(2, 'little') + \
+                token.to_bytes(2, 'little') + bytes([1, 0, 0, 0, 0])
+            self.assertEqual(len(panel.tx), before + 14)
+            self.assertEqual(panel.tx[-14:], frame + bytes([functools.reduce(int.__xor__, frame), 0x7A]))
+            self.assertEqual(panel.values['imuconfirm'], state)
+        panel.values['runlock'] = 1
+        before = len(panel.tx)
+        panel.event('b40')
+        self.assertEqual(len(panel.tx), before)
+
     def test_four_large_task_fields_and_counters_exist(self):
         for name in ('t31','t32','t33','t34'):
             block = self.blocks[name]
@@ -85,6 +128,30 @@ class NewPanelTests(unittest.TestCase):
             self.assertEqual(int.from_bytes(block.get_field('h').value,'little'),128)
         for name in ('t35','t40','t41','t42','b36'):
             self.assertIn(name,self.blocks)
+
+    def test_compact_fonts_keep_all_labels_and_event_text_pixels(self):
+        from usarthmi.zi_font import extract_zi_fonts_from_hmi
+        path=BASE/'hmi/SmartTransport_4_8_IMU_COMPACT.HMI'
+        donor=Path(r'C:\Users\Rylan\Downloads\4.8.HMI')
+        fonts=extract_zi_fonts_from_hmi(path.read_bytes(),inspect_hmi(path).entries)
+        originals=extract_zi_fonts_from_hmi(donor.read_bytes(),inspect_hmi(donor).entries)
+        self.assertLess(sum(len(font.raw) for font in fonts.values()),3*1024*1024)
+        self.assertLess(path.stat().st_size,10*1024*1024)
+        labels=[]
+        for block in self.blocks.values():
+            field=block.get_field('txt')
+            if field: labels.append((block.objname,field.value.decode('utf-8')))
+            for token in block.event_tokens:
+                match=re.fullmatch(r'(\w+)\.txt="([^"]*)"',token)
+                if match: labels.append(match.groups())
+        labels += [('t31','0123456789')]
+        for name,text in labels:
+            font_id=int.from_bytes(self.blocks[name].get_field('font').value,'little')
+            for char in text:
+                if char in '\r\n': continue
+                point=fonts[font_id]._map_char_to_codepoint(char)
+                self.assertEqual(fonts[font_id].glyphs[point],originals[font_id].glyphs[point],
+                                 (name,char,font_id))
 
 
 if __name__ == '__main__':

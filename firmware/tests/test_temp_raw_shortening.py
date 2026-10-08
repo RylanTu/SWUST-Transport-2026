@@ -61,6 +61,7 @@ static void check(const NavLeg *leg,Station from,float expected_extra) {
     }
 }
 int main(void) {
+    const NavLeg rough_temp={3,{7,4,3}};
     const NavLeg normal={3,{3,4,1}};
     const NavLeg other={3,{3,0,1}};
     const NavLeg detour={5,{3,4,5,2,1}};
@@ -68,6 +69,7 @@ int main(void) {
     const NavLeg first_qr={3,{5,2,1}};
     const NavLeg first_alternate={3,{5,4,1}};
     const NavLeg first_joined={4,{8,5,2,1}};
+    const NavLeg through_center={5,{5,8,7,4,1}};
     check(&normal,ST_TEMP,-NAV_TEMP_TO_RAW_SHORTEN_MM);
     check(&other,ST_TEMP,-NAV_TEMP_TO_RAW_SHORTEN_MM);
     check(&detour,ST_TEMP,-NAV_TEMP_TO_RAW_SHORTEN_MM);
@@ -75,8 +77,26 @@ int main(void) {
     check(&first_qr,ST_QR,NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
     check(&first_alternate,ST_QR,NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
     check(&first_joined,ST_START,NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
+    check(&through_center,ST_START,NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
+    check(&through_center,ST_TEMP,-NAV_TEMP_TO_RAW_SHORTEN_MM);
+    check(&first_alternate,ST_ROUGH,NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
+    assert(nav_raw_longitudinal_leg(&through_center,ST_START,ST_RAW)==4);
+    /* Same N5 -> N2 edge, regardless of where the route began. */
+    assert(nav_raw_longitudinal_leg(&first_alternate,ST_START,ST_RAW)==2);
+    assert(nav_raw_longitudinal_leg(&first_alternate,ST_QR,ST_RAW)==2);
+    assert(nav_raw_longitudinal_leg(&first_alternate,ST_TEMP,ST_RAW)==2);
+    /* A detour's correction direction comes from the junction/raw geometry. */
+    {
+        NavLeg away={2,{0,3}};float x,y;
+        nav_road_delta(&away,1,1,20,&x,&y);assert(x==0 && y==905);
+        nav_road_delta(&away,1,1,-20,&x,&y);assert(x==0 && y==945);
+    }
     assert(nav_raw_longitudinal_extra(ST_TEMP,ST_START)==0);
     assert(nav_raw_longitudinal_extra(ST_RAW,ST_ROUGH)==0);
+    assert(NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM==30.0f);
+    assert(NAV_TEMP_TO_RAW_SHORTEN_MM==20.0f);
+    assert(nav_raw_longitudinal_leg(&rough_temp,ST_ROUGH,ST_TEMP)==0);
+    assert(nav_raw_longitudinal_extra(ST_ROUGH,ST_TEMP)==0.0f);
     printf("raw arrival longitudinal: first %.1f mm; second %.1f mm; X unchanged\n",
            NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM,-NAV_TEMP_TO_RAW_SHORTEN_MM);
     return 0;

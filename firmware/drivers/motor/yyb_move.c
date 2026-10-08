@@ -24,39 +24,41 @@ void car_move(int v_x,int v_y,int w)
 {
 	int speed[5];
 	int dt=1;
+    /* Stage all wheel commands, then apply one shared CAN trigger. */
 
 	speed[1] = +v_x + v_y-w;
 	speed[2] = -v_x + v_y+w;
 	speed[3] = -v_x + v_y-w;
 	speed[4] = +v_x + v_y+w;
 	if(speed[1]>=0){
-		Emm_V5_Vel_Control(2, 0, speed[1], a, false);//正向
+		Emm_V5_Vel_Control(2, 0, speed[1], a, true);//正向
 	}
 	else{
-	    Emm_V5_Vel_Control(2, 1, -speed[1], a, false);
+	    Emm_V5_Vel_Control(2, 1, -speed[1], a, true);
 	}
 	delay_ms(dt);
 	if(speed[2]>=0){
-		Emm_V5_Vel_Control(1, 1, speed[2], a, false);//正向
+		Emm_V5_Vel_Control(1, 1, speed[2], a, true);//正向
 	}
 	else{
-	    Emm_V5_Vel_Control(1, 0, -speed[2], a, false);
+	    Emm_V5_Vel_Control(1, 0, -speed[2], a, true);
 	}
 	delay_ms(dt);
 	if(speed[3]>=0){
-		Emm_V5_Vel_Control(3, 0, speed[3], a, false);//正向
+		Emm_V5_Vel_Control(3, 0, speed[3], a, true);//正向
 	}
 	else{
-	    Emm_V5_Vel_Control(3, 1, -speed[3], a, false);
+	    Emm_V5_Vel_Control(3, 1, -speed[3], a, true);
 	}
 	delay_ms(dt);
 	if(speed[4]>=0){
-		Emm_V5_Vel_Control(4, 1, speed[4], a, false);//正向
+		Emm_V5_Vel_Control(4, 1, speed[4], a, true);//正向
 	}
 	else{
-	    Emm_V5_Vel_Control(4, 0, -speed[4], a, false);
+	    Emm_V5_Vel_Control(4, 0, -speed[4], a, true);
 	}
 	delay_ms(dt);
+    Emm_V5_Synchronous_motion(0x00);
 }
 
 //输入为x轴需要移动的距离,单位是mm
@@ -169,13 +171,14 @@ void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint1
 	for (i = 0; i < 4; ++i)
 	{
 		int32_t signed_pulses = steps.wheel[i];
-		if (signed_pulses)
-		{
 			uint8_t dir = signed_pulses < 0 ? 1 - positive_direction[i] : positive_direction[i];
 			uint32_t pulses = signed_pulses < 0 ? (uint32_t)(-signed_pulses) : (uint32_t)signed_pulses;
-			Emm_V5_Pos_Control(address[i],dir,speed,accel,pulses,false,true);
+            /* Diagonal wheels have different distances. Match cruise times
+             * instead of letting the short-distance pair finish first.
+             * Stage zero-distance wheels too, replacing old pending commands. */
+            uint16_t wheel_speed=(uint16_t)fmaxf(1.0f,roundf((float)speed*pulses/steps.longest));
+			Emm_V5_Pos_Control(address[i],dir,wheel_speed,accel,pulses,false,true);
 			delay_ms(5);
-		}
 	}
 	Emm_V5_Synchronous_motion(0x00);
 	/* Wait for the longest wheel's trapezoidal move, then camera settling.

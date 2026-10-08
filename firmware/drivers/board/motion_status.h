@@ -1,0 +1,6 @@
+#ifndef MOTION_STATUS_H
+#define MOTION_STATUS_H
+enum { MOTION_OK=0, MOTION_IMU_STALE=1, MOTION_POSITION_TIMEOUT=2 };
+unsigned PID_motion_error(void);
+void PID_motion_diagnostics(void);
+#endif

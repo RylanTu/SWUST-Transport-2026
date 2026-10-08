@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 import serial
 from recognition import (open_camera, working_frame, material_top_circles,
-                         color_mask, COLOR_CALIBRATION)
+                         color_mask, COLOR_CALIBRATION, RecognitionError)
 from station_ring import find_station_center
 from mechanical_calibration_client import request
 from calibration_workflow import Workflow
@@ -282,20 +282,45 @@ class Panel:
         self.event('参数已保存；网页预览即时更新，STM32需导出配置后重新烧录')
 
     def color_threshold(self, data):
-        """Read or persist material HSV bands used by the live recognizer."""
+        """Read, propose or persist HSV bands; automatic sampling never saves."""
         code=str(data.get('color',''))
+        group=data.get('group','material')
+        if group not in ('material','ring'): raise ValueError('颜色用途无效')
         if code not in '123456' or len(code)!=1:
             raise ValueError('请选择有效颜色')
         if data.get('operation')=='get':
-            return dict(color=code,bands=copy.deepcopy(
-                COLOR_CALIBRATION.ranges('material').get(code, [])))
+            return dict(color=code,group=group,bands=copy.deepcopy(
+                COLOR_CALIBRATION.ranges(group).get(code, [])))
+        if data.get('operation')=='auto':
+            with self.lock:
+                if not self.frozen or not self.frozen_id or data.get('frame_id')!=self.frozen_id:
+                    raise ValueError('画面已变化，请重新冻结并框选颜色区域')
+                frozen=self.frozen
+            frame=cv2.imdecode(np.frombuffer(frozen,dtype=np.uint8),cv2.IMREAD_COLOR)
+            if frame is None: raise ValueError('冻结图像无法读取')
+            roi=data.get('roi',{})
+            if not isinstance(roi,dict) or any(type(roi.get(k)) is not int for k in ('x','y','width','height')):
+                raise ValueError('请在冻结画面上框选颜色区域')
+            x,y,w,h=(roi[k] for k in ('x','y','width','height'))
+            if w<10 or h<10 or x<0 or y<0 or x+w>frame.shape[1] or y+h>frame.shape[0]:
+                raise ValueError('采样框至少 10×10 像素，且必须位于画面内')
+            points=cv2.cvtColor(frame[y:y+h,x:x+w],cv2.COLOR_BGR2HSV).reshape(-1,3)
+            # Use the established circular-hue/percentile estimator on an
+            # isolated draft. Neither saved ranges nor screen drafts change.
+            draft=copy.deepcopy(COLOR_CALIBRATION)
+            draft.cancel();draft.begin()
+            try: quality,coverage=draft.sample(group,code,points)
+            except RecognitionError:
+                raise ValueError('采样颜色不集中或有效像素太少，请缩小框选区域，避开背景和强反光')
+            return dict(color=code,group=group,bands=copy.deepcopy(draft.ranges(group,draft=True)[code]),
+                        quality=quality,coverage=coverage,roi=roi,saved=False)
         if data.get('operation')!='save':
             raise ValueError('颜色阈值操作无效')
         bands=data.get('bands')
         if not isinstance(bands,list) or len(bands) not in (1,2):
             raise ValueError('HSV 色带格式无效')
         updated=copy.deepcopy(COLOR_CALIBRATION.saved)
-        updated['groups']['material']['ranges'][code]=bands
+        updated['groups'][group]['ranges'][code]=bands
         COLOR_CALIBRATION.validate(updated)
         path=COLOR_CALIBRATION.path
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -303,16 +328,17 @@ class Panel:
         temporary.write_text(json.dumps(updated,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
         temporary.replace(path)
         COLOR_CALIBRATION.saved=updated
-        self.event('已保存%s色HSV阈值；原料识别即时使用'%({'1':'红','2':'黄','3':'蓝','4':'绿','5':'黑','6':'青'}[code]))
-        return dict(ok=True,color=code,bands=copy.deepcopy(bands))
+        self.event('已保存%s%s色HSV阈值'%('物块' if group=='material' else '圆环',{'1':'红','2':'黄','3':'蓝','4':'绿','5':'黑','6':'青'}[code]))
+        return dict(ok=True,color=code,group=group,bands=copy.deepcopy(bands))
 
-    def threshold_preview(self, code, bands=None):
+    def threshold_preview(self, code, bands=None, group='material'):
         """Render a saved or proposed production mask on the corrected frozen frame."""
         if str(code) not in '123456' or len(str(code))!=1:
             raise ValueError('颜色无效')
+        if group not in ('material','ring'): raise ValueError('颜色用途无效')
         if bands is not None:
             candidate=copy.deepcopy(COLOR_CALIBRATION.saved)
-            candidate['groups']['material']['ranges'][str(code)]=bands
+            candidate['groups'][group]['ranges'][str(code)]=bands
             COLOR_CALIBRATION.validate(candidate)
         with self.lock:
             frozen=self.frozen
@@ -322,8 +348,12 @@ class Panel:
         if frame is None:
             raise ValueError('冻结图像无法读取')
         hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-        mask=(color_mask(hsv,str(code),'material') if bands is None else
-              material_color_mask(hsv,str(code),bands))
+        if bands is None: mask=color_mask(hsv,str(code),group)
+        elif group=='material': mask=material_color_mask(hsv,str(code),bands)
+        else:
+            mask=np.zeros(hsv.shape[:2],np.uint8)
+            for low,high in bands:
+                mask|=cv2.inRange(hsv,np.array(low,dtype=np.uint8),np.array(high,dtype=np.uint8))
         overlay=frame.copy()
         overlay[mask>0]=(40,220,90)
         preview=cv2.addWeighted(frame,.58,overlay,.42,0)
@@ -1106,7 +1136,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200,frozen,'image/jpeg') if frozen else self.send(404,'{}')
             elif path=='/threshold-preview.jpg':
                 query=parse_qs(urlparse(self.path).query)
-                preview=panel.threshold_preview(query.get('color',[''])[0])
+                preview=panel.threshold_preview(query.get('color',[''])[0],
+                                                group=query.get('group',['material'])[0])
                 self.send(200,preview,'image/jpeg')
             elif path.startswith('/captures/'):
                 filename=path.rsplit('/',1)[-1]
@@ -1179,7 +1210,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/color-threshold':
                 self.send(200,json.dumps(panel.color_threshold(data),ensure_ascii=False));return
             elif path=='/api/color-preview':
-                self.send(200,panel.threshold_preview(data.get('color'),data.get('bands')),'image/jpeg');return
+                self.send(200,panel.threshold_preview(data.get('color'),data.get('bands'),data.get('group','material')),'image/jpeg');return
             elif path=='/api/failure-capture':
                 self.send(200,json.dumps(panel.save_failed_frame(data),ensure_ascii=False));return
             elif path=='/api/placement':

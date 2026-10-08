@@ -1,0 +1,22 @@
+#include <assert.h>
+#include <stdio.h>
+#include "../drivers/board/heading_pd.h"
+int main(void) {
+ HeadingPD state;float filtered,raw;
+ heading_pd_reset(&state,5);
+ assert(heading_pd_output(&state,5,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT)==5*NAV_HEADING_KP); /* First D is zero. */
+ heading_pd_reset(&state,0);
+ for(unsigned i=0;i<20;i++) {
+  float error=i%2 ? -.5f:.5f;
+  raw=NAV_HEADING_KP*error+NAV_HEADING_KD*(error-state.previous_error);
+  filtered=heading_pd_output(&state,error,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT);
+  assert(fabsf(filtered)<fabsf(raw)); /* Alternating sensor noise is attenuated. */
+ }
+ heading_pd_reset(&state,10);
+ assert(heading_pd_output(&state,9,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT)<9*NAV_HEADING_KP);
+ heading_pd_reset(&state,0);
+ assert(heading_pd_output(&state,90,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT)==NAV_HEADING_MAX_OUTPUT);
+ heading_pd_reset(&state,0);
+ assert(!state.derivative && state.previous_error==0);
+ puts("heading filter: fresh reset, noise attenuation, braking sign and output cap passed");
+}

@@ -10,6 +10,7 @@ import threading
 import re
 from collections import defaultdict, deque
 from qr_capture import configure_qr_exposure
+from qr_diagnostics import QRFrameRecorder
 from material_circle_fast import target_circles, undistort_maps
 try:
     from pyzbar.pyzbar import decode
@@ -22,7 +23,7 @@ from height_grasp import (solve as solve_height_grasp,
                           pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target,
                           fine_station_crop, coarse_packet_center,
-                          station_coarse_packet, station_undistort)
+                          station_coarse_packet, station_undistort, save_station_failure)
 from material_center_calibration import (center_bias, select_top_candidate,
                                          candidate_region_is_full)
 
@@ -832,15 +833,31 @@ def reboot_jetson():
         send_data('REBOOT FAILED', MSG_ERROR)
 
 
+def vision_restart_sequence(command):
+    """Accept only ~VRST:sequenceHEX8:crcHEX4, never a one-byte restart."""
+    from binascii import crc_hqx
+    match=re.fullmatch(r'~VRST:([0-9A-F]{8}):([0-9A-F]{4})',command)
+    if match is None:
+        return None
+    body=('VRST:'+match.group(1)).encode('ascii')
+    if crc_hqx(body,0xFFFF)!=int(match.group(2),16):
+        return None
+    return int(match.group(1),16)
+
+
 def restart_program():
-    """
-    退出当前程序并在20秒后重新启动
-    """
-    print("接收到数字指令0，程序将在20秒后重新启动...")
+    """Release camera sessions before replacing this process."""
+    global cap, cap2, task_cap
+    print("收到视觉重启指令，释放相机后等待20秒重启...", flush=True)
+    released=set()
+    for capture in (cap, cap2, task_cap):
+        if capture is not None and id(capture) not in released:
+            released.add(id(capture))
+            capture.release()
+    cap=cap2=task_cap=None
     time.sleep(20)
     python = sys.executable
     os.execl(python, python, *sys.argv)
-
 
 
 def _infer_message_type(data):
@@ -1023,19 +1040,28 @@ def legacy_run_erweima():
 
     
 def prepare_raw_camera(reopen=False):
-    """Open the configured material camera independently of the preceding QR scan."""
+    """Warm the material camera; discard failed sessions so retries can reopen."""
     global cap
     if reopen and cap is not None:
         cap.release()
-    if reopen or cap is None or not cap.isOpened():
-        cap = open_camera('/dev/video0', cv2.CAP_V4L2, group='material')
-        # Let Argus auto exposure settle once, then reuse the live capture.
-        if cap.isOpened():
+        cap=None
+    if cap is None or not cap.isOpened():
+        if cap is not None:
+            cap.release()
+            cap=None
+        capture = open_camera('/dev/video0', cv2.CAP_V4L2, group='material')
+        try:
+            if not capture.isOpened():
+                raise RecognitionError('CAMERA ERROR')
+            # Let Argus exposure settle once, then reuse the live capture.
             for _ in range(12):
-                ok,frame=cap.read()
-                if not ok or frame is None: raise RecognitionError('FRAME ERROR')
-    if not cap.isOpened():
-        raise RecognitionError('CAMERA ERROR')
+                ok,frame=capture.read()
+                if not ok or frame is None:
+                    raise RecognitionError('FRAME ERROR')
+        except Exception:
+            capture.release()
+            raise
+        cap=capture
 
 
 def read_raw_frame(capture):
@@ -2670,7 +2696,15 @@ def run_station_center(precision="coarse"):
     stable_required = 2
     center_samples = []
     line_samples = []
+    sample_kind = None
+    search_samples = []
     started = time.time()
+    last_frame = None
+    frames_read = 0
+    frames_detected = 0
+    blank_frames = 0
+    no_ground_rings = False
+    coarse_previous = None
 
     while time.time() - started < 8.0:
         ok, frame = cap2.read()
@@ -2683,12 +2717,29 @@ def run_station_center(precision="coarse"):
             print('STATION view error:', exc)
             send_data(str(exc), MSG_ERROR)
             return False
+        last_frame = frame
+        frames_read += 1
+        diagnostics={}
         result = find_station_center(frame, fine=fine, target=target,
-                                     previous=center_samples[-1] if fine and center_samples else None)
+                                     previous=(center_samples[-1] if fine and center_samples else coarse_previous),
+                                     diagnostics=diagnostics)
+        blank_frames = blank_frames+1 if diagnostics.get('ground_rings')==0 else 0
+        if not fine and blank_frames>=3:
+            no_ground_rings=True
+            break
         if result is None:
+            coarse_previous = None
             center_samples = []
             line_samples = []
             continue
+        if not fine:
+            coarse_previous = result.get('circles')
+        frames_detected += 1
+        kind = result.get('kind', 'center')
+        identity=(kind,result.get('search_axis','x'))
+        if identity != sample_kind:
+            center_samples, line_samples, search_samples = [], [], []
+        sample_kind = identity
         center = (float(result['u']), float(result['v']))
 
         # Several concentric edges can move the Hough centre by a few pixels.
@@ -2698,15 +2749,25 @@ def run_station_center(precision="coarse"):
                 or (not fine and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
             center_samples = []
             line_samples = []
+            search_samples = []
         center_samples.append(center)
         center_samples = center_samples[-stable_required:]
         if not fine:
             line_samples.append(float(result['line_angle_deg']))
             line_samples = line_samples[-stable_required:]
+        if kind == 'search':
+            search_samples.append(float(result['search_mm']))
+            search_samples = search_samples[-stable_required:]
         if len(center_samples) >= stable_required:
             # Preserve subpixel medians until the packet's origin shift is applied.
             center = tuple(float(value) for value in np.median(center_samples, axis=0))
             try:
+                if kind == 'search':
+                    packet = station_coarse_packet(dict(kind='search', search_axis=result.get('search_axis','x'),
+                                                       search_mm=float(np.median(search_samples))))
+                    print('STATION two-ring search packet=%s' % packet)
+                    send_data(packet, MSG_POSITION)
+                    return True
                 packet_center = tuple(int(round(value)) for value in center) if fine else coarse_packet_center(center, target)
                 packet = (f"{packet_center[0]:04}{packet_center[1]:04}2" if fine else
                           station_coarse_packet({'u': center[0], 'v': center[1],
@@ -2720,7 +2781,18 @@ def run_station_center(precision="coarse"):
             return True
 
     print('STATION %s middle ring unavailable' % precision)
-    send_data("000000004", MSG_POSITION)
+    send_data("000000004N" if no_ground_rings else "000000004", MSG_POSITION)
+    # Reply first; disk IO must not delay the controller's retry/fallback.
+    try:
+        saved = save_station_failure(last_frame, dict(
+            precision=precision, target=list(target), frames_read=frames_read,
+            frames_detected=frames_detected, stable_frames=len(center_samples),
+            reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
+            captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
+                str(Path(__file__).resolve().parent / 'station_failure_captures')))
+        print('STATION failure image:', saved)
+    except (OSError, ValueError, cv2.error) as exc:
+        print('STATION failure archive error:', exc)
     return False
 
 
@@ -2864,6 +2936,7 @@ class MovingTaskScanner:
         return True
 
     def _capture(self, capture):
+        recorder = QRFrameRecorder()
         try:
             roi_text = os.getenv('SWUST_RECOGNITION_ROI', '')
             roi = tuple(int(v) for v in roi_text.split(',')) if roi_text else None
@@ -2884,7 +2957,9 @@ class MovingTaskScanner:
                     if self.stop.is_set():
                         break
                     raise RecognitionError('FRAME ERROR')
+                raw_frame = frame
                 frame = task_scan_frame(crop_roi(frame, roi))
+                recorder.submit(raw_frame, frame)
                 # Continue decoding the captured window after the board leaves
                 # view. Only the first valid task is needed, not 48 agreements.
                 with self.ready:
@@ -2898,6 +2973,7 @@ class MovingTaskScanner:
                 self.error = str(exc) if isinstance(exc, RecognitionError) else 'QR CAMERA'
             print('QR capture error:', exc, flush=True)
         finally:
+            recorder.close()
             if capture is not None:
                 capture.release()
             with self.ready:
@@ -3065,6 +3141,7 @@ class SerialInterruptHandler:
         self.last_data_time = time.time()
         self.last_calibration_request = None
         self.last_calibration_reply = None
+        self.last_restart_sequence = None
         self.task_scanner = MovingTaskScanner()
         self.task_requested = False
         self.task_scan_retries = 0
@@ -3127,7 +3204,21 @@ class SerialInterruptHandler:
         data = data.strip()
         print(f"接收到: {data}")
         self.last_data_time = time.time()
-        if data.startswith('~'):
+        if data.startswith('~VRST:'):
+            sequence=vision_restart_sequence(data)
+            if sequence is None:
+                print('忽略无效的视觉重启指令', flush=True)
+                return
+            if sequence==self.last_restart_sequence:
+                return
+            self.last_restart_sequence=sequence
+            self.task_scanner.stop.set()
+            for worker in (self.task_scanner.capture_thread, self.task_scanner.decode_thread):
+                if worker is not None:
+                    worker.join(timeout=2)
+            ser.close()
+            restart_program()
+        elif data.startswith('~'):
             if data == self.last_calibration_request:
                 reply = self.last_calibration_reply
             else:
@@ -3229,11 +3320,7 @@ class SerialInterruptHandler:
             #detect_boundary_line()
             send_data("000000000")
         elif data == "r":
-            ser.close()
-            restart_program()
-            print(f"串口 {ser.port} 已打开")
-            send_data("ready", MSG_STATUS)
-            print("已发送987654321")
+            print('忽略单字节 r：重启需要完整校验指令', flush=True)
         elif data == "end":
             print(f"任务序列完成。")
             self.running = False

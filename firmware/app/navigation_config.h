@@ -1,8 +1,27 @@
 #ifndef NAVIGATION_CONFIG_H
 #define NAVIGATION_CONFIG_H
+#include "../drivers/motor/car_xy_scale.h"
+/* Standalone chassis distance test. 0: competition; 1: manual test.
+ * Each move waits for the screen Start button handshake.
+ * Direction: 0=all four, 1=forward, 2=backward, 3=left, 4=right. */
+#ifndef NAV_DISTANCE_TEST_MODE
+#define NAV_DISTANCE_TEST_MODE 0
+#endif
+#define NAV_DISTANCE_TEST_DIRECTION 0
+#define NAV_DISTANCE_TEST_DISTANCE_MM 1000.0f
+#define NAV_DISTANCE_TEST_SPEED NAV_ROUTE_SPEED
+#if NAV_DISTANCE_TEST_MODE != 0 && NAV_DISTANCE_TEST_MODE != 1
+#error Invalid NAV_DISTANCE_TEST_MODE
+#endif
+#if NAV_DISTANCE_TEST_DIRECTION < 0 || NAV_DISTANCE_TEST_DIRECTION > 4
+#error Invalid NAV_DISTANCE_TEST_DIRECTION
+#endif
 /* Exportable map geometry in world mm. Small node trims are reversed before
  * departing; graph connectivity and obstacle-mask numbering stay unchanged. */
-#define NAV_GRID_X0 275
+/* Shift the whole temp-side road inward, for both travel directions.
+ * Shared column geometry avoids adding a second departure retreat. */
+#define NAV_TEMP_ROAD_INSET_MM 30
+#define NAV_GRID_X0 (275 + NAV_TEMP_ROAD_INSET_MM)
 #define NAV_GRID_X1 1200
 #define NAV_GRID_X2 2125
 #define NAV_GRID_Y0 275
@@ -29,13 +48,67 @@
 /* Must match the chassis drivers' subdivision: 16 -> 3200 pulses/rev. */
 #define NAV_POSITION_PULSES_PER_REV 3200.0f
 #define NAV_POSITION_LOOKAHEAD_MS 150
+#define NAV_POSITION_START_TIMEOUT_MS 150
 #define NAV_POSITION_FINISH_TIMEOUT_MS 600
+#define NAV_POSITION_FINISH_RETRIES 1
+#define NAV_POSITION_TOLERANCE_PULSES 16.0f
+#define NAV_POSITION_FEEDBACK_STALE_MS 350U
+#define NAV_POSITION_CATCHUP_MS 300.0f
+#define NAV_POSITION_CATCHUP_MAX_RPM 60.0f
+/* Independent speed boosts can compete with IMU yaw correction.
+ * Default off: maintain wheel speed ratios from the chassis mixer. */
+#ifndef NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED
+#define NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED 0
+#endif
+#if NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED != 0 && NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED != 1
+#error Invalid NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED
+#endif
 #define NAV_ROUTE_SPEED 200
 #define NAV_START_SPEED 200
 #define NAV_DOCK_SPEED 55
-/* Oct 3 software acceleration/braking, with integrated distance preserved. */
-#define NAV_ROUTE_RAMP_MS 300
+/* Softer route acceleration; integrated distance and peak speed preserved. */
+#define NAV_ROUTE_RAMP_MS 450
+/* Endpoint braking only; corner transitions share the acceleration ramp. */
+#define NAV_ROUTE_BRAKE_MS 600
+/* Translation heading correction, updated every 50 ms. */
+#define NAV_HEADING_KP 4.0f
+#define NAV_HEADING_KD 7.5f
+#define NAV_HEADING_D_FILTER_ALPHA 0.25f
+#define NAV_HEADING_MAX_OUTPUT 30.0f
+/* Stationary coarse turns: raise cruise output, retain slow final trim.
+ * Turn D gains use the original 50 ms discrete PID cadence. */
+#define NAV_TURN_ACCELERATION 150
+#define NAV_TURN_KP 2.0f
+#define NAV_TURN_KD 15.0f
+#define NAV_TURN_MAX_OUTPUT 145.0f
+#define NAV_HALF_TURN_KP 1.8f
+#define NAV_HALF_TURN_KD 10.0f
+#define NAV_HALF_TURN_MAX_OUTPUT 95.0f
+/* Apply the old axis coefficient relative to the 2.500 baseline.
+ * Position target = baseline pulses/mm * distance_mm * axis scale / 2.500.
+ * Each axis ratio is applied once; there is no separate multiplier. */
+#define NAV_DISTANCE_SCALE_REFERENCE 2.500f
+#ifndef NAV_FORWARD_DISTANCE_SCALE
+#define NAV_FORWARD_DISTANCE_SCALE 2.500f
+#endif
+#ifndef NAV_LATERAL_DISTANCE_SCALE
+#define NAV_LATERAL_DISTANCE_SCALE 2.590f
+#endif
+#define NAV_POSITION_FORWARD_PULSES_PER_MM \
+    (CAR_Y_PULSES_PER_MM * NAV_FORWARD_DISTANCE_SCALE / NAV_DISTANCE_SCALE_REFERENCE)
+#define NAV_POSITION_LATERAL_PULSES_PER_MM \
+    (CAR_X_PULSES_PER_MM * NAV_LATERAL_DISTANCE_SCALE / NAV_DISTANCE_SCALE_REFERENCE)
 #define NAV_QR_SPEED 130
+/* No ground rings in 3 fresh frames: retreat along the station view's
+ * longitudinal axis. One 25 mm step per alignment attempt; 2 attempts total.
+ * Generic failure, unstable rings and serial errors do not trigger retreat. */
+#ifndef NAV_STATION_NO_RING_RETREAT_ENABLED
+#define NAV_STATION_NO_RING_RETREAT_ENABLED 1
+#endif
+#define NAV_STATION_NO_RING_RETREAT_MM 25.0f
+#if NAV_STATION_NO_RING_RETREAT_ENABLED != 0 && NAV_STATION_NO_RING_RETREAT_ENABLED != 1
+#error Invalid NAV_STATION_NO_RING_RETREAT_ENABLED
+#endif
 #define NAV_COARSE_ALIGN_SPEED 100
 #define NAV_FINE_ALIGN_SPEED 60
 #define NAV_CURVE_ENABLED 1
@@ -43,10 +116,18 @@
  * at a 90-degree junction. The nominal 400 mm lane and 300 mm vehicle leave
  * 50 mm centre allowance; this reserves over 20 mm for tracking error. */
 #define NAV_CURVE_RADIUS_MM 100.0f
+/* Mid-arc offset normal to the planned path, in mm. Positive moves toward
+ * the inside of each turn; negative moves outside. Offset fades smoothly
+ * to zero at both arc joins, preserving straight lines and endpoints. */
+#define NAV_CURVE_TRACK_OFFSET_MM 20.0f
 /* Slow only the rounded road bends; straights retain full route speed. */
 #define NAV_CURVE_SPEED 100
 /* Only turns at the centre junction N5 use this lower corner speed. */
 #define NAV_CENTER_CURVE_SPEED 60
+/* Earlier braking on the incoming straight at N5; distance is integrated. */
+#define NAV_CENTER_CURVE_BRAKE_MS 900
+/* Shorten the incoming road edge only when turning 90 degrees at N5. */
+#define NAV_CENTER_TURN_APPROACH_SHORTEN_MM 10.0f
 #define NAV_TRIM_SPEED 25
 /* Road departure needs tighter yaw than the station's 2-degree acceptance.
  * One degree corresponds to about 16 mm lateral error over a 925 mm leg. */
@@ -54,12 +135,14 @@
 /* Trial correction for the observed ~100 mm short arrival at the raw station.
  * Extend only its last incoming segment; do not change other station routes.
  * Set to 0 to disable, or adjust after measuring the remaining arrival error. */
-#define NAV_RAW_APPROACH_EXTRA_MM 100.0f
-/* First raw visit: signed longitudinal distance correction; negative means
- * less travel. Applied once to the last longitudinal edge, never to X. */
-#define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM 50.0f
-/* Second raw visit only (temp -> raw): shorten the last longitudinal road
- * segment by this many mm. Lateral travel and first raw visit stay unchanged.
- * Applied before the existing raw-arrival extra above; 0 disables shortening. */
-#define NAV_TEMP_TO_RAW_SHORTEN_MM 30.0f
+#define NAV_RAW_APPROACH_EXTRA_MM 0.0f
+/* First raw visit: +30 toward raw. Prefer N5 -> N2; detours use
+ * their final longitudinal edge. Direction is fixed by the map, never X. */
+#define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM 30.0f
+/* Start zone 2, first raw visit only: left, integrated into the road path. */
+#define NAV_FIRST_RAW_LATERAL_EXTRA_MM (-40.0f)
+/* Return from temp to raw: positive shortens, negative extends the last
+ * longitudinal segment. Lateral travel and
+ * the initial raw visit stay unchanged. 0 disables this correction. */
+#define NAV_TEMP_TO_RAW_SHORTEN_MM 20.0f
 #endif

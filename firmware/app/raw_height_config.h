@@ -13,7 +13,7 @@ static const float raw_ground_h[9] = {-0.7115465981f,-0.001980786428f,244.797033
 #define RH_REACH_PER_PUSH 1.059669354f
 #define RH_YAW_CENTER_DEG 178.1f
 #define RH_YAW_SIGN -1.0f
-#define RH_GRASP_LIFT_MM 40.0f
+#define RH_GRASP_LIFT_MM 45.0f
 #define RH_PUSH_MIN_MM 1.0f
 #define RH_PUSH_MAX_MM 190.0f
 #define RH_YAW_MIN_DEG 0.0f
