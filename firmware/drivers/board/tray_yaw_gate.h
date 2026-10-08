@@ -1,6 +1,6 @@
 #ifndef TRAY_YAW_GATE_H
 #define TRAY_YAW_GATE_H
-/* Physical PWM angle, without the arm API's +7.9 degree command offset.
+/* Physical PWM angle, identical to the arm command angle.
  * Publication order is threshold first, slot last; TIM2 consumes the slot. */
 typedef struct {
     volatile float threshold;

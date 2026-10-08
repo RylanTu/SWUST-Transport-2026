@@ -26,9 +26,9 @@ static PID mypid,heading_pid;
 static PID *motion_pid;
 static HeadingPD translation_pd;
 static unsigned flag,motion_error,heading_pid_sequence,translation_imu_sequence;
-static unsigned translation_imu_stamp,delay_time,real_time,turn_early_finish;
+static unsigned heading_sample_elapsed_ms,translation_imu_stamp,delay_time,real_time,turn_early_finish;
 static TurnSettle turn_settle;
-static float fAcc[3],fGyro[3],fAngle[3];
+static float fAngle[3];
 static void (*pid_overlap_work)(void),(*pid_arrival_work)(void);
 static unsigned pid_arrival_lead_ms;
 static void TIM_Cmd(int timer,int enable) {(void)timer;if(enable)flag=1;}
@@ -37,9 +37,8 @@ static void TIM_ClearITPendingBit(int timer,int value) {(void)timer;(void)value;
 static void USART_ITConfig(int port,int bit,int enable) {(void)port;(void)bit;(void)enable;}
 static void change_A(int a) {(void)a;}
 static void PID_DIL(int x,int y,int w,uint32_t time,float target) {(void)x;(void)y;(void)w;(void)target;delay_time=time;real_time=0;}
-static void imu_scan(float *a,float *g,float *angle) {(void)a;(void)g;(void)angle;}
 static unsigned imu_angle_sequence(void) {return 1;}
-static unsigned pwm_millis(void) {return 0;}
+static void imu_yaw_sample(float *y,uint32_t *seq,uint32_t *stamp) { *y=fAngle[2]; *seq=1; *stamp=0; }
 '''
 suite=r'''
 int main(void) {

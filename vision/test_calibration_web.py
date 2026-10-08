@@ -426,7 +426,7 @@ class PanelTests(unittest.TestCase):
         header=web.render_header(again.settings)
         self.assertIn('#define RAW_IMAGE_CENTER_V 185.0f',header)
         self.assertIn('#define RAW_ALIGN_XY_MM_PER_PX -0.03f',header)
-        self.assertIn('#define RAW_DEBUG_YAW_COMMAND_DEG 187.900000f',header)
+        self.assertIn('#define RAW_DEBUG_YAW_COMMAND_DEG 180.000000f',header)
 
 
 if __name__=='__main__': unittest.main()

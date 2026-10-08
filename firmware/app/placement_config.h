@@ -2,7 +2,7 @@
 #define PLACEMENT_CONFIG_H
 
 /* Absolute slide position (mm), lift software position (mm), and commanded
- * arm yaw (degrees, including the +7.9 degree servo API offset).
+ * arm yaw (physical output degrees).
  * These poses are currently marked confirmed to allow the full run. Verify the
  * actual arm clearance and release height during the first supervised run.
  */
@@ -31,7 +31,7 @@ typedef struct {
  * reached its retracted clearance waypoint. */
 #define ARM_YAW_START_LIFT_MM 24
 /* After picking FROM the tray, its next slot must wait until the arm rotates
- * outward to this physical PWM angle. Command angle is threshold + 7.9. */
+ * outward to this physical PWM angle. The command is the physical angle. */
 #define TRAY_INDEX_ARM_CLEAR_YAW_DEG 120.0f
 #ifndef PLACEMENT_TRAY_CONFIRMED
 #define PLACEMENT_TRAY_CONFIRMED 1
@@ -42,27 +42,27 @@ typedef struct {
 #define TRAY_PICKUP_LIFT_MM 30
 #define TRAY_DROPOFF_LIFT_MM 25
 static const PlacementPose placement_tray = {
-    1.0f, TRAY_PICKUP_LIFT_MM, 61.8f, PLACEMENT_TRAY_CONFIRMED
+    1.0f, TRAY_PICKUP_LIFT_MM, 53.9f, PLACEMENT_TRAY_CONFIRMED
 };
 
 /* Slots 1, 2, 3 in physical order. Their old 150/180/210 degree physical
  * yaw references are shifted +2 degrees to 152/182/212. */
 static const PlacementPose placement_rough_flat[3] = {
-    {111.5f, 125, 141.9f, 1}, {47.0f, 125, 189.9f, 1}, {113.5f, 125, 236.9f, 1}
+    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
 };
 static const PlacementPose placement_rough_pickup[3] = {
-    {111.5f, 125, 141.9f, 1}, {47.0f, 125, 189.9f, 1}, {113.5f, 125, 236.9f, 1}
+    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
 };
 static const PlacementPose placement_temp_flat[3] = {
-    {111.5f, 125, 141.9f, 1}, {47.0f, 125, 189.9f, 1}, {113.5f, 125, 236.9f, 1}
+    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
 };
 /* A 60 mm lower block raises the release plane by 60 mm. Lift software
  * coordinates increase downward: 127 mm flat becomes 67 mm stacked. */
 #define PLACEMENT_BLOCK_STACK_HEIGHT_MM 60
 static const PlacementPose placement_temp_stack[3] = {
-    {111.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 141.9f, 1},
-    {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 189.9f, 1},
-    {113.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 236.9f, 1}
+    {111.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 134.0f, 1},
+    {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 182.0f, 1},
+    {113.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1}
 };
 
 #endif

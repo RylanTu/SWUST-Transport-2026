@@ -77,20 +77,30 @@
 #define NAV_ROUTE_RAMP_MS 450
 /* Endpoint braking only; corner transitions share the acceleration ramp. */
 #define NAV_ROUTE_BRAKE_MS 600
-/* Translation heading correction, updated every 50 ms. */
+/* Sensor output rate; controller consumes the latest frame at the period below.
+ * Supported choices: 50 or 100 Hz. Configured at boot without flash save. */
+#define NAV_IMU_OUTPUT_RATE_HZ 100
+/* Translation tick: 25 ms = 40 Hz; 50 restores the former 20 Hz.
+ * Stationary turn PID and its D reference remain at 50 ms. */
+#ifndef NAV_HEADING_CONTROL_PERIOD_MS
+#define NAV_HEADING_CONTROL_PERIOD_MS 25
+#endif
+#if NAV_HEADING_CONTROL_PERIOD_MS != 25 && NAV_HEADING_CONTROL_PERIOD_MS != 50
+#error "NAV_HEADING_CONTROL_PERIOD_MS must be 25 or 50"
+#endif
 #define NAV_HEADING_KP 4.0f
 #define NAV_HEADING_KD 7.5f
 #define NAV_HEADING_D_FILTER_ALPHA 0.25f
 #define NAV_HEADING_MAX_OUTPUT 30.0f
 /* Stationary coarse turns: raise cruise output, retain slow final trim.
  * Turn D gains use the original 50 ms discrete PID cadence. */
-#define NAV_TURN_ACCELERATION 150
+#define NAV_TURN_ACCELERATION 170
 #define NAV_TURN_KP 2.0f
 #define NAV_TURN_KD 15.0f
-#define NAV_TURN_MAX_OUTPUT 145.0f
+#define NAV_TURN_MAX_OUTPUT 170.0f
 #define NAV_HALF_TURN_KP 1.8f
 #define NAV_HALF_TURN_KD 10.0f
-#define NAV_HALF_TURN_MAX_OUTPUT 95.0f
+#define NAV_HALF_TURN_MAX_OUTPUT 115.0f
 /* Apply the old axis coefficient relative to the 2.500 baseline.
  * Position target = baseline pulses/mm * distance_mm * axis scale / 2.500.
  * Each axis ratio is applied once; there is no separate multiplier. */

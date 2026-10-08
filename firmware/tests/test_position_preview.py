@@ -19,6 +19,7 @@ harness=r'''
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
 static unsigned real_time,delay_time,route_ramp_ms,route_brake_ms;
+static unsigned motion_tick_ms=NAV_HEADING_CONTROL_PERIOD_MS;
 static int vx,vy,route_path_active,route_curve_active;
 static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
@@ -27,9 +28,15 @@ static float curve_first_x,curve_first_y,curve_second_x,curve_second_y;
 static unsigned curve_total_ms,curve_ramp_ms;
 static unsigned imu_sequence,now;
 static float fAngle[3];
+static void imu_yaw_sample(float *y,uint32_t *seq,uint32_t *stamp) {
+    static uint32_t last,received;
+    if(last!=imu_sequence) {last=imu_sequence;received=now;}
+    *y=fAngle[2];*seq=imu_sequence;*stamp=received;
+}
+
 static struct { float output; } heading_pid;
 static uint32_t imu_angle_sequence(void) { return imu_sequence; }
-static uint32_t pwm_millis(void) { return now; }
+static uint32_t pwm_sample_millis(void) { return now; }
 '''
 suite=r'''
 static void braking(int direction) {
@@ -37,10 +44,10 @@ static void braking(int direction) {
     assert(chassis_stream_begin());
     delay_time=600;route_ramp_ms=1;route_brake_ms=600;vy=direction*200;vx=0;
     float rounding=0,pf,pl;
-    for(real_time=0;real_time<=600;real_time+=50) {
+    for(real_time=0;real_time<=600;real_time+=motion_tick_ms) {
         float a=route_stop_progress_ms(real_time,600,1,600);
-        float b=route_stop_progress_ms(real_time+50,600,1,600);
-        float command=vy*(b-a)/50+rounding;
+        float b=route_stop_progress_ms(real_time+motion_tick_ms,600,1,600);
+        float command=vy*(b-a)/motion_tick_ms+rounding;
         int rpm=(int)roundf(command);rounding=command-rpm;
         navigation_preview(&pf,&pl);
         chassis_stream_output(0,rpm,0,real_time,600,pf,pl);
@@ -72,10 +79,10 @@ int main(void) {
     assert(route_path_build(&route_path,points,3,100));
     assert(route_feed_build_scan_braking(&route_feed,&route_path,200,100,300,1,60,0,130,600));
     route_path_active=1;delay_time=(unsigned)ceilf(route_feed.total_ms);
-    for(real_time=0;real_time<delay_time;real_time+=50) {
+    for(real_time=0;real_time<delay_time;real_time+=motion_tick_ms) {
         float pf,pl,x0,y0,x1,y1;
         navigation_preview(&pf,&pl);
-        route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,fminf(real_time+50,delay_time)),20,&x0,&y0);
+        route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,fminf(real_time+motion_tick_ms,delay_time)),20,&x0,&y0);
         route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,fminf(real_time+150,delay_time)),20,&x1,&y1);
         assert(fabsf(pf-(x1-x0))<.001f);
         assert(fabsf(pl-(y1-y0))<.001f);
@@ -83,7 +90,7 @@ int main(void) {
     /* Unknown future yaw is not extrapolated along with the path preview. */
     assert(chassis_stream_begin());
     chassis_stream_output(0,0,12,0,1000,0,0);
-    assert(stream_travel[0]==-32 && target[1]==-32);
+    assert(stream_travel[0]==-32*NAV_HEADING_CONTROL_PERIOD_MS/50.0 && target[1]==-32*NAV_HEADING_CONTROL_PERIOD_MS/50);
     stream_hold_heading=hold;
     chassis_stream_finish();assert(hold_calls==3 && !stream_finish_timeouts);
     puts("preview: forward/reverse braking stays at planned targets, curved preview follows geometry, yaw is measured only, finish keeps heading active");
@@ -92,5 +99,6 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     c=Path(directory)/'preview.c';exe=Path(directory)/'preview.exe'
     c.write_text(fixture+harness+heading+preview+suite,encoding='utf-8')
-    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Werror','-I',str(root/'firmware/app'),'-I',str(root/'firmware/drivers/board'),str(c),'-lm','-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+    for period in (25,50):
+     subprocess.run(['gcc','-std=c99','-DNAV_HEADING_CONTROL_PERIOD_MS='+str(period),'-Wall','-Wextra','-Wno-unused-function','-Werror','-I',str(root/'firmware/app'),'-I',str(root/'firmware/drivers/board'),str(c),'-lm','-o',str(exe)],check=True)
+     subprocess.run([str(exe)],check=True)

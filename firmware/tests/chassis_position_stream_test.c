@@ -41,11 +41,13 @@ int main(void)
     assert(chassis_stream_begin());
     chassis_stream_output(0,200,0,0,1000,100,0);
     /* First target looks ahead three ticks, not a 50 ms stop waypoint. */
-    assert(target[1]>3200+1400 && target[0]<3200-1400);
-    for(unsigned t=50;t<1000;t+=50) chassis_stream_output(0,200,0,t,1000,fminf(100,1000-t-50),0);
+    double first=200*NAV_HEADING_CONTROL_PERIOD_MS/200.0*CAR_Y_PULSES_PER_MM+
+        100*NAV_POSITION_FORWARD_PULSES_PER_MM;
+    assert(fabs(target[1]-(3200+first))<.51 && fabs(target[0]-(3200-first))<.51);
+    for(unsigned t=NAV_HEADING_CONTROL_PERIOD_MS;t<1000;t+=NAV_HEADING_CONTROL_PERIOD_MS) chassis_stream_output(0,200,0,t,1000,fminf(100,1000-t-NAV_HEADING_CONTROL_PERIOD_MS),0);
     chassis_stream_output(0,0,0,1000,1000,0,0);
     for(i=0;i<4;i++) {
-        double pulses=200*50/200.0*CAR_Y_PULSES_PER_MM*20;
+        double pulses=200*1000/200.0*CAR_Y_PULSES_PER_MM;
         assert(fabs(stream_travel[i]-pulses)<.01);
         assert(fabs(target[stream_address[i]-1]-(3200+stream_sign[i]*pulses))<.51);
         assert(commanded_speed[i]>10); /* Zero tail does not force speed 1. */
@@ -54,6 +56,7 @@ int main(void)
     assert(chassis_stream_finish());assert(!stream_active && !stream_finish_timeouts);
     assert(chassis_stream_begin());
     chassis_stream_output(0,0,12,0,50,0,0);
+    if(NAV_HEADING_CONTROL_PERIOD_MS==25) chassis_stream_output(0,0,12,25,50,0,0);
     assert(stream_travel[0]==-32 && stream_travel[1]==32);
     assert(stream_travel[2]==-32 && stream_travel[3]==32);
     chassis_stream_output(0,0,12,50,50,0,0); /* No PID pulse beyond total duration. */
@@ -65,8 +68,8 @@ int main(void)
     assert(chassis_stream_begin());
     {
         /* Catch-up is optional; default preserves wheel speed ratios. */
-        double pulse=200*50/200.0*CAR_Y_PULSES_PER_MM;
-        unsigned base=(unsigned)ceil(pulse*1200/NAV_POSITION_PULSES_PER_REV);
+        double pulse=200*NAV_HEADING_CONTROL_PERIOD_MS/200.0*CAR_Y_PULSES_PER_MM;
+        unsigned base=(unsigned)ceil(pulse*60000.0/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV);
         unsigned wheel=0;
         stream_follow_error[wheel]=1000; /* Physical direction of wheel 2. */
         chassis_stream_output(0,200,0,0,1000,100,0);

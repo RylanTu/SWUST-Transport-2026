@@ -4,20 +4,21 @@
 #include "board.h"
 #include "Emm_V5.h"
 #include <math.h>
+#include "start_projection_config.h"
 
 /* 跑图测试模式：1=按规划跑完整地图，不进行识别、抓取和放置；
  * 0=恢复完整比赛流程。 */
-#define BASIC_MOTION_ONLY 0
+/* BASIC_MOTION_ONLY is configured in start_projection_config.h. */
 
 /* IMU一次性静态校准模式：1=只执行校准并保存，0=正常运行。
  * 校准成功并断电后务必改回0重新编译。 */
-#define IMU_CALIBRATION_MODE 0
+/* IMU_CALIBRATION_MODE is configured in start_projection_config.h. */
 
 /* 1=独立视觉/机械标定，等待Jetson点动指令；0=正式比赛。 */
-#define VISION_MECHANICAL_CALIBRATION_MODE 0
+/* VISION_MECHANICAL_CALIBRATION_MODE is configured in start_projection_config.h. */
 
 /* 1=上电直接进入RAW GRAB V6独立机械臂标定，不跑图、不扫码。 */
-#define RAW_GRAB_DEBUG_MODE 0
+/* RAW_GRAB_DEBUG_MODE is configured in start_projection_config.h. */
 /* 1=normal run waits for the Jetson vision ready reply, then launches from
  * start zone 2 with no blocked roads; 0=screen/physical start workflow. */
 #define AUTO_START_ZONE2_WHEN_VISION_READY 0
@@ -27,28 +28,27 @@
 #include "station_fine_geometry.h"
 #include "station_one_pass.h"
 /* 1=run map only, stop at each node for web X/Y trim and explicit E continue. */
-#define NAV_POINT_CALIBRATION_MODE 0
+/* NAV_POINT_CALIBRATION_MODE is configured in start_projection_config.h. */
 
 /* 轮子位置标定模式：1=初始化后只走一段；0=正常选路跑图。
  * AXIS：1为前后(car_move1)，2为横移(car_move2)。 */
-#define WHEEL_CALIBRATION_MODE 0
+/* WHEEL_CALIBRATION_MODE is configured in start_projection_config.h. */
 #define WHEEL_CALIBRATION_AXIS 2
 #define WHEEL_CALIBRATION_DISTANCE_MM 1000.0f
 #define WHEEL_CALIBRATION_DIRECTION (-1.0f)
 #define WHEEL_CALIBRATION_ACCELERATION 120
 #define WHEEL_CALIBRATION_SPEED 60
 
-/* set_yuantai_Angle内部会减7.9°；传入62.8°时实际输出54.9°，
- * 与PWM_Init上电CCR4=805和yuantai初始状态完全一致。 */
-#define YAW_HOME_ANGLE_DEG 62.8f
-/* 原料抓取中心输出180°；接口会减7.9°，因此命令角为187.9°。 */
-#define YAW_RAW_CENTER_ANGLE_DEG (180.0f + 7.9f)
+/* Arm API angles are physical servo output degrees. */
+#define YAW_HOME_ANGLE_DEG 54.9f
+/* Raw pickup centre is an actual output angle of 180 degrees. */
+#define YAW_RAW_CENTER_ANGLE_DEG 180.0f
 #define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
 #define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
 /* Processing/storage slots are shifted +2 degrees from the old 180/150/210
  * physical yaw references.  Keep the separately measured raw-grasp yaw. */
-#define YAW_PROCESS_CENTER_ANGLE_DEG (182.0f + 7.9f)
-#define GRIP_CLOSE_COMMAND_ANGLE 1.0f
+#define YAW_PROCESS_CENTER_ANGLE_DEG 182.0f
+#define GRIP_CLOSE_COMMAND_ANGLE 0.0f
 #define PLACE_STAGE_ROUGH 0
 #define PLACE_STAGE_TEMP_FLAT 1
 #define PLACE_STAGE_TEMP_STACK 2
@@ -1729,6 +1729,37 @@ static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined)
     return 1;
 }
 
+/* Keep the compact pose until the chassis has left the start connector. */
+static uint8_t start_projection_pending;
+
+static void start_projection_prepare(void)
+{
+#if START_PROJECTION_ACTIVE
+    hmi_show_stats(&match_stats, "START POSE");
+    move_all(START_PROJECTION_PUSH_MM, ARM_PUSH_SPEED_RPM, 200,
+             0, ARM_LIFT_SPEED_RPM, 200, START_PROJECTION_YAW_DEG, 13);
+    start_projection_pending = 1;
+#endif
+}
+
+static void start_projection_restore(void)
+{
+    if (!start_projection_pending) return;
+    /* Retract at the folded angle before swinging back to the legacy home.
+     * Lift stays at zero throughout; do not redefine either axis zero. */
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+             START_PROJECTION_YAW_DEG, 13);
+    /* Slide is retracted: restore the tray alongside the arm rotation. */
+    set_wukuaipingtai_Angle(TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+             ARM_LEGACY_BOOT_YAW_DEG, 13);
+    while (!wukuaipingtai_motion_done()) delay_ms1(2);
+    start_projection_pending = 0;
+}
+
+
+/* START_PROJECTION_TEST_END */
+
 static uint8_t navigate_start_to_qr(const RouteConfig *config)
 {
     NavLeg joined;
@@ -1743,6 +1774,7 @@ static uint8_t navigate_start_to_qr(const RouteConfig *config)
     nav_apply_node_trim(nav_current_node);
     nav_point_calibration_pause(nav_current_node);
 #endif
+    start_projection_restore(); /* Restore only after leaving the start connector. */
     /* Scan video throughout the approach to the QR waypoint. */
 #if !BASIC_MOTION_ONLY
     Serial_SendByte('q');
@@ -2062,7 +2094,7 @@ static void safe_stop(const MatchStats *stats, const char *reason)
 
 static void grip_close_and_wait(void)
 {
-	/* set_zhuashou_Angle内部减1°：传入1°得到原始0°，即PWM=500。 */
+	/* Claw zero degrees maps directly to PWM=500. */
 	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, 300);
 }
 
@@ -2165,6 +2197,8 @@ int main(void)
 #error "WHEEL_CALIBRATION_AXIS must be 1 or 2"
 #endif
 #else
+    start_projection_prepare();
+
 	if (
 #if AUTO_START_ZONE2_WHEN_VISION_READY && !BASIC_MOTION_ONLY && !NAV_POINT_CALIBRATION_MODE
 		wait_vision_and_start_zone2(&route_config)
@@ -2307,7 +2341,7 @@ static int legacy_main(void)
 		LED_Toggle2();
 		delay_ms1(50);
 	}//树莓派已经准备好，按下开关即可启动
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,278.0f,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,270.1f,13);
 	set_zhuashou_kai();
 	jixie_reset();
 	while(1){}
@@ -2349,11 +2383,11 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,300);
 //********************第二部分，识别物块颜色，按照指定的顺序搬运**************************//
 	//复位到识别的位置
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,2000,200   ,270.1f,13);
 	set_zhuashou_kai();
 
 	car_move1(0,-1000+90,150,200);
-	move_all1(40.0f,1000,200   ,0,2000,200   ,278,13);
+	move_all1(40.0f,1000,200   ,0,2000,200   ,270.1f,13);
 	//提前发送命令2
 	Serial_GetRxFlag();Serial_SendByte(0x32);
 	car_move2(-30,0,100,100);
@@ -2372,7 +2406,7 @@ static int legacy_main(void)
 			wait_send_shumeipai(0x32,15000);
 		}
 	}
-	move_all(60.0f,1000,200   ,0,2000,200   ,278,13);
+	move_all(60.0f,1000,200   ,0,2000,200   ,270.1f,13);
 	wait_send_shumeipai(0x33,20000);  //识别圆盘上要抓物块的顺序
 	ypcode[0]= Serial_RxPacket[0]-0x30;ypcode[1] = Serial_RxPacket[1]-0x30;ypcode[2] = Serial_RxPacket[2]-0x30;
 	//1.圆台拿走第一个物块
@@ -2406,7 +2440,7 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,0); //关闭补光灯
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,270.1f,13);
 	set_zhuashou_kai();
 //***************************到下一个区域**************************//
 	//到粗加工区
@@ -2447,14 +2481,14 @@ static int legacy_main(void)
 	}//至此第二次定标完成
 
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);
 	set_zhuashou_he();
 	//色换放置第一个
 	fangzhi(task[0]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);
 	set_zhuashou_he();
 
 	//色环放置第二个
@@ -2462,7 +2496,7 @@ static int legacy_main(void)
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,127.1f,13);
 	set_zhuashou_he();
 
 	//色环放置第三个
@@ -2478,7 +2512,7 @@ static int legacy_main(void)
 	na(task[2]);
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,270.1f,13);
 	set_zhuashou_kai();
 //*************************到下一个区域***************************//
 	PID_move(-30,0,0,300,-180,1);//在粗加工区回退
@@ -2516,7 +2550,7 @@ static int legacy_main(void)
 	}//至此第二次定标完成
 
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);
 	set_zhuashou_he();
 	//色环放置第一个
 	fangzhi(task[0]);
@@ -2524,7 +2558,7 @@ static int legacy_main(void)
 	delay_ms1((int)shengjiang_control(33,2000,240));
 
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);
 	set_zhuashou_he();
 	//色环放置第二个
 	fangzhi(task[1]);
@@ -2532,14 +2566,14 @@ static int legacy_main(void)
 	delay_ms1((int)shengjiang_control(33,2000,240));
 
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,127.1f,13);
 	set_zhuashou_he();
 	//放置第三个
 	fangzhi(task[2]);
 
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,270.1f,13);
 	set_zhuashou_kai();
 //*************************第五部分，回到圆盘**********************//
 	PID_move(-30,0,0,300,90,1);//回退
@@ -2555,7 +2589,7 @@ static int legacy_main(void)
 //****************************调整(亮度等参数)****************************//
 	TIM_SetCompare1(TIM3,300);
 //********************第二部分，识别物块颜色，按照指定的顺序搬运**************************//
-	move_all1(40.0f,1000,200   ,0,2000,200   ,278,13);
+	move_all1(40.0f,1000,200   ,0,2000,200   ,270.1f,13);
 	//提前发送0x61
 	Serial_GetRxFlag();Serial_SendByte(0x61);
 	PID_move(30,0,0,300,0,1);//在粗加工区往前靠
@@ -2574,7 +2608,7 @@ static int legacy_main(void)
 			wait_send_shumeipai(0x61,15000);
 		}
 	}
-	move_all(60.0f,1000,200   ,0,2000,200   ,278,13);
+	move_all(60.0f,1000,200   ,0,2000,200   ,270.1f,13);
 	wait_send_shumeipai(0x34,20000);
 	ypcode[0]= Serial_RxPacket[0]-0x30;ypcode[1] = Serial_RxPacket[1]-0x30;ypcode[2] = Serial_RxPacket[2]-0x30;
 
@@ -2608,7 +2642,7 @@ static int legacy_main(void)
 	TIM_SetCompare1(TIM3,0); //关闭补光灯
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,270.1f,13);
 	set_zhuashou_kai();
 //***************************到下一个区域**************************//
 	//到粗加工区
@@ -2648,20 +2682,20 @@ static int legacy_main(void)
 		}
 	}//至此第二次定标完成
 	//物块平台抓物块
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);
 	set_zhuashou_he();
 	//色环放置第一个
 	fangzhi(task[3]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//色环放置第二个
 	fangzhi(task[4]);
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,127.1f,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//色环放置第二个
@@ -2677,7 +2711,7 @@ static int legacy_main(void)
 	na(task[5]);
 	//复位到识别的位置
 	set_wukuaipingtai_weizhi(0x01);
-	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,278,13);
+	move_all1(ARM_RETRACT_PUSH_MM,1000,200   ,0,1000,200   ,270.1f,13);
 	set_zhuashou_kai();
 //*************************到下一个区域***************************//
 	PID_move(-30,0,0,300,-180,1);//在粗加工区回退
@@ -2710,20 +2744,20 @@ static int legacy_main(void)
 			car_move_distance(direct_x,direct_y,180,150);//至此第二次定标完成
 		}
 	}
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);//物块平台抓物块
 	set_zhuashou_he();
 	//放置第一个
 	fangzhi_maduo(task[3]);
 	set_wukuaipingtai_weizhi(0x02);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,1000,200   ,127.1f,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//放置第二个
 	fangzhi_maduo(task[4]);
 	set_wukuaipingtai_weizhi(0x03);
 	delay_ms1((int)shengjiang_control(33,2000,240));
-	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,135,13);//物块平台抓物块
+	move_all(ARM_RETRACT_PUSH_MM,1000,200   ,33,2000,200   ,127.1f,13);//物块平台抓物块
 	set_zhuashou_he();
 
 	//放置第三个
@@ -2732,7 +2766,7 @@ static int legacy_main(void)
 	//回到启停区
 	PID_move(-30,0,0,300,90,1);//回退
 	car_move1(140,220+650,180,180);//从绿色出发
-	move_all1(0.0f,1000,200   ,0,1000,200   ,64.8,13);
+	move_all1(0.0f,1000,200   ,0,1000,200   ,56.9f,13);
 
 	mypid.integral = 0;PID_move(0,0,0,1000,0,0);
 	PID_move(0,0,0,1000,0,3);
@@ -2757,7 +2791,7 @@ static uint8_t placement_pose_ready(const PlacementPose *pose)
 	return pose && pose->confirmed == 1 &&
 	       pose->push_mm >= 1.0f && pose->push_mm <= 190.0f &&
 	       pose->lift_mm >= 0 && pose->lift_mm <= 135 &&
-	       pose->yaw_command_deg >= 7.9f && pose->yaw_command_deg <= 367.9f &&
+	       pose->yaw_command_deg >= 0.0f && pose->yaw_command_deg <= 360.0f &&
 	       pose->push_mm == pose->push_mm &&
 	       pose->yaw_command_deg == pose->yaw_command_deg;
 }
@@ -3039,7 +3073,7 @@ void jixie_reset(void)
 	}
 
 	set_zhuashou_kai();
-	move_all(0.0f,1000,200   ,0,1000,200   ,68.4,13);
+	move_all(0.0f,1000,200   ,0,1000,200   ,60.5f,13);
 	set_wukuaipingtai_Angle(20.0f,300);
 	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
 	TIM_Cmd(TIM5, ENABLE);

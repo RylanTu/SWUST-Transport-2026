@@ -28,8 +28,15 @@ static int TIM_GetITStatus(int t,int i) { (void)t;(void)i;return SET; }
 static void TIM_ClearITPendingBit(int t,int i) { (void)t;(void)i; }
 static uint32_t sequence,now;
 static uint32_t imu_angle_sequence(void) { return sequence; }
+static uint32_t pwm_sample_millis(void) { return now; }
 static uint32_t pwm_millis(void) { return now; }
 static float fAcc[3],fGyro[3],fAngle[3];
+static void imu_yaw_sample(float *y,uint32_t *seq,uint32_t *stamp) {
+    static uint32_t last,received;
+    if(last!=sequence) {last=sequence;received=now;}
+    *y=fAngle[2];*seq=sequence;*stamp=received;
+}
+
 static void imu_scan(float*a,float*g,float*f) { (void)a;(void)g;(void)f; }
 typedef struct {float kp,ki,kd,error,lastError,integral,maxIntegral,output,maxOutput;} PID;
 static PID mypid,heading_pid;
@@ -40,6 +47,7 @@ static float last_yaw;
 static void car_move(int x,int y,int w) {assert(x==0 && y==0 && w==0);++stop_calls;}
 static void navigation_wheel_output(int x,int y,float w) { last_yaw=w; ++move_calls; (void)x;(void)y; }
 static uint32_t real_time,delay_time;
+static uint32_t motion_tick_ms=NAV_HEADING_CONTROL_PERIOD_MS;
 static int vx,vy,dianji_move_flag=1,flag,PID_control_flag,stream_active;
 static float targetValue,feedbackValue,feedbackValue_pre,same_time;
 static unsigned circle;
@@ -58,7 +66,7 @@ int main(void) {
     heading_pid.maxOutput=NAV_HEADING_MAX_OUTPUT;
     vx=100;delay_time=1000;stream_active=1;sequence=1;now=0;
     TIM4_IRQHandler();
-    assert(pid_calls==1 && move_calls==1 && real_time==50 && motion_error==MOTION_OK);
+    assert(pid_calls==1 && move_calls==1 && real_time==NAV_HEADING_CONTROL_PERIOD_MS && motion_error==MOTION_OK);
     now=50;TIM4_IRQHandler();
     assert(pid_calls==1 && move_calls==2); /* Do not differentiate a repeated angle. */
     sequence=2;now=100;TIM4_IRQHandler();assert(pid_calls==2);
@@ -70,7 +78,7 @@ int main(void) {
     assert(!stream_active);
 #endif
     /* Turns retain the original tick cadence; translation remains fresh-only. */
-    vx=vy=0;flag=0;real_time=0;delay_time=1000;motion_error=MOTION_OK;
+    vx=vy=0;motion_tick_ms=50;flag=0;real_time=0;delay_time=1000;motion_error=MOTION_OK;
     motion_pid=&mypid;
     mypid.kp=NAV_TURN_KP;mypid.kd=NAV_TURN_KD;
     mypid.maxOutput=NAV_TURN_MAX_OUTPUT;mypid.error=10;

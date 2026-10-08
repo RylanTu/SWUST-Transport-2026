@@ -20,9 +20,11 @@ void PWM_SetCompare4(uint16_t Compare);
 
 void set_zhuashou_he(void);
 void set_zhuashou_kai(void);
+/* All servo angles are physical output degrees, with no API offsets. */
 void set_yuantai_Angle(float target, float time);
 int yuantai_motion_done(void);
 uint32_t pwm_millis(void);
+uint32_t pwm_sample_millis(void);
 int wukuaipingtai_motion_done(void);
 void set_zhuashou_Angle(float target_abs, float speed);
 void set_wukuaipingtai_Angle(float target_abs, float speed);

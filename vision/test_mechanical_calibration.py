@@ -68,7 +68,7 @@ void PID_car_move_distance(float x,float y,int heading,int speed){
 void set_zhuashou_kai(void){opens++;}
 int move_all1(float p,int s,int a,int z,int s1,int a1,float r,int rs){
  (void)p;(void)s;(void)a;(void)z;(void)s1;(void)a1;(void)rs;
- assert(fabsf(r-187.9f)<0.001f);poses++;return 3000;
+ assert(fabsf(r-180.0f)<0.001f);poses++;return 3000;
 }
 void set_yuantai_Angle(float r,int duration){assert(duration==1000);yaw_command=r;}
 double shengjiang_control(int target,int speed,int acceleration){
@@ -89,7 +89,7 @@ int main(void){
  assert(index_reply==100 && moves==5);
  assert(x_total==60 && y_total==-10);
  assert(poses==1 && closes==2 && opens==2);
- assert(fabsf(yaw_command-187.9f)<0.001f);
+ assert(fabsf(yaw_command-180.0f)<0.001f);
  assert(push_moves==52 && push_pulses==-2032);
  assert(lift_moves==6 && lift_target==40);
  return 0;
@@ -137,7 +137,7 @@ void Serial_SendPacket(void){assert(!strcmp((char*)Serial_TxPacket,responses[ind
 void PID_car_move_distance(float x,float y,int h,int v){(void)x;(void)y;(void)h;(void)v;assert(0);}
 void set_zhuashou_kai(void){opens++;}
 int move_all1(float p,int s,int a,int z,int s1,int a1,float r,int rs){
- (void)s;(void)a;(void)s1;(void)a1;(void)rs;assert(p==40&&z==0&&r==187.9f);poses++;return 1000;
+ (void)s;(void)a;(void)s1;(void)a1;(void)rs;assert(p==40&&z==0&&r==180.0f);poses++;return 1000;
 }
 void set_yuantai_Angle(float r,int t){(void)r;(void)t;assert(0);}
 void grip_close_and_wait(void){closes++;}

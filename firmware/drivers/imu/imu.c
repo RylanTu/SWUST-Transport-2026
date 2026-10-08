@@ -2,6 +2,8 @@
 #include "wit_c_sdk.h"
 #include "delay.h"
 #include "timer.h"
+#include "PWM.h"
+#include "navigation_config.h"
 
 #define ACC_UPDATE		0x01
 #define GYRO_UPDATE		0x02
@@ -11,10 +13,23 @@
 float realbaud = 0;
 static volatile uint32_t angle_sequence=0;
 uint32_t imu_angle_sequence(void) { return angle_sequence; }
+static volatile uint32_t angle_received_ms;
+static volatile float received_yaw;
+/* Copy one complete angle frame, including its receive time and sequence.
+ * USART2 may preempt TIM4; prevent mixing the old angle with a new stamp. */
+void imu_yaw_sample(float *yaw,uint32_t *sequence,uint32_t *stamp)
+{
+    uint32_t mask=__get_PRIMASK();
+    __disable_irq();
+    *yaw=received_yaw; *sequence=angle_sequence; *stamp=angle_received_ms;
+    __set_PRIMASK(mask);
+}
+
 static volatile char s_cDataUpdate = 0, s_cCmd = 0xff;
 const uint32_t c_uiBaud[10] = {0, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
 static void CmdProcess(void);
-static void AutoScanSensor(void);
+static uint8_t AutoScanSensor(void);
+static void ConfigureNavigationImu(void);
 static void SensorUartSend(uint8_t *p_data, uint32_t uiSize);
 static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum);
 static void Delayms(uint16_t ucMs);
@@ -28,7 +43,7 @@ void imu_init()
 	WitSerialWriteRegister(SensorUartSend);
 	WitRegisterCallBack(SensorDataUpdata);
 	WitDelayMsRegister(Delayms);
-	AutoScanSensor();
+	if(AutoScanSensor()) ConfigureNavigationImu();
 }
 
 void Usart2Init(unsigned int uiBaud)
@@ -243,6 +258,8 @@ static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum)
 //            case Roll:
 //            case Pitch:
             case Yaw:
+                received_yaw=sReg[Yaw]/32768.0f*180.0f;
+                angle_received_ms=pwm_sample_millis();
                 ++angle_sequence;
 				s_cDataUpdate |= ANGLE_UPDATE;
             break;
@@ -254,7 +271,7 @@ static void SensorDataUpdata(uint32_t uiReg, uint32_t uiRegNum)
     }
 }
 
-static void AutoScanSensor(void)
+static uint8_t AutoScanSensor(void)
 {
 	int i, iRetry;
 	
@@ -271,12 +288,45 @@ static void AutoScanSensor(void)
 			if(s_cDataUpdate != 0)
 			{
 				ShowHelp();
-				return ;
+				return 1;
 			}
 			iRetry--;
 		}while(iRetry);		
 	}
+    return 0;
 }
+
+/* IMU_RATE_CONFIG_BEGIN */
+static void ConfigureNavigationImu(void)
+{
+    /* Four 11-byte output packets at 100 Hz need 44 kbit/s.
+     * Establish a verified 115200 link before increasing output traffic. */
+    if(realbaud!=115200) {
+        if(WitSetUartBaud(WIT_BAUD_115200)!=WIT_HAL_OK) return;
+        delay_ms(20);
+        Usart2Init(115200);
+        realbaud=115200;
+        s_cDataUpdate=0;
+        WitReadReg(AX,3);
+        delay_ms(100);
+        if(!s_cDataUpdate) {
+            AutoScanSensor(); /* Recover communication; retain existing rate. */
+            return;
+        }
+    }
+    if(WitSetContent(RSW_ACC|RSW_GYRO|RSW_ANGLE|RSW_MAG)!=WIT_HAL_OK) return;
+    delay_ms(20);
+#if NAV_IMU_OUTPUT_RATE_HZ == 100
+    WitSetOutputRate(RRATE_100HZ);
+#elif NAV_IMU_OUTPUT_RATE_HZ == 50
+    WitSetOutputRate(RRATE_50HZ);
+#else
+#error "NAV_IMU_OUTPUT_RATE_HZ must be 50 or 100"
+#endif
+    delay_ms(20);
+    /* Do not save to sensor flash on every power cycle. */
+}
+/* IMU_RATE_CONFIG_END */
 
 void imu_scan(float* fAcc,float* fGyro,float* fAngle)
 {   

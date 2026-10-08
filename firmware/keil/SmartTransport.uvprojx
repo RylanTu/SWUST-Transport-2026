@@ -830,6 +830,16 @@
           <GroupName>Application</GroupName>
           <Files>
             <File>
+              <FileName>start_projection_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\start_projection_config.h</FilePath>
+            </File>
+            <File>
+              <FileName>gripper_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\gripper_config.h</FilePath>
+            </File>
+            <File>
               <FileName>navigation_config.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\app\navigation_config.h</FilePath>
