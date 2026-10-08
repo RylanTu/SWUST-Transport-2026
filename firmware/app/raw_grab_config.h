@@ -11,7 +11,7 @@
 #define RAW_DEBUG_GRAB_HEIGHT_MM 45
 #define RAW_DEBUG_LIFT_MAX_MM 135
 #define RAW_DEBUG_PUSH_LIMIT_MM 190 /* Relative to ready push40, not wheel edge. */
-#define RAW_DEBUG_YAW_COMMAND_DEG 187.9f /* Actual output180. */
+#define RAW_DEBUG_YAW_COMMAND_DEG 180.0f /* Actual output180. */
 #define RAW_DEBUG_PUSH_PULSES_PER_MM 25.465f
 
 /* PID argument vector = matrix * (circle pixel - image target).

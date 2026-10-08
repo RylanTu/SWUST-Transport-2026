@@ -1,0 +1,39 @@
+from pathlib import Path
+import re,subprocess,tempfile,sys
+ROOT=Path(__file__).resolve().parents[2]
+s=(ROOT/'firmware/drivers/board/PWM.c').read_bytes().decode('latin1')
+def function(name):
+ m=re.search(r'void '+name+r'\([^;]*?\)\s*\{',s);a=s.index('{',m.start());depth=1;i=a+1
+ while depth:
+  depth+=(s[i]=='{')-(s[i]=='}');i+=1
+ return s[m.start():i]
+yaw=function('set_yuantai_Angle')
+for name in ('set_yuantai_Angle','set_zhuashou_Angle','set_wukuaipingtai_Angle'):
+ assert '-=' not in function(name),name
+harness=r"""
+#include <assert.h>
+typedef struct {float target_angle,time;int moving_flag;} Servo_t;
+static Servo_t yuantai;
+"""
+suite=r"""
+int main(void) {
+ float cases[]={0,25.8f,30,54.9f,134,182,229,360};
+ for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+  set_yuantai_Angle(cases[i],100);
+  assert(yuantai.target_angle==cases[i] && yuantai.time==100);
+ }
+ return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as d:
+ c=Path(d)/'servo.c';exe=Path(d)/'servo.exe';c.write_text(harness+yaw+suite,encoding="utf-8")
+ subprocess.run(['gcc',str(c),'-o',str(exe)],check=True)
+ subprocess.run([str(exe)],check=True)
+if (ROOT/'vision/placement_calibration.py').exists():
+ sys.path.insert(0,str(ROOT/'vision'))
+ from placement_calibration import defaults,header
+ data=defaults();data['rough_flat'][0]['yaw_actual_deg']=123.4
+ text=header(data)
+ assert '123.4f' in text and '131.3f' not in text
+ assert '+7.9' not in text
+print('Servo units: direct 0..360 output targets and physical-angle web export passed')

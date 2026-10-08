@@ -220,7 +220,7 @@ void safe_stop(const MatchStats *stats, const char *reason)
 
 void grip_close_and_wait(void)
 {
-    /* set_zhuashou_Angle内部减1°：传入1°得到原始0°，即PWM=500。 */
+    /* Claw zero degrees maps directly to PWM=500. */
     set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, 300);
 }
 
@@ -263,7 +263,7 @@ static uint8_t placement_pose_ready(const PlacementPose *pose)
     return pose && pose->confirmed == 1 &&
            pose->push_mm >= 1.0f && pose->push_mm <= 190.0f &&
            pose->lift_mm >= 0 && pose->lift_mm <= 135 &&
-           pose->yaw_command_deg >= 7.9f && pose->yaw_command_deg <= 367.9f &&
+           pose->yaw_command_deg >= 0.0f && pose->yaw_command_deg <= 360.0f &&
            pose->push_mm == pose->push_mm &&
            pose->yaw_command_deg == pose->yaw_command_deg;
 }

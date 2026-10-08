@@ -194,7 +194,7 @@ void placement_calibration_run(void)
                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths<=ARM_RETRACT_PUSH_MM*10)
         {
             uint16_t waited=0;
-            set_yuantai_Angle((float)value+bulk_tenth/10.0f+7.9f,900.0f);
+            set_yuantai_Angle((float)value+bulk_tenth/10.0f,900.0f);
             while(!yuantai_motion_done()&&waited<1500)
             { delay_ms1(10);
             waited+=10; }
@@ -263,7 +263,7 @@ void placement_calibration_run(void)
             {
                 push_baseline=1;
                 push_offset_tenths=0;
-                set_yuantai_Angle(187.9f,1000);
+                set_yuantai_Angle(180.0f,1000);
                 delay_ms1(1200);
             }
             status="DONE";
@@ -345,7 +345,7 @@ void placement_calibration_run(void)
                  value-calibration_arm_yaw_from_pwm()>=-5 &&
                  value-calibration_arm_yaw_from_pwm()<=5)
         {
-            set_yuantai_Angle((float)value+7.9f,1000);
+            set_yuantai_Angle((float)value,1000);
             delay_ms1(1200);
             status="DONE";
         }
@@ -365,7 +365,7 @@ void placement_calibration_run(void)
                  calibration_arm_yaw_tenths_from_pwm()+value>=0 &&
                  calibration_arm_yaw_tenths_from_pwm()+value<=3600)
         {
-            set_yuantai_Angle((float)(calibration_arm_yaw_tenths_from_pwm()+value)/10.0f+7.9f,1000);
+            set_yuantai_Angle((float)(calibration_arm_yaw_tenths_from_pwm()+value)/10.0f,1000);
             delay_ms1(1200);
             status="DONE";
         }
