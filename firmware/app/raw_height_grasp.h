@@ -90,12 +90,12 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         placement_tray.push_mm > 190.0f ||
         TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
     { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
-    /* Navigation can request the first colour as soon as the camera is stable,
-     * then advance the slide to 40 mm while Jetson computes the position. */
+    /* Reuse navigation prefetch, already gated on completed camera yaw.
+     * Without prefetch, reach the raw view before requesting coordinates. */
     if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
         Serial_ClearRxPacket();
         Serial_SendByte((uint8_t)('j'+batch*3));
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
     }
     set_zhuashou_kai();
     for(slot=0;slot<3;slot++) {
@@ -122,15 +122,13 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
                  placement_tray.yaw_command_deg,13);
         set_zhuashou_kai();stats->grasp_ok++;hmi_show_stats(stats,0);
         if(slot<2) {
-            /* Start the next colour search after release, before the return
-             * motion. No grasp starts until this motion has completed. */
-            Serial_ClearRxPacket();
-            Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
-        }
-        if(slot<2) {
             move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
                      placement_tray.yaw_command_deg,13);
             move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            /* move_all waits for camera yaw to finish. Request a fresh target
+             * only now; otherwise the tray or return sweep can satisfy blue. */
+            Serial_ClearRxPacket();
+            Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
         }
     }
     /* Raw-to-rough travel pose. Keep the slide at 10 mm after the driver

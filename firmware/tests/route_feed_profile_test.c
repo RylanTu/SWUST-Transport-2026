@@ -40,7 +40,7 @@ static void check(const RoutePathPoint *points,unsigned count,float speed,float 
     assert(fabsf(y-(points[count-1].y-points[0].y))<.15f);
 }
 
-/* Centre turns use 60, other curves 100; straight parts keep route speed. */
+/* All moving corners share the speed cap; straight parts keep route speed. */
 static void check_corner(const RoutePathPoint *points,unsigned count,unsigned slow_corner)
 {
     RoutePathProfile path;
@@ -113,7 +113,7 @@ static void check_center_braking(void)
     assert(route_path_build(&path,points,4,100));
     assert(route_feed_build_scan_braking(&old_feed,&path,200,100,450,1,60,0,130,600));
     assert(route_feed_build_scan_braking_corner(&new_feed,&path,200,100,450,
-                  1,60,0,130,600,NAV_CENTER_CURVE_BRAKE_MS));
+                  1,60,0,130,600,700));
     assert(new_feed.parts[0].decel<old_feed.parts[0].decel);
     assert(new_feed.parts[0].down>old_feed.parts[0].down);
     for(i=1;i<path.count;i++)
@@ -135,18 +135,18 @@ static void check_soft_center_exit(void)
     float t,last=0;
     assert(route_path_build(&path,points,4,NAV_CURVE_RADIUS_MM));
     assert(route_feed_build_scan_corner_soft(&feed,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
-             NAV_ROUTE_RAMP_MS,1,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
-             NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
+             NAV_ROUTE_RAMP_MS,1,55,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
+             700,700));
     assert(route_feed_build_scan_braking_corner(&normal,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
-             NAV_ROUTE_RAMP_MS,1,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
-             NAV_CENTER_CURVE_BRAKE_MS));
+             NAV_ROUTE_RAMP_MS,1,55,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
+             700));
     assert(feed.parts[2].accel<normal.parts[2].accel);
-    assert(fabsf(feed.parts[2].accel-NAV_ROUTE_SPEED/(200.0f*NAV_CENTER_CURVE_RAMP_MS))<.000001f);
+    assert(fabsf(feed.parts[2].accel-NAV_ROUTE_SPEED/(200.0f*700))<.000001f);
     for(i=0;i<feed.count;i++) {
         assert(feed.parts[i].decel==normal.parts[i].decel);
         if(i!=2) assert(feed.parts[i].accel==normal.parts[i].accel);
         if(path.parts[i].radius>0 && path.parts[i].edge==0)
-            assert(feed.parts[i].peak<=NAV_CENTER_CURVE_SPEED/200.0f+.001f);
+            assert(feed.parts[i].peak<=55/200.0f+.001f);
         if(i+1<feed.count) {
             float end=feed.parts[i].peak-feed.parts[i].decel*feed.parts[i].down;
             assert(end>0 && fabsf(end-feed.parts[i+1].start)<.001f);
@@ -160,8 +160,40 @@ static void check_soft_center_exit(void)
     puts("N5 soft exit: lower curve speed, gentler exit only, continuous speed and unchanged endpoint");
 }
 
+/* Production N5 speed must match an ordinary bend, with moving joins. */
+static void check_current_center_matches_normal(void)
+{
+    const RoutePathPoint points[]={{0,0},{925,0},{925,925},{1850,925}};
+    RoutePathProfile path;
+    RouteFeedProfile center,normal;
+    unsigned i;
+    assert(route_path_build(&path,points,4,NAV_CURVE_RADIUS_MM));
+    assert(route_feed_build_scan_corner_soft(&center,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+        NAV_ROUTE_RAMP_MS,1,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,
+        NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
+    assert(route_feed_build_scan_braking(&normal,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+        NAV_ROUTE_RAMP_MS,0,NAV_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS));
+    assert(fabsf(center.total_ms-normal.total_ms)<.001f);
+    for(i=0;i<center.count;++i) {
+        const RouteFeedPart *c=&center.parts[i],*n=&normal.parts[i];
+        assert(fabsf(c->start-n->start)<.000001f);
+        assert(fabsf(c->peak-n->peak)<.000001f);
+        assert(fabsf(c->accel-n->accel)<.000001f);
+        assert(fabsf(c->decel-n->decel)<.000001f);
+        if(i+1<center.count) {
+            float end=c->peak-c->decel*c->down;
+            assert(end>0 && fabsf(end-center.parts[i+1].start)<.001f);
+        }
+        if(path.parts[i].radius>0)
+            assert(fabsf(c->peak-NAV_CURVE_SPEED/200.0f)<.001f);
+    }
+    assert(fabsf(route_feed_distance(&center,center.total_ms)-path.length)<.001f);
+    puts("Current N5: same speed and ramps as normal corners, nonzero joins, exact endpoint");
+}
+
 int main(void)
 {
+    check_current_center_matches_normal();
     check_soft_center_exit();
     check_center_braking();
     const RoutePathPoint left[]={{0,0},{925,0},{925,-925}};

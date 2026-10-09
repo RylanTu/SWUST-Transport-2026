@@ -16,6 +16,7 @@
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
 #include "turn_settle.h"
+#include "turn_pd.h"
 #include "motion_status.h"
 #include "Serial.h"
 #include "../../app/navigation_config.h"
@@ -52,6 +53,7 @@ static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
 static float path_x_round_error,path_y_round_error;
 static TurnSettle turn_settle;
+static float turn_finish_tolerance;
 static volatile float curve_first_mm, curve_second_mm, curve_radius_mm;
 static volatile float curve_first_x, curve_first_y, curve_second_x, curve_second_y;
 static volatile float curve_speed, curve_total_mm;
@@ -186,6 +188,9 @@ void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target)
 
 static uint32_t translation_imu_sequence,translation_imu_stamp;
 static uint32_t heading_sample_elapsed_ms;
+static TurnPD rotation_pd;
+static uint8_t rotation_pd_active;
+static uint32_t rotation_sample_stamp;
 static HeadingPD translation_pd;
 static volatile unsigned translation_imu_stale_ticks;
 static volatile unsigned motion_error;
@@ -260,9 +265,9 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->ki = 0.00;
 		pid->kd = 5;
 	}else if(pid_choose == 3){
-		pid->kp = 2;
-		pid->ki = 0.08;
-		pid->kd = 1.0;
+		pid->kp = NAV_TURN_KP;
+		pid->ki = 0.0;
+		pid->kd = NAV_TURN_FINAL_KD;
 	}else if(pid_choose == 4){
 		pid->kp = 2;
 		pid->ki = 0.07;
@@ -273,10 +278,10 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->ki = 0.00;
 		pid->kd = NAV_HALF_TURN_KD;
 	}else if(pid_choose == 6){
-		/* 180度精调：小积分消除稳态误差。 */
-		pid->kp = 3.0;
-		pid->ki = 0.08;
-		pid->kd = 1.0;
+		/* 180度精调：独立重置微分，避免积分拖慢收敛。 */
+		pid->kp = NAV_HALF_TURN_KP;
+		pid->ki = 0.0;
+		pid->kd = NAV_TURN_FINAL_KD;
 	}
 	/* 粗转提高上限，180度独立限速；末段精调仍保持低速。 */
 	if(v_x == 0 && v_y == 0)
@@ -305,9 +310,18 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
         heading_pid_sequence=translation_imu_sequence;
         heading_sample_elapsed_ms=0;
     }
+    rotation_pd_active=(v_x==0 && v_y==0 && (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
+    if(rotation_pd_active) {
+        imu_yaw_sample(&fAngle[2],&heading_pid_sequence,&rotation_sample_stamp);
+        pid->error=pid->lastError=pid_angle_error(target,fAngle[2],pid->error);
+        pid->integral=0; pid->output=0;
+        turn_pd_reset(&rotation_pd,pid->error,rotation_sample_stamp);
+    }
 	PID_DIL(v_x,v_y,w,time,target);
     turn_early_finish=(v_x==0 && v_y==0 && w==0 &&
                       (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
+    turn_finish_tolerance=fabsf(target)<0.5f ? NAV_ROAD_HEADING_TOLERANCE_DEG:
+                                             NAV_TURN_TOLERANCE_DEG;
     turn_settle.sequence=imu_angle_sequence();
     turn_settle.valid=turn_settle.samples=0;
 	TIM_SetCounter(TIM4, 0);
@@ -347,6 +361,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 void PID_move1(int v_x,int v_y,int w,uint32_t time,int target,int pid_choose)
 {
 	TIM_Cmd(TIM4, DISABLE);
+    rotation_pd_active=0;
     motion_pid=&mypid;
 	flag = 0; //运动标志位归零
 	if(pid_choose == 0){
@@ -388,22 +403,29 @@ void TIM4_IRQHandler(void)
                 TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
                 return;
             }
+            if(rotation_pd_active) {
+                imu_yaw_sample(&fAngle[2],&angle_sequence,&rotation_sample_stamp);
+                feedbackValue=fAngle[2];
+            }
             if(vx!=0 || vy!=0) {
                 angle_sequence=translation_imu_sequence;
                 feedbackValue=fAngle[2];
             }
-            /* Restore the original 50 ms turn PID cadence. Translation
-             * still updates only on fresh IMU frames. */
-            if((vx==0 && vy==0) || heading_pid_sequence!=angle_sequence) {
+            /* Both turn phases use fresh coherent yaw samples; switching phases
+             * resets D rather than carrying the previous braking history. */
+            if((vx==0 && vy==0 && !rotation_pd_active) || heading_pid_sequence!=angle_sequence) {
                 PID_Calc(pid, targetValue, feedbackValue);
                 if(pid==&heading_pid)
                     pid->output=heading_pd_output_timed(&translation_pd,pid->error,pid->kp,pid->kd,pid->maxOutput,heading_sample_elapsed_ms);
+                if(rotation_pd_active)
+                    pid->output=turn_pd_output(&rotation_pd,pid->error,pid->kp,pid->kd,
+                                               pid->maxOutput,rotation_sample_stamp);
                 heading_pid_sequence=angle_sequence;
             }
             if(turn_early_finish && real_time>=150 &&
                angle_sequence==imu_angle_sequence() &&
-               turn_settle_update(&turn_settle,angle_sequence,pwm_millis(),
-                                  feedbackValue,pid->error)) {
+               turn_settle_update_limit(&turn_settle,angle_sequence,pwm_millis(),
+                                        feedbackValue,pid->error,turn_finish_tolerance)) {
                 car_move(0,0,0); flag=1;
                 TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
                 return;

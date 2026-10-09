@@ -23,7 +23,7 @@ from height_grasp import (solve as solve_height_grasp,
                           pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target,
                           fine_station_crop, coarse_packet_center,
-                          station_coarse_packet, station_undistort, save_station_failure)
+                          station_coarse_packet, station_undistort, fine_station_roi, save_station_failure)
 from material_center_calibration import (center_bias, select_top_candidate,
                                          candidate_region_is_full)
 
@@ -1111,6 +1111,8 @@ def run_height_grasp_target(color, height_mm=None):
     started=time.monotonic()
     capture_seconds=detect_seconds=0.0
     frame_count=empty_count=unstable_count=0
+    outside_count=0
+    last_outside_log=started-1
     previous=None
     centers=[]
     missed=0
@@ -1173,7 +1175,16 @@ def run_height_grasp_target(color, height_mm=None):
                 output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
             packet_u,packet_v=round(output_u),round(output_v)
             if not 0<=packet_u<=639 or not 0<=packet_v<=479:
-                raise RecognitionError('HEIGHT PIXEL ERROR')
+                # A visible edge target can map outside the MCU's pixel domain.
+                # Wait for an encodable observation; never clip the XY mapping.
+                outside_count+=1
+                now=time.monotonic()
+                if now-last_outside_log>=1:
+                    print('RAW_SKIP color=%s reason=HEIGHT_PIXEL_RANGE detected=%.1f,%.1f encoded=%d,%d' %
+                          (color,detected_u,detected_v,packet_u,packet_v),flush=True)
+                    last_outside_log=now
+                previous=None; centers=[]
+                continue
             # Check what the unchanged MCU formula will calculate after pixel rounding.
             encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
             error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
@@ -1182,9 +1193,9 @@ def run_height_grasp_target(color, height_mm=None):
             print('RAW circle: U=%.1f V=%.1f bias=%.1f,%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
                   (detected_u,detected_v,bias_u,bias_v,target_height,packet_u,packet_v,error,
                    encoded['push_mm'],encoded['yaw_deg'],encoded['lift_mm']),flush=True)
-            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d' %
+            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d outside=%d' %
                   (color,(time.monotonic()-started)*1000,frame_count,
-                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count),flush=True)
+                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count,outside_count),flush=True)
             send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
             return
 
@@ -2644,9 +2655,12 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
     if calibration is None:
         calibration=load_height_vision_config()
     try:
+        if fine and frame.shape[:2] == (2464, 3264):
+            roi = fine_station_roi(frame.shape, target)
+            return station_undistort(frame, calibration['camera_matrix'], calibration['distortion'], roi=roi)
         frame=station_undistort(frame,calibration['camera_matrix'],calibration['distortion'])
     except (KeyError, ValueError, TypeError, cv2.error) as exc:
-        raise RecognitionError('STATION CALIBRATION') from exc
+        raise RecognitionError('STATION TARGET' if fine and frame.shape[:2] == (2464, 3264) else 'STATION CALIBRATION') from exc
     if frame.shape[:2] == (2464, 3264):
         if fine:
             try:
@@ -2702,27 +2716,34 @@ def run_station_center(precision="coarse"):
     last_frame = None
     frames_read = 0
     frames_detected = 0
+    capture_seconds=view_seconds=detect_seconds=0.0
     blank_frames = 0
     no_ground_rings = False
     coarse_previous = None
 
     while time.time() - started < 8.0:
+        tick=time.monotonic()
         ok, frame = cap2.read()
+        capture_seconds+=time.monotonic()-tick
         if not ok:
             time.sleep(0.03)
             continue
+        tick=time.monotonic()
         try:
             frame=station_view(frame,fine,target,calibration)
         except RecognitionError as exc:
             print('STATION view error:', exc)
             send_data(str(exc), MSG_ERROR)
             return False
+        view_seconds+=time.monotonic()-tick
         last_frame = frame
         frames_read += 1
         diagnostics={}
+        tick=time.monotonic()
         result = find_station_center(frame, fine=fine, target=target,
                                      previous=(center_samples[-1] if fine and center_samples else coarse_previous),
                                      diagnostics=diagnostics)
+        detect_seconds+=time.monotonic()-tick
         blank_frames = blank_frames+1 if diagnostics.get('ground_rings')==0 else 0
         if not fine and blank_frames>=3:
             no_ground_rings=True
@@ -2777,6 +2798,9 @@ def run_station_center(precision="coarse"):
                 return False
             print('STATION %s middle ring U=%.2f V=%.2f target=%.1f,%.1f packet=%s' %
                   (precision, center[0], center[1], target[0], target[1], packet))
+            print('STATION_TIMING precision=%s total_ms=%.0f frames=%d detected=%d capture_ms=%.0f correction_ms=%.0f detect_ms=%.0f' %
+                  (precision,(time.time()-started)*1000,frames_read,frames_detected,
+                   capture_seconds*1000,view_seconds*1000,detect_seconds*1000),flush=True)
             send_data(packet, MSG_POSITION)
             return True
 

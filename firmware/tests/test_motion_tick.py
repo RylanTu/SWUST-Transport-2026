@@ -21,6 +21,7 @@ prefix=r'''
 #include "route_curve_profile.h"
 #include "route_feed_profile.h"
 #include "turn_settle.h"
+#include "turn_pd.h"
 #define TIM4 0
 #define TIM_IT_Update 0
 #define SET 1
@@ -53,6 +54,7 @@ static float targetValue,feedbackValue,feedbackValue_pre,same_time;
 static unsigned circle;
 static int turn_early_finish,route_path_active,route_curve_active;
 static TurnSettle turn_settle;
+static float turn_finish_tolerance=2.0f;
 static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
 static float path_x_round_error,path_y_round_error;
@@ -91,6 +93,27 @@ int main(void) {
     assert(heading_pid.error==0 && mypid.error==8); /* No state leakage. */
     targetValue=-90;fAngle[2]=0;mypid.error=-90;
     sequence=5;now=600;TIM4_IRQHandler();assert(last_yaw<0);
+    /* Coarse-turn output remains continuous on fresh and repeated frames. */
+    rotation_pd_active=1; real_time=0; delay_time=5000;
+    for(unsigned half=0;half<2;++half) for(int sign=-1;sign<=1;sign+=2) {
+        ++sequence; now+=50; targetValue=sign*140; fAngle[2]=0;
+        mypid.kp=half ? NAV_HALF_TURN_KP:NAV_TURN_KP;
+        mypid.kd=half ? NAV_HALF_TURN_KD:NAV_TURN_KD;
+        mypid.maxOutput=half ? NAV_HALF_TURN_MAX_OUTPUT:NAV_TURN_MAX_OUTPUT;
+        mypid.error=sign*140; mypid.integral=0;
+        turn_pd_reset(&rotation_pd,mypid.error,now);
+        heading_pid_sequence=sequence;
+        for(unsigned k=1;k<=12;++k) {
+            ++sequence; now+=50; fAngle[2]=sign*10.0f*k;
+            unsigned count=pid_calls;
+            TIM4_IRQHandler();
+            assert(pid_calls==count+1 && sign*last_yaw>0 && fabsf(last_yaw)<=mypid.maxOutput);
+            float held=last_yaw; now+=25; count=pid_calls;
+            TIM4_IRQHandler(); assert(last_yaw==held && pid_calls==count);
+        }
+    }
+    assert(heading_pid.kp==NAV_HEADING_KP && heading_pid.kd==NAV_HEADING_KD);
+    rotation_pd_active=0;
     puts("PID tick: fresh-sample updates; stale heading stops without advancing plan");
 }
 '''

@@ -18,6 +18,20 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_fine_roi_correction_is_pixel_identical_to_full_native_crop(self):
+        from station_ring import fine_station_roi
+        image = np.random.RandomState(7).randint(0, 256, (2464, 3264, 3), dtype=np.uint8)
+        matrix = np.array([[500.,0,320],[0,510,240],[0,0,1]])
+        distortion = np.array([-0.15,0.035,0.001,-0.001,0.])
+        corrected = station_undistort(image, matrix, distortion)
+        for target in ((340,140),(320,240)):
+            roi = fine_station_roi(image.shape, target)
+            with patch('station_ring.cv2.remap', wraps=cv2.remap) as remap:
+                actual = station_undistort(image, matrix, distortion, roi=roi)
+            self.assertEqual(remap.call_args[0][1].shape[:2], (1080,1920))
+            np.testing.assert_array_equal(actual, fine_station_crop(corrected, target))
+
+
     def test_reflective_middle_ring_remains_confirmable_across_real_frames(self):
         from station_ring import refine_ring_center
         folder=Path(__file__).with_name('testdata')

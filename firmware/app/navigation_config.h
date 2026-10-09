@@ -94,12 +94,20 @@
 #define NAV_HEADING_MAX_OUTPUT 30.0f
 /* Stationary coarse turns: raise cruise output, retain slow final trim.
  * Turn D gains use the original 50 ms discrete PID cadence. */
-#define NAV_TURN_ACCELERATION 170
-#define NAV_TURN_KP 2.0f
-#define NAV_TURN_KD 15.0f
+#define NAV_TURN_ACCELERATION 150
+#define NAV_TURN_KP 4.0f
+#define NAV_TURN_KD 8.0f
+/* Turn-only approach: brake near the target, without creeping outside it. */
+#define NAV_TURN_D_FILTER_ALPHA 0.60f
+#define NAV_TURN_BRAKE_ZONE_DEG 4.0f
+#define NAV_TURN_APPROACH_MIN_OUTPUT 12.0f
+#define NAV_TURN_APPROACH_SLOW_RATE 0.5f /* degrees per reference 50 ms */
+#define NAV_TURN_FINAL_KD 1.0f
+#define NAV_TURN_TOLERANCE_DEG 2.0f
+#define NAV_TURN_D_BRAKE_FRACTION 0.70f
 #define NAV_TURN_MAX_OUTPUT 170.0f
-#define NAV_HALF_TURN_KP 1.8f
-#define NAV_HALF_TURN_KD 10.0f
+#define NAV_HALF_TURN_KP 3.6f
+#define NAV_HALF_TURN_KD 6.0f
 #define NAV_HALF_TURN_MAX_OUTPUT 115.0f
 /* Apply the old axis coefficient relative to the 2.500 baseline.
  * Position target = baseline pulses/mm * distance_mm * axis scale / 2.500.
@@ -139,12 +147,11 @@
 #define NAV_CURVE_TRACK_OFFSET_MM 20.0f
 /* Slow only the rounded road bends; straights retain full route speed. */
 #define NAV_CURVE_SPEED 100
-/* Only turns at the centre junction N5 use this lower corner speed. */
-#define NAV_CENTER_CURVE_SPEED 55
-/* Earlier braking on the incoming straight at N5; distance is integrated. */
-#define NAV_CENTER_CURVE_BRAKE_MS 700
-/* Gentle acceleration on the straight immediately after N5. */
-#define NAV_CENTER_CURVE_RAMP_MS 700
+/* N5 uses the normal moving-corner profile, without an extra slow zone.
+ * Entry/exit transitions match other bends; endpoint braking stays separate. */
+#define NAV_CENTER_CURVE_SPEED NAV_CURVE_SPEED
+#define NAV_CENTER_CURVE_BRAKE_MS NAV_ROUTE_RAMP_MS
+#define NAV_CENTER_CURVE_RAMP_MS NAV_ROUTE_RAMP_MS
 /* Shorten the incoming road edge only when turning 90 degrees at N5. */
 #define NAV_CENTER_TURN_APPROACH_SHORTEN_MM 15.0f
 #define NAV_TRIM_SPEED 25

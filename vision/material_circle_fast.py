@@ -14,7 +14,8 @@ def material_color_mask(hsv, code, bands):
     """Allow bounded shading/desaturation without crossing saved hue bands.
 
     Peripheral shading and reflections reduce V/S. Only lower those bounds;
-    do not expand hue, upper brightness, or the black preset. This mask is
+    do not expand hue or the black preset. The legacy yellow upper
+    S/V caps are corrected; user-defined custom upper bounds are retained. This mask is
     shared by colour-guided search and top validation, with geometry and
     colour dominance still required before any coordinate is sent.
     Saved calibration samples and ring thresholds remain unchanged.
@@ -25,7 +26,12 @@ def material_color_mask(hsv, code, bands):
         if str(code) != '5':
             lower[1] = max(min(int(low[1]), 20), round(int(low[1]) * .6))
             lower[2] = max(min(int(low[2]), 25), round(int(low[2]) * .65))
-        mask |= cv2.inRange(hsv, lower, np.array(high, dtype=np.uint8))
+        upper = np.array(high, dtype=np.uint8)
+        # The legacy yellow preset clipped bright/saturated real yellow tops.
+        # Correct that exact preset only; custom bands and hue remain intact.
+        if str(code) == '2' and tuple(low) == (20, 90, 90) and tuple(high) == (30, 150, 175):
+            upper[1:] = 255
+        mask |= cv2.inRange(hsv, lower, upper)
     return mask
 
 

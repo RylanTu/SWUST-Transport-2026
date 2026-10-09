@@ -303,6 +303,34 @@ class HeightGraspTests(unittest.TestCase):
         self.assertEqual(seen,[True]*2)
         self.assertEqual(sent,[('0351020250',80)])
 
+    def test_edge_encoded_pixel_waits_for_a_valid_target_without_clipping(self):
+        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
+        seen=[];sent=[]
+        projections=iter([(-3,100),(351,202)])
+        scope=dict(np=np,time=__import__('time'),
+                   cv2=SimpleNamespace(initUndistortRectifyMap=lambda *args:(None,None),
+                                       remap=lambda frame,*args:frame,CV_16SC2=0,INTER_LINEAR=1),
+                   cap=object(),prepare_raw_camera=lambda:None,
+                   read_raw_frame=lambda c:object(),MSG_POSITION=80,
+                   material_top_circles=lambda f,r,allow_black=False,**kwargs:
+                       (seen.append(allow_black) or [dict(color='5',u=350,v=200,quality=.9)]),
+                   select_top_candidate=lambda rows,config:max(rows,key=lambda row:row['quality']),
+                   candidate_region_is_full=lambda *args:True,color_mask=None,
+                   load_height_vision_config=lambda:{'mapping_source':'measured_plane','camera_matrix':[[1,0,0],[0,1,0],[0,0,1]],'distortion':[0,0,0,0,0]},
+                   resolve_height_grasp=lambda c,color,h:140,
+                   solve_height_grasp=lambda c,u,v,height=None,input_undistorted=False:
+                       {'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37},
+                   compensated_pose=lambda c,u,v,height_mm,input_undistorted=False:{'x_mm':10,'y_mm':20,'push_mm':100,'yaw_deg':180,'lift_mm':37,'correction_x_mm':0,'correction_y_mm':0},
+                   center_bias=lambda c,color,u,v:(0,0),
+                   pixel_at_reference_height=lambda c,u,v,h:next(projections),
+                   send_data=lambda *args:sent.append(args))
+        add_target_search_stubs(scope)
+        exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
+        scope['run_height_grasp_target']('5')
+        self.assertEqual(seen,[True]*4)
+        self.assertEqual(sent,[('0351020250',80)])
+
     def test_confirmed_circle_bias_changes_only_outgoing_visual_pixel(self):
         import time
         tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))

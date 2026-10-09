@@ -45,7 +45,7 @@ def save_station_failure(frame, details, folder):
     return str(image_path)
 
 
-def station_undistort(frame, matrix, distortion):
+def station_undistort(frame, matrix, distortion, roi=None):
     """Correct native pixels using intrinsics calibrated in the 640x480 view.
 
     Scale the intrinsics, including the working view's padding/crop offset.
@@ -80,7 +80,16 @@ def station_undistort(frame, matrix, distortion):
             native_matrix, distortion, None, native_matrix,
             (width, height), cv2.CV_16SC2)
         _undistort_key = key
-    return cv2.remap(frame, *_undistort_maps, cv2.INTER_LINEAR)
+    maps = _undistort_maps
+    if roi is not None:
+        left, top, output_width, output_height = roi
+        if not (0 <= left <= width-output_width and 0 <= top <= height-output_height
+                and output_width > 0 and output_height > 0):
+            raise ValueError('station correction ROI')
+        # Slice the output maps, not the source image: interpolation still
+        # reads native source pixels across the crop boundary.
+        maps = tuple(mapping[top:top+output_height, left:left+output_width] for mapping in maps)
+    return cv2.remap(frame, *maps, cv2.INTER_LINEAR)
 
 
 def _normalize_ring_lighting(gray, radius):
@@ -242,9 +251,9 @@ def load_station_target(path=None):
     return target
 
 
-def fine_station_crop(frame, target=DEFAULT_TARGET):
-    """Place the shared working-view target at the MCU's fine packet origin."""
-    if frame.shape[:2] != (2464, 3264):
+def fine_station_roi(shape, target=DEFAULT_TARGET):
+    """Native output rectangle with the shared target at the fine packet origin."""
+    if shape[:2] != (2464, 3264):
         raise ValueError('station sensor size')
     resized_width = round(3264 * 480 / 2464)
     left_pad = (640 - resized_width) // 2
@@ -254,7 +263,13 @@ def fine_station_crop(frame, target=DEFAULT_TARGET):
     top = round(sensor_y - LEGACY_FINE_TARGET[1])
     if not (0 <= left <= 3264 - 1920 and 0 <= top <= 2464 - 1080):
         raise ValueError('station target outside fine view')
-    return frame[top:top + 1080, left:left + 1920]
+    return left, top, 1920, 1080
+
+
+def fine_station_crop(frame, target=DEFAULT_TARGET):
+    """Place the shared working-view target at the MCU's fine packet origin."""
+    left, top, width, height = fine_station_roi(frame.shape, target)
+    return frame[top:top+height, left:left+width]
 
 
 def coarse_packet_center(center, target=DEFAULT_TARGET):

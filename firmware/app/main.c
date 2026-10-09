@@ -157,6 +157,7 @@ static void grip_close_and_wait(void);
 /* 正常流程中所有夹取统一使用PWM=500并等待夹紧。 */
 #define set_zhuashou_he() grip_close_and_wait()
 static uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start);
+static void start_projection_restore(void);
 static uint8_t navigate_start_to_qr(const RouteConfig *config);
 static void navigate_qr_to_raw(const RouteConfig *config);
 static void navigate_raw_to_rough(const RouteConfig *config);
@@ -1729,13 +1730,14 @@ static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined)
     return 1;
 }
 
-/* Keep the compact pose until the chassis has left the start connector. */
+/* Keep the compact pose until launch; restore while the chassis departs. */
 static uint8_t start_projection_pending;
 
 static void start_projection_prepare(void)
 {
 #if START_PROJECTION_ACTIVE
     hmi_show_stats(&match_stats, "START POSE");
+    delay_ms1(START_PROJECTION_PUSH_DELAY_MS);
     move_all(START_PROJECTION_PUSH_MM, ARM_PUSH_SPEED_RPM, 200,
              0, ARM_LIFT_SPEED_RPM, 200, START_PROJECTION_YAW_DEG, 13);
     start_projection_pending = 1;
@@ -1768,13 +1770,14 @@ static uint8_t navigate_start_to_qr(const RouteConfig *config)
     nav_current_node = config->start_zone == 1 ? 2 : 8;
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     nav_turn(0);
+    /* PID starts chassis control before running this foreground arm work. */
+    PID_set_overlap_work(start_projection_restore);
     nav_start_diagonal(nav_points[nav_current_node].x-nav_start_points[config->start_zone-1].x,
                        nav_points[nav_current_node].y-nav_start_points[config->start_zone-1].y);
 #if NAV_POINT_CALIBRATION_MODE
     nav_apply_node_trim(nav_current_node);
     nav_point_calibration_pause(nav_current_node);
 #endif
-    start_projection_restore(); /* Restore only after leaving the start connector. */
     /* Scan video throughout the approach to the QR waypoint. */
 #if !BASIC_MOTION_ONLY
     Serial_SendByte('q');

@@ -15,6 +15,7 @@ typedef struct { unsigned grasp_ok; } MatchStats;
 
 static volatile uint8_t Serial_RxFlag, Serial_RxType;
 static uint8_t Serial_RxPacket[9];
+static float camera_yaw=YAW_RAW_CENTER_ANGLE_DEG;
 static unsigned request_count, ready_count, request_ready_counts[3], raw_center_moves;
 static unsigned platform_positions[4], platform_count;
 static unsigned error_on_request, vision_errors;
@@ -38,6 +39,7 @@ static void Serial_SendByte(uint8_t command)
     unsigned i;
     assert(command==(uint8_t)('j'+request_count));
     assert(request_count<3);
+    assert(camera_yaw==YAW_RAW_CENTER_ANGLE_DEG);
     request_ready_counts[request_count]=ready_count;
     for(i=0;i<8;i++) Serial_RxPacket[i]=position[i];
     Serial_RxPacket[8]=(uint8_t)('1'+request_count);
@@ -88,6 +90,7 @@ static int move_all(float push,uint16_t speed,uint8_t accel,float lift,
 {
     (void)speed;(void)accel;(void)lift_speed;(void)lift_accel;(void)yaw_speed;
     last_push=push;
+    camera_yaw=yaw;
     if(push<minimum_push) minimum_push=push;
     if(push==40 && lift==0 && yaw==YAW_RAW_CENTER_ANGLE_DEG) ready_count++;
     if((push==40 || push==ARM_RETRACT_PUSH_MM) && lift==0 &&
@@ -124,9 +127,9 @@ int main(void)
     assert(delayed_position_ticks>=2100);
     assert(stats.grasp_ok==3 && request_count==3);
     assert(raw_center_moves==3); /* initial ready + two next-pickup turns */
-    assert(request_ready_counts[0]==0); /* first camera request precedes the ready move */
-    assert(request_ready_counts[1]==1);
-    assert(request_ready_counts[2]==2);
+    assert(request_ready_counts[0]==1); /* fallback request follows completed raw yaw */
+    assert(request_ready_counts[1]==2);
+    assert(request_ready_counts[2]==3);
     assert(platform_count==4 && platform_positions[0]==1 &&
            platform_positions[1]==2 && platform_positions[2]==3 &&
            platform_positions[3]==1);
@@ -142,6 +145,7 @@ int main(void)
     error_on_request=delayed_position_on_request=delayed_position_ticks=0;
     stats.grasp_ok=0;
     Serial_ClearRxPacket();
+    camera_yaw=YAW_RAW_CENTER_ANGLE_DEG;
     Serial_SendByte('j');
     prefetched_batch=0;
     move_all(40,1120,200,0,2200,200,YAW_RAW_CENTER_ANGLE_DEG,13);
@@ -155,6 +159,6 @@ int main(void)
     assert(raw_height_collect(0,&plan,&stats));
     assert(request_count==3 && stats.grasp_ok==3 && deferred_count==1);
     assert(platform_count==3 && platform_positions[2]==3);
-    puts("raw pipeline: next targets requested during arm return");
+    puts("raw pipeline: requests follow completed camera return; navigation prefetch and delayed target wait retained");
     return 0;
 }
