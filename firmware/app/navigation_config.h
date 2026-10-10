@@ -43,6 +43,9 @@
 /* First raw visit: signed longitudinal distance correction; negative means
  * less travel. Applied once to the last longitudinal edge, never to X. */
 #define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM 50.0f
+/* First raw visit from start zone 1 only. World X decreases to the left
+ * when looking from start zone 2 toward raw. Included in the road move. */
+#define NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM (-60.0f)
 /* Second raw visit only (temp -> raw): shorten the last longitudinal road
  * segment by this many mm. Lateral travel and first raw visit stay unchanged.
  * Applied before the existing raw-arrival extra above; 0 disables shortening. */

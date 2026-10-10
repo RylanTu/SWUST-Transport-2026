@@ -918,6 +918,36 @@ static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
 }
 /* NAV_TEMP_RAW_DISTANCE_END */
 
+/* NAV_LATERAL_ROUTE_BEGIN */
+static uint8_t nav_raw_lateral_leg(const NavLeg *leg,float extra)
+{
+    uint8_t index;
+    if(extra==0.0f) return 0;
+    /* The QR/start road is at X2; raw is at X1. Every first-arrival
+     * route therefore has a lateral edge, including obstacle detours. */
+    for(index=leg->count-1;index>0;--index)
+        if(nav_points[leg->nodes[index]].x!=nav_points[leg->nodes[index-1]].x)
+            return index;
+    return 0;
+}
+
+static void nav_travel_delta(const NavLeg *leg,uint8_t index,uint8_t longitudinal_leg,
+                             float longitudinal_extra,uint8_t lateral_leg,
+                             float lateral_extra,float *dx,float *dy)
+{
+    nav_road_delta(leg,index,longitudinal_leg,longitudinal_extra,dx,dy);
+    if(index==lateral_leg) *dx+=lateral_extra;
+}
+/* NAV_LATERAL_ROUTE_END */
+
+static float nav_raw_lateral_extra(uint8_t zone,Station from,Station target,uint8_t visits)
+{
+    if(NAV_POINT_CALIBRATION_MODE || zone!=1 || target!=ST_RAW || visits!=0 ||
+       (from!=ST_START && from!=ST_QR)) return 0.0f;
+    return NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM;
+}
+
+
 static void nav_world_translate(float x,float y,int speed)
 {
     if (x != 0) PID_car_move_distance(0,-NAV_WORLD_X_SIGN*x,nav_heading_target,speed);
@@ -1262,8 +1292,8 @@ static void nav_go_path(const RouteConfig *config, Station target,
                         uint8_t consumed_legs)
 {
     const NavLeg *leg;
-    uint8_t i,j,k,shorten,center_corner=0;
-    float longitudinal_extra;
+    uint8_t i,j,k,shorten,lateral_leg,center_corner=0;
+    float longitudinal_extra,lateral_extra;
     const char *stages[5]={"RETURN","TO QR","TO RAW","TO ROUGH","TO TEMP"};
     hmi_show_stats(&match_stats,stages[target]);
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
@@ -1279,6 +1309,8 @@ static void nav_go_path(const RouteConfig *config, Station target,
         if(leg->nodes[k]==4) { center_corner=k; break; }
     shorten=nav_raw_longitudinal_leg(leg,current_station,target);
     longitudinal_extra=nav_raw_longitudinal_extra(current_station,target);
+    lateral_extra=nav_raw_lateral_extra(config->start_zone,current_station,target,raw_visit_count);
+    lateral_leg=nav_raw_lateral_leg(leg,lateral_extra);
     nav_arrival_target=target;
     nav_arm_prepared=0;
     /* QR is already docked at road yaw 0 without visual/dock translations.
@@ -1304,7 +1336,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 points[k].y=-NAV_WORLD_X_SIGN*nav_points[node].x;
             } else {
                 float dx,dy;
-                nav_road_delta(leg,k,shorten,longitudinal_extra,&dx,&dy);
+                nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
                 /* Accumulate vectors so shortening Y cannot tilt the next
                  * lateral segment or change its commanded X distance. */
                 points[k].x=points[k-1].x-NAV_WORLD_Y_SIGN*dy;
@@ -1345,12 +1377,12 @@ static void nav_go_path(const RouteConfig *config, Station target,
 #endif
         /* 连续同方向的前后直行或横向平移合并为一次运动。 */
         j = i;
-        nav_road_delta(leg,i,shorten,longitudinal_extra,&dx,&dy);
+        nav_travel_delta(leg,i,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
         nav_undo_node_trim();
         while (!NAV_POINT_CALIBRATION_MODE && j + 1 < leg->count)
         {
             float next_dx,next_dy;
-            nav_road_delta(leg,j+1,shorten,longitudinal_extra,&next_dx,&next_dy);
+            nav_travel_delta(leg,j+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&next_dx,&next_dy);
             if ((dx != 0 && next_dx != 0 && ((dx > 0) == (next_dx > 0))) ||
                 (dy != 0 && next_dy != 0 && ((dy > 0) == (next_dy > 0))))
             {
@@ -1368,7 +1400,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             nav_node_trims[leg->nodes[j]].y == 0)
         {
             float next_dx,next_dy;
-            nav_road_delta(leg,j+1,shorten,longitudinal_extra,&next_dx,&next_dy);
+            nav_travel_delta(leg,j+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&next_dx,&next_dy);
             if ((dx != 0 && next_dy != 0 && next_dx == 0) ||
                 (dy != 0 && next_dx != 0 && next_dy == 0))
             {
@@ -1378,7 +1410,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 while (end + 1 < leg->count)
                 {
                     float more_dx,more_dy;
-                    nav_road_delta(leg,end+1,shorten,longitudinal_extra,&more_dx,&more_dy);
+                    nav_travel_delta(leg,end+1,shorten,longitudinal_extra,lateral_leg,lateral_extra,&more_dx,&more_dy);
                     if ((curve_dx != 0 && more_dx != 0 &&
                          ((curve_dx > 0) == (more_dx > 0))) ||
                         (curve_dy != 0 && more_dy != 0 &&
