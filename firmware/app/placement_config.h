@@ -55,24 +55,31 @@ static const PlacementPose placement_tray = {
     1.0f, TRAY_PICKUP_LIFT_MM, 52.9f, PLACEMENT_TRAY_CONFIRMED
 };
 
-/* Slots 1, 2, 3 in physical order. Their old 150/180/210 degree physical
- * yaw references are shifted +2 degrees to 152/182/212. */
+/* Ground labels 1, 2, 3: slot 1 uses 229 degrees, slot 3 uses
+ * 134 degrees. Swap complete poses, including slide distance; tray IDs
+ * and task-code slot numbers are independent and remain unchanged. */
 static const PlacementPose placement_rough_flat[3] = {
-    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
+    {113.5f, 125, 229.0f, 1},
+    {47.0f, 125, 182.0f, 1},
+    {111.5f, 125, 134.0f, 1}
 };
 static const PlacementPose placement_rough_pickup[3] = {
-    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
+    {113.5f, 125, 229.0f, 1},
+    {47.0f, 125, 182.0f, 1},
+    {111.5f, 125, 134.0f, 1}
 };
 static const PlacementPose placement_temp_flat[3] = {
-    {111.5f, 125, 134.0f, 1}, {47.0f, 125, 182.0f, 1}, {113.5f, 125, 229.0f, 1}
+    {113.5f, 125, 229.0f, 1},
+    {47.0f, 125, 182.0f, 1},
+    {111.5f, 125, 134.0f, 1}
 };
 /* A 60 mm lower block raises the release plane by 60 mm. Lift software
  * coordinates increase downward: 125 mm flat becomes 65 mm stacked. */
 #define PLACEMENT_BLOCK_STACK_HEIGHT_MM 60
 static const PlacementPose placement_temp_stack[3] = {
-    {111.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 134.0f, 1},
+    {113.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1},
     {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 182.0f, 1},
-    {113.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1}
+    {111.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 134.0f, 1}
 };
 
 #endif

@@ -200,7 +200,7 @@
 /* Road departure needs tighter yaw than the station's 2-degree acceptance.
  * One degree corresponds to about 16 mm lateral error over a 925 mm leg. */
 #define NAV_ROAD_HEADING_TOLERANCE_DEG 1.0f
-#define NAV_STATION_HEADING_TOLERANCE_DEG 0.5f
+#define NAV_STATION_HEADING_TOLERANCE_DEG 0.3f
 /* Three-ring alignment only: small I in degree correction per degree-second. */
 #define NAV_STATION_LINE_KI 0.08f
 #define NAV_STATION_LINE_I_MAX_DEG 0.30f
@@ -225,7 +225,7 @@
 /* Return from temp to raw: positive shortens, negative extends the last
  * longitudinal segment. Lateral travel and
  * the initial raw visit stay unchanged. 0 disables this correction. */
-#define NAV_TEMP_TO_RAW_SHORTEN_MM 20.0f
+#define NAV_TEMP_TO_RAW_SHORTEN_MM 30.0f
 /* Temp -> raw only: right in the start-zone-2-to-raw view, integrated in road X. */
 #define NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM 80.0f
 #endif

@@ -45,8 +45,8 @@ def respond_station(port, command, get_frame, config, target, cancel, timeout=3)
         identity=current
         uv=np.array([result['u'],result['v']],dtype=float)
         angle=float(result.get('line_angle_deg',0))
-        if samples and (np.linalg.norm(uv-samples[-1])>(12 if fine else 4) or
-                        (angles and abs(angle-angles[-1])>1.2)):
+        # Only XY stability gates a reply; the MCU holds heading with its IMU.
+        if samples and np.linalg.norm(uv-samples[-1])>(12 if fine else 4):
             samples=[];angles=[];searches=[]
         samples.append(uv);angles.append(angle)
         if result.get('kind')=='search':searches.append(float(result['search_mm']))

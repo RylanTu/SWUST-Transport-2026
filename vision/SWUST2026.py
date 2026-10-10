@@ -2825,9 +2825,9 @@ def run_station_center(precision="coarse", archive=False):
 
         # Several concentric edges can move the Hough centre by a few pixels.
         # Confirm the same physical ring across frames and use its median.
+        # XY confirmation remains; visual line angle does not gate IMU alignment.
         if center_samples and (
-                np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)
-                or (line_samples and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
+                np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)):
             center_samples = []
             line_samples = []
             search_samples = []

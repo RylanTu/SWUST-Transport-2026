@@ -27,7 +27,6 @@
 #include "placement_config.h"
 #include "station_fine_geometry.h"
 #include "station_one_pass.h"
-#include "station_parallel_control.h"
 /* 1=run map only, stop at each node for web X/Y trim and explicit E continue. */
 /* NAV_POINT_CALIBRATION_MODE is configured in start_projection_config.h. */
 
@@ -930,9 +929,6 @@ static float nav_trim_x = 0, nav_trim_y = 0;
 #define STATION_FINE_RETRY_MAX 6
 #define STATION_PAIR_SEARCH_MAX 3
 #define STATION_PAIR_SEARCH_STEP_MM 80.0f
-#define STATION_LINE_TOLERANCE_DEG 0.5f
-#define STATION_LINE_STEP_DEG 2.5f
-#define STATION_LINE_TOTAL_DEG 12.0f
 static float station_heading_error(float measured);
 static uint8_t station_heading_ready(void);
 static uint8_t station_heading_ready_limit(float tolerance);
@@ -1152,22 +1148,6 @@ static float station_step(float error, float limit)
     return error;
 }
 
-static uint8_t station_line_angle(float *angle)
-{
-    uint8_t i;
-    unsigned int tenths = 0;
-    /* Coarse packet: UUUUVVVV2A+dddd. The angle is in tenths of degrees. */
-    if (!vision_position_valid() || Serial_RxPacket[8] != '2' ||
-        Serial_RxPacket[9] != 'A' ||
-        (Serial_RxPacket[10] != '+' && Serial_RxPacket[10] != '-')) return 0;
-    for (i = 11; i < 15; ++i)
-    {
-        if (Serial_RxPacket[i] < '0' || Serial_RxPacket[i] > '9') return 0;
-        tenths = tenths * 10U + (unsigned int)(Serial_RxPacket[i] - '0');
-    }
-    *angle = (Serial_RxPacket[10] == '-' ? -1.0f : 1.0f) * tenths / 10.0f;
-    return 1;
-}
 
 static uint8_t nav_camera_adjust(float x, float y, int speed);
 
@@ -1187,15 +1167,12 @@ static uint8_t station_search_distance(float *distance,uint8_t *vertical)
     return fabsf(*distance)>0;
 }
 
-static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready,uint8_t align_parallel)
+static uint8_t station_acquire_position(uint8_t coarse_command,uint8_t *position_ready)
 {
     uint8_t round, searches[2] = {0,0}, retreated = 0;
-    float last_angle = 0.0f, last_turn = 0.0f, slope = 1.0f, total = 0.0f;
-    StationParallelControl parallel={0};
     *position_ready=0;
     for (round = 0; round < 10; ++round)
     {
-        float angle, turn;
         if (!station_heading_ready()) return 0;
         if (station_heading_corrections != station_prefetched_corrections)
             station_prefetched_command = 0;
@@ -1205,7 +1182,6 @@ static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready
                 retreated=1;
                 hmi_show_vision_state("NO RING RETREAT");
                 if(!nav_camera_adjust(0,-NAV_STATION_NO_RING_RETREAT_MM,NAV_COARSE_ALIGN_SPEED)) return 0;
-                last_turn=0;parallel.valid=0;
                 continue; /* Fresh observation after movement, never stale alignment. */
             }
             hmi_show_vision_state("LINE NOT FOUND"); return 0;
@@ -1223,44 +1199,14 @@ static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready
             hmi_show_vision_state(vertical ? "SEARCH VERTICAL":
                                   (search>0 ? "SEARCH RIGHT":"SEARCH LEFT"));
             if(!nav_camera_adjust(vertical?0:search,vertical?search:0,NAV_COARSE_ALIGN_SPEED)) return 0;
-            last_turn=0;parallel.valid=0;
             continue; /* Re-detect three rings before line/coarse alignment. */
         }
         if (Serial_RxPacket[9] != 'A')
         { hmi_show_vision_state("LINE VIS VERSION"); return 0; }
-        if (!station_line_angle(&angle)) { hmi_show_vision_state("LINE DATA ERR"); return 0; }
-        /* First acquire a valid three-ring centre and translate. Yaw is
-         * corrected only after coarse positioning, not before it. */
-        if (!align_parallel) { *position_ready=1; return 1; }
-        if (fabsf(angle) > 15.0f)
-        {
-            snprintf(tjcstr, sizeof(tjcstr), "LINE %.1f TOO FAR", angle);
-            hmi_show_vision_state(tjcstr);
-            return 0;
-        }
-        if (last_turn != 0.0f)
-        {
-            float response = (angle - last_angle) / last_turn;
-            if (fabsf(response) >= 0.15f && fabsf(response) <= 4.0f)
-                slope = response;
-            else { hmi_show_vision_state("LINE NO RESPONSE"); return 0; }
-        }
-        if (fabsf(angle) <= STATION_LINE_TOLERANCE_DEG)
-        {
-            /* Each reply already validates two fresh frames and line stability. */
-            *position_ready=1;
-            return 1;
-        }
-
-        turn = station_step(-station_parallel_error(&parallel,angle,pwm_millis()) / slope,
-                            round == 0 ? 1.0f : STATION_LINE_STEP_DEG);
-        if (total + fabsf(turn) > STATION_LINE_TOTAL_DEG)
-        { hmi_show_vision_state("LINE LIMIT"); return 0; }
-        last_angle = angle;
-        last_turn = turn;
-        total += fabsf(turn);
-        /* Alignment failures return to the bounded full-round retry policy. */
-        if(!nav_turn_checked(nav_heading_target + turn)) return 0;
+        /* Three-ring geometry supplies XY only. Keep the nominal IMU
+         * heading even when the camera is installed at an angle. */
+        *position_ready=1;
+        return 1;
     }
     hmi_show_vision_state("LINE NOT READY");
     return 0;
@@ -1915,7 +1861,7 @@ static uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
     uint8_t fine_retry = 0,coarse_ready=0;
     float coarse_heading, coarse_camera_x, coarse_camera_y;
     uint8_t coarse_corrections;
-    if (!station_align_line(coarse_command,&coarse_ready,0)) return 0;
+    if (!station_acquire_position(coarse_command,&coarse_ready)) return 0;
     /* The Jetson validates two consecutive ring centres per response. */
     if (!coarse_ready && !wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
     if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("COARSE FAIL"); return 0; }
@@ -1932,26 +1878,16 @@ static uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
     coarse_heading=nav_heading_target;
     coarse_camera_x=nav_camera_x; coarse_camera_y=nav_camera_y;
     coarse_corrections=station_heading_corrections;
-    if (!station_align_line(coarse_command,&coarse_ready,1)) return 0;
-
-    /* Fine packets now contain both native centre and same-frame line angle.
-     * Every nonzero movement requires a fresh joint observation. */
+    /* Fine positioning uses a fresh native centre after coarse movement.
+     * Visual line angles never change the IMU heading target. */
     gain_x=gain_y=STATION_INITIAL_MOTION_GAIN;
     while(1) {
-        float angle;
         uint8_t corrections;
         if(!wait_serial_message(fine_command,SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) return 0;
         if(Serial_RxPacket[8]=='4') {hmi_show_vision_state("FINE CHECK FAIL");return 0;}
-        if(!station_line_angle(&angle)) {hmi_show_vision_state("FINE VIS VERSION");return 0;}
         hmi_show_vision_point("F");
         transfer_position_sehuan(0x02,0x02);
         fine_x=station_fine_x_mm(x_origin); fine_y=station_fine_y_mm(y_origin);
-        if(fabsf(angle)>STATION_LINE_TOLERANCE_DEG) {
-            if(fine_retry>=STATION_FINE_RETRY_MAX) return 0;
-            if(!station_align_line(coarse_command,&coarse_ready,1)) return 0;
-            ++fine_retry;gain_x=gain_y=STATION_INITIAL_MOTION_GAIN;
-            continue; /* Rotation invalidates the preceding fine centre. */
-        }
         if(fabsf(fine_x)<=STATION_FINE_TOLERANCE_MM &&
            fabsf(fine_y)<=STATION_FINE_TOLERANCE_MM) {
             corrections=station_heading_corrections;

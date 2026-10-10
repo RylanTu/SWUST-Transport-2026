@@ -7,6 +7,22 @@ import placement_calibration as placement
 
 
 class PlacementExportTests(unittest.TestCase):
+    def test_legacy_ground_slots_migrate_once_without_changing_tray(self):
+        legacy=placement.defaults()
+        legacy.pop('slot_numbering')
+        for group in placement.GROUPS:
+            legacy[group].reverse()
+        legacy['rough_flat'][0]['push_mm']=109.2
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'placement.json'
+            path.write_text(json.dumps(legacy),encoding='utf-8')
+            migrated=placement.PlacementCalibration(path).snapshot()
+            self.assertEqual(migrated['tray'],legacy['tray'])
+            self.assertEqual(migrated['rough_flat'][2]['push_mm'],109.2)
+            self.assertEqual(migrated['rough_flat'][0]['yaw_actual_deg'],229)
+            self.assertEqual(placement.PlacementCalibration(path).snapshot(),migrated)
+            self.assertEqual(json.loads(path.with_suffix('.before-slot-swap.json').read_text()),legacy)
+
     def test_current_defaults_and_clearance_macros_compile(self):
         data=placement.defaults()
         self.assertEqual(data['tray']['pickup_lift_mm'],33)

@@ -58,6 +58,17 @@ class AlignmentTests(unittest.TestCase):
         self.assertFalse(result['fine'])
         self.assertEqual(p.sent,[align.make_frame('P','031602382A-0020')])
 
+    def test_stable_xy_does_not_wait_for_visual_angle_stability(self):
+        p=Port()
+        def frames(previous):
+            return np.zeros((480,640,3),np.uint8),previous+1,time.monotonic()+1
+        rows=[dict(u=340,v=140,line_angle_deg=angle) for angle in (-3,3)]
+        with patch.object(align,'find_station_center',side_effect=rows) as detect:
+            result=align.respond_station(p,'7',frames,None,(340,140),Event())
+        self.assertEqual(detect.call_count,2)
+        self.assertEqual((result['u'],result['v']),(340,140))
+        self.assertEqual(len(p.sent),1)
+
     def test_search_preserves_axis_and_requires_two_same_axis_frames(self):
         p=Port()
         def frames(previous):return np.zeros((480,640,3),np.uint8),previous+1,time.monotonic()+1

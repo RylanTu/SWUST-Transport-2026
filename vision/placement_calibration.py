@@ -7,16 +7,18 @@ from height_grasp import PUSH_MAX_MM
 
 GROUPS = ('rough_flat', 'rough_pickup', 'temp_flat', 'temp_stack')
 BLOCK_STACK_HEIGHT_MM = 60  # Measured block height; lift coordinates increase downward.
+# Ground slot numbers, independent of the three tray pockets.
+SLOT_NUMBERING = 'ground-1-at-229'
 _CURRENT = {
-    'rough_flat': ((111.5, 125, 134.0), (47, 125, 182.0), (113.5, 125, 229.0)),
-    'rough_pickup': ((111.5, 125, 134.0), (47, 125, 182.0), (113.5, 125, 229.0)),
-    'temp_flat': ((111.5, 125, 134.0), (47, 125, 182.0), (113.5, 125, 229.0)),
-    'temp_stack': ((111.5, 65, 134.0), (47, 65, 182.0), (113.5, 65, 229.0)),
+    'rough_flat': ((113.5, 125, 229.0), (47, 125, 182.0), (111.5, 125, 134.0)),
+    'rough_pickup': ((113.5, 125, 229.0), (47, 125, 182.0), (111.5, 125, 134.0)),
+    'temp_flat': ((113.5, 125, 229.0), (47, 125, 182.0), (111.5, 125, 134.0)),
+    'temp_stack': ((113.5, 65, 229.0), (47, 65, 182.0), (111.5, 65, 134.0)),
 }
 
 
 def defaults():
-    result = {'version': 1, 'tray': {
+    result = {'version': 1, 'slot_numbering': SLOT_NUMBERING, 'tray': {
         'push_mm': 1.0, 'yaw_actual_deg': 52.9,
         'pickup_lift_mm': 33, 'dropoff_lift_mm': 25, 'confirmed': True}}
     for group in GROUPS:
@@ -56,7 +58,10 @@ def validate(data):
         raise ValueError('转盘放置升降须为0～135mm整数')
     checked_tray.update(pickup_lift_mm=checked_tray.pop('lift_mm'),
                          dropoff_lift_mm=dropoff)
-    result = {'version': 1, 'tray': checked_tray}
+    numbering = data.get('slot_numbering')
+    if numbering not in (None, SLOT_NUMBERING):
+        raise ValueError('放置槽位编号版本无效')
+    result = {'version': 1, 'slot_numbering': SLOT_NUMBERING, 'tray': checked_tray}
     for group in GROUPS:
         rows = data.get(group)
         if not isinstance(rows, list) or len(rows) != 3:
@@ -64,6 +69,8 @@ def validate(data):
         result[group] = [pose(row.get('push_mm'), row.get('lift_mm'),
                               row.get('yaw_actual_deg'), row.get('confirmed'))
                          for row in rows]
+        if numbering is None:
+            result[group][0], result[group][2] = result[group][2], result[group][0]
     return result
 
 
@@ -72,7 +79,14 @@ class PlacementCalibration:
         self.path = Path(path)
         self.data = defaults()
         if self.path.exists():
-            self.data = validate(json.loads(self.path.read_text(encoding='utf-8')))
+            original = self.path.read_text(encoding='utf-8')
+            loaded = json.loads(original)
+            self.data = validate(loaded)
+            if 'slot_numbering' not in loaded:
+                backup = self.path.with_suffix('.before-slot-swap.json')
+                if not backup.exists():
+                    backup.write_text(original, encoding='utf-8')
+                self.save()  # Mark the migration so later loads never swap again.
 
     def snapshot(self):
         return copy.deepcopy(self.data)
