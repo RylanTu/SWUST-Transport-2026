@@ -1,0 +1,26 @@
+{
+  "platform": "Jetson; saved real images; formal service unchanged; excludes live capture",
+  "samples": [
+    {
+      "sample": "093042",
+      "shared_median_ms": 341.4395309999918,
+      "locked_median_ms": 32.33273399996506,
+      "three_separate_searches_median_ms": 740.9379165000018
+    },
+    {
+      "sample": "093020",
+      "shared_median_ms": 377.9738539999471,
+      "locked_median_ms": 40.208905999975286,
+      "three_separate_searches_median_ms": 808.2588539999733
+    },
+    {
+      "sample": "092926",
+      "shared_median_ms": 328.8217969999323,
+      "locked_median_ms": 39.4165369999655,
+      "three_separate_searches_median_ms": 705.108229499956
+    }
+  ],
+  "shared_median_ms": 340.25940099991203,
+  "locked_median_ms": 38.90692700008458,
+  "three_separate_searches_median_ms": 730.8936975000506
+}
