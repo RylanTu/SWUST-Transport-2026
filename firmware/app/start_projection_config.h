@@ -1,5 +1,6 @@
 #ifndef START_PROJECTION_CONFIG_H
 #define START_PROJECTION_CONFIG_H
+#include "navigation_ratio_test.h"
 /* Existing test modes; keep their original defaults. */
 #define BASIC_MOTION_ONLY 0
 #define IMU_CALIBRATION_MODE 0
@@ -7,6 +8,22 @@
 #define RAW_GRAB_DEBUG_MODE 0
 #define NAV_POINT_CALIBRATION_MODE 0
 #define WHEEL_CALIBRATION_MODE 0
+
+/* Ratio test runs the competition route, even if a parked test was saved. */
+#if NAV_RATIO_TEST_MODE
+#undef BASIC_MOTION_ONLY
+#define BASIC_MOTION_ONLY 0
+#undef IMU_CALIBRATION_MODE
+#define IMU_CALIBRATION_MODE 0
+#undef VISION_MECHANICAL_CALIBRATION_MODE
+#define VISION_MECHANICAL_CALIBRATION_MODE 0
+#undef RAW_GRAB_DEBUG_MODE
+#define RAW_GRAB_DEBUG_MODE 0
+#undef NAV_POINT_CALIBRATION_MODE
+#define NAV_POINT_CALIBRATION_MODE 0
+#undef WHEEL_CALIBRATION_MODE
+#define WHEEL_CALIBRATION_MODE 0
+#endif
 
 /* 1: compact power-on pose; 0: original power-on pose. */
 #define START_PROJECTION_POSE_ENABLED 1

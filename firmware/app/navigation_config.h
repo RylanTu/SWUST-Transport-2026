@@ -1,9 +1,14 @@
 #ifndef NAVIGATION_CONFIG_H
 #define NAVIGATION_CONFIG_H
 #include "../drivers/motor/car_xy_scale.h"
+#include "navigation_ratio_test.h"
 /* Standalone chassis distance test. 0: competition; 1: manual test.
  * Each move waits for the screen Start button handshake.
  * Direction: 0=all four, 1=forward, 2=backward, 3=left, 4=right. */
+#if NAV_RATIO_TEST_MODE
+#undef NAV_DISTANCE_TEST_MODE
+#define NAV_DISTANCE_TEST_MODE 0
+#endif
 #ifndef NAV_DISTANCE_TEST_MODE
 #define NAV_DISTANCE_TEST_MODE 0
 #endif
@@ -20,7 +25,7 @@
  * departing; graph connectivity and obstacle-mask numbering stay unchanged. */
 /* Shift the whole temp-side road inward, for both travel directions.
  * Shared column geometry avoids adding a second departure retreat. */
-#define NAV_TEMP_ROAD_INSET_MM 45
+#define NAV_TEMP_ROAD_INSET_MM 30
 #define NAV_GRID_X0 (275 + NAV_TEMP_ROAD_INSET_MM)
 #define NAV_GRID_X1 1200
 #define NAV_GRID_X2 2125
@@ -150,6 +155,16 @@
  * Position target = baseline pulses/mm * distance_mm * axis scale / 2.500.
  * Each axis ratio is applied once; there is no separate multiplier. */
 #define NAV_DISTANCE_SCALE_REFERENCE 2.500f
+#if NAV_RATIO_TEST_MODE
+#undef NAV_FORWARD_DISTANCE_SCALE
+#undef NAV_LATERAL_DISTANCE_SCALE
+/* Fixed reference keeps the timed RPM/mm unit conversion unchanged.
+ * It is not an empirical multiplier: test pulse targets use CAR_X/Y directly. */
+#define NAV_FORWARD_DISTANCE_SCALE NAV_DISTANCE_SCALE_REFERENCE
+#define NAV_LATERAL_DISTANCE_SCALE NAV_DISTANCE_SCALE_REFERENCE
+#define NAV_POSITION_FORWARD_PULSES_PER_MM CAR_Y_PULSES_PER_MM
+#define NAV_POSITION_LATERAL_PULSES_PER_MM CAR_X_PULSES_PER_MM
+#else
 #ifndef NAV_FORWARD_DISTANCE_SCALE
 #define NAV_FORWARD_DISTANCE_SCALE 2.500f
 #endif
@@ -160,6 +175,7 @@
     (CAR_Y_PULSES_PER_MM * NAV_FORWARD_DISTANCE_SCALE / NAV_DISTANCE_SCALE_REFERENCE)
 #define NAV_POSITION_LATERAL_PULSES_PER_MM \
     (CAR_X_PULSES_PER_MM * NAV_LATERAL_DISTANCE_SCALE / NAV_DISTANCE_SCALE_REFERENCE)
+#endif
 #define NAV_QR_SPEED 130
 /* Along-route scan window: normal cruise before entering, no QR stop.
  * Ramps anticipate entry so the speed is already capped at the boundary. */
@@ -216,18 +232,27 @@
 #if NAV_RAW_ROUTE_COMP_ENABLED != 0 && NAV_RAW_ROUTE_COMP_ENABLED != 1
 #error Invalid NAV_RAW_ROUTE_COMP_ENABLED
 #endif
-#define NAV_RAW_APPROACH_EXTRA_MM 0.0f
+/* Independent raw-arrival left/right switch, also effective in ratio mode.
+ * 0 removes start1/start2/return lateral corrections only.
+ * Road inset, parking, corner and forward/backward settings stay unchanged. */
+#ifndef NAV_RAW_LATERAL_COMP_ENABLED
+#define NAV_RAW_LATERAL_COMP_ENABLED 1
+#endif
+#if NAV_RAW_LATERAL_COMP_ENABLED != 0 && NAV_RAW_LATERAL_COMP_ENABLED != 1
+#error Invalid NAV_RAW_LATERAL_COMP_ENABLED
+#endif
+#define NAV_RAW_APPROACH_EXTRA_MM NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f)
 /* First raw visit: +30 toward raw. Prefer N5 -> N2; detours use
  * their final longitudinal edge. Direction is fixed by the map, never X. */
-#define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM 30.0f
+#define NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM NAV_RAW_LONGITUDINAL_COMPENSATION(30.0f)
 /* Start zone 2, first raw visit only: left, integrated into the road path. */
 /* Start1 first raw arrival: left60 when viewed from start2 toward raw. */
-#define NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM (-60.0f)
-#define NAV_FIRST_RAW_LATERAL_EXTRA_MM (-80.0f)
+#define NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM (-80.0f)
+#define NAV_FIRST_RAW_LATERAL_EXTRA_MM (-90.0f)
 /* Return from temp to raw: positive shortens, negative extends the last
  * longitudinal segment. Lateral travel and
  * the initial raw visit stay unchanged. 0 disables this correction. */
-#define NAV_TEMP_TO_RAW_SHORTEN_MM 30.0f
+#define NAV_TEMP_TO_RAW_SHORTEN_MM NAV_RAW_LONGITUDINAL_COMPENSATION(30.0f)
 /* Temp -> raw only: right in the start-zone-2-to-raw view, integrated in road X. */
-#define NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM 80.0f
+#define NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM 90.0f
 #endif

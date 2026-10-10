@@ -312,9 +312,24 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
         scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
-        from material_circle_fast import black_top_is_valid
+        from material_circle_fast import black_top_is_valid, black_weak_top_is_valid
         black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
-        if black_valid: scores['5']=max(scores.get('5',0),.9)
+        if (allow_black and not black_valid and expected_radius and
+                abs(float(r)-expected_radius)<=expected_radius*.2):
+            black_valid=black_weak_top_is_valid(hsv,float(u),float(v),float(r),support,
+                                              circles[0],edge_channels)
+        if black_valid:
+            scores['5']=max(scores.get('5',0),.9)
+            # Hue on a dark, weakly saturated black face can fall inside red
+            # or blue bands. After strong circle/black validation, count only
+            # saturated pixels as competing colour evidence on that face.
+            neutral_dark = (local_hsv[:,:,1] <= 80) & (local_hsv[:,:,2] <= 65)
+            if np.mean(neutral_dark[face > 0]) >= .85:
+                for item in scores:
+                    if item != '5':
+                        competing = local_masks[item].copy()
+                        competing[neutral_dark] = 0
+                        scores[item] = cv2.countNonZero(cv2.bitwise_and(competing,face))/float(area)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
         # V only supplements colours with weak grayscale/reflective edges.
@@ -330,8 +345,9 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
         cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
-        # Compare brightness only with a mostly red surrounding ring. A white
-        # processing board can be brighter than a valid dark-red top.
+        # Compare a red face with its surroundings only when that ring is also
+        # mostly red. A white calibration board can be brighter than a valid
+        # dark-red top, so comparing against the whole ring rejects real tops.
         if code=='1':
             ring=np.zeros(face.shape,np.uint8)
             cv2.circle(ring,local_center,round(float(r)*1.16),255,-1)
@@ -366,6 +382,16 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     from material_circle_fast import refine_centers, occluded_top_circles
     rows=refine_centers(frame, rows)
     rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    if allow_black and not any(row['color']=='5' for row in rows):
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        if target_color is None or '5' in allowed:
+            from material_circle_fast import recover_black_top
+            recovered=recover_black_top(frame,hsv,expected_radius,circles[0],edge_channels)
+            # Preserve the normal rule: an already validated coloured cap
+            # must not also become a black target in the recovery pass.
+            rows.extend(row for row in recovered if not any(
+                other['color']!='5' and (row['u']-other['u'])**2+(row['v']-other['v'])**2
+                < (row['r']+other['r'])**2 for other in rows))
     return sorted(rows,key=lambda row:row['v'])
 
 
@@ -1130,6 +1156,7 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
         allowed_colors=tuple(str(c) for c in allowed_colors)
         color=allowed_colors[0]
     tracked_colour=None
+    search_state={}  # No search policy is carried into the next grasp request.
     target_height=resolve_height_grasp(config,color,height_mm)
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
@@ -1160,7 +1187,7 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
         tick=time.monotonic()
         if allowed_colors:
             rows=pending_circles(frame,allowed_colors,material_top_circles,color_mask,
-                                 expected_radius,previous,tracked_colour,missed)
+                                 expected_radius,previous,tracked_colour,missed,search_state)
             viable=[]
             for candidate in rows:
                 candidate_colour=str(candidate['color'])

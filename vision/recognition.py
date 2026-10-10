@@ -287,9 +287,24 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
         scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
-        from material_circle_fast import black_top_is_valid
+        from material_circle_fast import black_top_is_valid, black_weak_top_is_valid
         black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
-        if black_valid: scores['5']=max(scores.get('5',0),.9)
+        if (allow_black and not black_valid and expected_radius and
+                abs(float(r)-expected_radius)<=expected_radius*.2):
+            black_valid=black_weak_top_is_valid(hsv,float(u),float(v),float(r),support,
+                                              circles[0],edge_channels)
+        if black_valid:
+            scores['5']=max(scores.get('5',0),.9)
+            # Hue on a dark, weakly saturated black face can fall inside red
+            # or blue bands. After strong circle/black validation, count only
+            # saturated pixels as competing colour evidence on that face.
+            neutral_dark = (local_hsv[:,:,1] <= 80) & (local_hsv[:,:,2] <= 65)
+            if np.mean(neutral_dark[face > 0]) >= .85:
+                for item in scores:
+                    if item != '5':
+                        competing = local_masks[item].copy()
+                        competing[neutral_dark] = 0
+                        scores[item] = cv2.countNonZero(cv2.bitwise_and(competing,face))/float(area)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
         # V only supplements colours with weak grayscale/reflective edges.
@@ -342,6 +357,16 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     from material_circle_fast import refine_centers, occluded_top_circles
     rows=refine_centers(frame, rows)
     rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    if allow_black and not any(row['color']=='5' for row in rows):
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        if target_color is None or '5' in allowed:
+            from material_circle_fast import recover_black_top
+            recovered=recover_black_top(frame,hsv,expected_radius,circles[0],edge_channels)
+            # Preserve the normal rule: an already validated coloured cap
+            # must not also become a black target in the recovery pass.
+            rows.extend(row for row in recovered if not any(
+                other['color']!='5' and (row['u']-other['u'])**2+(row['v']-other['v'])**2
+                < (row['r']+other['r'])**2 for other in rows))
     return sorted(rows,key=lambda row:row['v'])
 
 

@@ -309,6 +309,119 @@ def target_circles(frame, color, detector, mask_fn, expected_radius=None,
     return rows
 
 
+def recover_black_top(frame, hsv, expected_radius, circles, edge_channels):
+    """Recover a faint cap only inside a verified larger black body.
+
+    Blue and green channels must independently locate the same full circle.
+    This runs only after normal black detection fails; a shadow alone supplies
+    neither the verified enclosing body nor two agreeing cap measurements.
+    """
+    if not expected_radius:
+        return []
+    theta=np.arange(72)*2*np.pi/72
+    bodies=[]
+    output=[]
+    for bu,bv,br,source in circles:
+        if not 1.2*expected_radius<=br<=1.6*expected_radius:
+            continue
+        xs=np.round(bu+br*np.cos(theta)).astype(int)
+        ys=np.round(bv+br*np.sin(theta)).astype(int)
+        if np.any((xs<0)|(xs>=hsv.shape[1])|(ys<0)|(ys>=hsv.shape[0])):
+            continue
+        support=float(np.mean(edge_channels[int(source)][ys,xs]<2.5))
+        if support<.9 or not black_top_is_valid(hsv,float(bu),float(bv),float(br),support):
+            continue
+        if any(np.hypot(bu-u,bv-v)<5 for u,v in bodies):
+            continue
+        bodies.append((bu,bv))
+        left,top=max(0,int(bu-br)-3),max(0,int(bv-br)-3)
+        right,bottom=min(frame.shape[1],int(bu+br)+4),min(frame.shape[0],int(bv+br)+4)
+        measured=[]
+        for channel in (0,1):
+            plane=cv2.GaussianBlur(frame[top:bottom,left:right,channel],(5,5),1)
+            seeds=cv2.HoughCircles(plane,cv2.HOUGH_GRADIENT,1,8,param1=12,param2=15,
+                                  minRadius=int(np.ceil(expected_radius*.9)),
+                                  maxRadius=int(np.floor(expected_radius*1.1)))
+            edges=cv2.distanceTransform(255-cv2.Canny(plane,5,15),cv2.DIST_L2,3)
+            candidates=[]
+            for u,v,r in ([] if seeds is None else seeds[0]):
+                if np.hypot(u+left-bu,v+top-bv)>br-r+2:
+                    continue
+                xs=np.round(u+r*np.cos(theta)).astype(int)
+                ys=np.round(v+r*np.sin(theta)).astype(int)
+                if np.any((xs<0)|(xs>=plane.shape[1])|(ys<0)|(ys>=plane.shape[0])):
+                    continue
+                edge_support=float(np.mean(edges[ys,xs]<2.5))
+                if edge_support>=.85:
+                    candidates.append((float(u+left),float(v+top),float(r),edge_support))
+            measured.append(candidates)
+        for u,v,r,support in measured[0]:
+            for gu,gv,gr,gs in measured[1]:
+                if np.hypot(u-gu,v-gv)>2.5 or abs(r-gr)>2:
+                    continue
+                cu,cv=(u+gu)/2,(v+gv)/2
+                radius=(r+gr)/2
+                yy,xx=np.ogrid[top:bottom,left:right]
+                face=(xx-cu)**2+(yy-cv)**2<(.72*radius)**2
+                pixels=hsv[top:bottom,left:right][face]
+                if (len(pixels)<40 or not 25<=np.median(pixels[:,2])<=65 or
+                        np.median(pixels[:,1])>60 or
+                        np.percentile(pixels[:,2],80)-np.percentile(pixels[:,2],10)>12 or
+                        np.mean(pixels[:,2]<=65)<.95 or
+                        np.percentile(pixels[:,1],90)>110):
+                    continue
+                quality=min(support,gs)-2*abs(radius-expected_radius)/expected_radius
+                output.append(dict(u=cu,v=cv,r=radius,color='5',coverage=.9,
+                                   support=min(support,gs),quality=quality,
+                                   black_geometry=True,black_channel_recovery=True))
+    return sorted(output,key=lambda row:row['quality'],reverse=True)[:1]
+
+
+def black_weak_top_is_valid(hsv, u, v, radius, support, circles, edge_channels):
+    """Recover a dim top only when a larger, validated dark body surrounds it.
+
+    Reuse Hough seeds from this image. The body is supporting evidence only;
+    its centre is never returned as the grasp coordinate.
+    """
+    if support < .72:
+        return False
+    span=int(np.ceil(.72*radius))+1
+    left,top=max(0,int(u)-span),max(0,int(v)-span)
+    right,bottom=min(hsv.shape[1],int(u)+span+1),min(hsv.shape[0],int(v)+span+1)
+    yy,xx=np.ogrid[top:bottom,left:right]
+    pixels=hsv[top:bottom,left:right][(xx-u)**2+(yy-v)**2 < (.72*radius)**2]
+    if (len(pixels)<40 or not 25<=np.median(pixels[:,2])<=65 or
+            np.median(pixels[:,1])>60 or
+            np.percentile(pixels[:,2],80)-np.percentile(pixels[:,2],10)>12 or
+            np.mean((pixels[:,1]<=80)&(pixels[:,2]<=65))<.85):
+        return False
+    theta=np.arange(72)*2*np.pi/72
+    levels=[]
+    for scale in (.72,1.16):
+        x=u+radius*scale*np.cos(theta);y=v+radius*scale*np.sin(theta)
+        if np.any((x<0)|(x>=hsv.shape[1]-1)|(y<0)|(y>=hsv.shape[0]-1)):
+            return False
+        levels.append(cv2.remap(hsv[:,:,2],x[None,:].astype(np.float32),
+            y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
+    contrast=levels[0]-levels[1]
+    if (np.mean(contrast>=8)<.30 or np.mean(contrast<=-8)<.30 or
+            np.mean(np.abs(contrast)>=8)<.78):
+        return False
+    for bu,bv,br,source in circles:
+        if not 1.2*radius<=br<=1.6*radius:
+            continue
+        if np.hypot(bu-u,bv-v)>br-radius+.15*radius:
+            continue
+        xs=np.round(bu+br*np.cos(theta)).astype(int)
+        ys=np.round(bv+br*np.sin(theta)).astype(int)
+        if np.any((xs<0)|(xs>=hsv.shape[1])|(ys<0)|(ys>=hsv.shape[0])):
+            continue
+        body_support=float(np.mean(edge_channels[int(source)][ys,xs]<2.5))
+        if body_support>=.9 and black_top_is_valid(hsv,float(bu),float(bv),float(br),body_support):
+            return True
+    return False
+
+
 def black_top_is_valid(hsv, u, v, radius, support):
     """A neutral, uniform disc with a circular brightness boundary.
 
@@ -351,6 +464,16 @@ def black_top_is_valid(hsv, u, v, radius, support):
                 np.median(pixels[:,1])<=40 and
                 (brightness<=70 or np.mean(contrast>=8)>=.45) and
                 np.mean(np.abs(contrast)>=8)>=.78)
+    # A uniform dark cap can face bright floor on one side and its darker
+    # cylinder body on the other. Require strong full-circle support, a
+    # neutral face and both edge polarities, rather than treating it as a
+    # single shadow boundary. Leave brighter/textured-cap checks unchanged.
+    if (support >= .85 and 25 <= np.median(pixels[:,2]) <= 65
+            and np.median(pixels[:,1]) <= 60 and spread <= 12
+            and np.mean(contrast >= 8) >= .45
+            and np.mean(contrast <= -8) >= .15
+            and np.mean(np.abs(contrast) >= 8) >= .72):
+        return True
     if np.median(pixels[:,2]) > 65:
         return np.mean(contrast>=8)>=.72
     return np.mean(contrast<=-8)>=.72

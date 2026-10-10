@@ -41,6 +41,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as d:
  c=Path(d)/'park.c';exe=Path(d)/'park.exe';c.write_text(harness+s[a:b]+suite)
- subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(ROOT/'firmware/app'),str(c),'-lm','-o',str(exe)],check=True)
+ subprocess.run(['gcc','-DNAV_RATIO_TEST_MODE=0','-std=c99','-Wall','-Wextra','-Werror','-I',str(ROOT/'firmware/app'),str(c),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 print('Parking: both zones and reverse states add body-forward 20, body-left 10 in one entry move')

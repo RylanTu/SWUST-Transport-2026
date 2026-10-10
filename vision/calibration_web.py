@@ -63,7 +63,9 @@ def material_candidates(frame, config=None):
     """Show the same complete top caps that formal raw-area grasp can select."""
     rows=[row for row in material_top_circles(frame,None,hough_param2=15)
           if row['color']!='2' or abs(row['r']-36)<=36*.2]
-    rows.extend(row for row in material_top_circles(frame,None,allow_black=True,
+    # Black uses the same measured cap size as formal grasping. An unrestricted
+    # radius can display the larger body/shadow while the real cap is missing.
+    rows.extend(row for row in material_top_circles(frame,36,allow_black=True,
                                                     hough_param2=15)
                 if row['color']=='5')
     present={row['color'] for row in rows}

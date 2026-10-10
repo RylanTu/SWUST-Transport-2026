@@ -89,5 +89,5 @@ int main(void) {
 with tempfile.TemporaryDirectory() as d:
  c=Path(d)/'obstacles.c';exe=Path(d)/'obstacles.exe'
  c.write_text(harness+graph+after_graph+helpers+function('nav_raw_lateral_extra')+join+suite,encoding='utf-8')
- subprocess.run(['gcc','-std=c99','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(c),'-lm','-o',str(exe)],check=True)
+ subprocess.run(['gcc','-DNAV_RATIO_TEST_MODE=0','-std=c99','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(c),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

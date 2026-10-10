@@ -26,7 +26,7 @@ class ColorFirstTests(unittest.TestCase):
 
     def test_locked_candidate_uses_local_search_then_recovers_full_view(self):
         detector=Mock(return_value=[])
-        with patch('raw_color_first.target_circles',return_value=[]) as local:
+        with patch('raw_color_first.target_circles',return_value=[dict(color='3')]) as local:
             pending_circles(None,('1','3'),detector,None,36,(200,200),'3',0)
             local.assert_called_once()
             detector.assert_not_called()
@@ -48,13 +48,52 @@ class ColorFirstTests(unittest.TestCase):
             self.assertEqual(local.call_count,1)
             pending_circles(None,('1','3'),detector,None,36,(200,200),'3',2)
             self.assertEqual(local.call_count,1)
+            self.assertEqual(detector.call_count,2)
+            self.assertNotIn('fast_search',detector.call_args[1])
+
+    def test_local_miss_recovers_in_same_frame_and_old_colour_lock_is_ignored(self):
+        row=dict(color='5',u=376,v=254,r=36)
+        detector=Mock(return_value=[row])
+        with patch('raw_color_first.target_circles',return_value=[]) as local:
+            self.assertEqual(pending_circles(None,('5',),detector,None,36,(376,254),'5',0),[row])
+            self.assertEqual(local.call_count,1)
             detector.assert_called_once()
             self.assertNotIn('fast_search',detector.call_args[1])
+            self.assertEqual(pending_circles(None,('5',),detector,None,36,(376,254),'3',0),[row])
+            self.assertEqual(local.call_count,1)
 
     def test_no_valid_fast_candidate_uses_broad_recovery_on_next_frame(self):
         detector=Mock(return_value=[dict(color='1',u=200,v=200,r=36)])
         pending_circles(None,('1',),detector,None,36,None,None,1)
         self.assertNotIn('fast_search',detector.call_args[1])
+
+    def test_recovered_colour_skips_failed_crop_until_confirmation(self):
+        black=dict(color='5',u=376,v=254,r=36)
+        detector=Mock(return_value=[black])
+        state={}
+        with patch('raw_color_first.target_circles',return_value=[]) as local:
+            for _ in range(3):
+                self.assertEqual(pending_circles(None,('5',),detector,None,36,
+                                                (376,254),'5',0,state),[black])
+            self.assertEqual(local.call_count,1)
+            self.assertEqual(detector.call_count,3)
+            pending_circles(None,('3',),detector,None,36,(376,254),'3',0,state)
+            self.assertEqual(local.call_count,2)
+            pending_circles(None,('5',),detector,None,36,None,None,2,state)
+            self.assertEqual(state,{})
+            pending_circles(None,('3',),detector,None,36,(376,254),'3',0,state)
+            self.assertEqual(local.call_count,3)
+
+    def test_initial_broad_search_keeps_fast_tracking_when_crop_works(self):
+        black=dict(color='5',u=376,v=254,r=36)
+        detector=Mock(side_effect=[[],[black]])
+        state={}
+        with patch('raw_color_first.target_circles',return_value=[black]) as local:
+            pending_circles(None,('3','5'),detector,None,36,None,None,0,state)
+            self.assertEqual(pending_circles(None,('3','5'),detector,None,36,
+                                            (376,254),'5',0,state),[black])
+            local.assert_called_once()
+            self.assertEqual(detector.call_count,2)
 
     def test_blurred_real_red_remains_recoverable(self):
         import json

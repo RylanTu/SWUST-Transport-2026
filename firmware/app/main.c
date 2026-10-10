@@ -68,6 +68,7 @@
 #include "arm_motion_boundary.h"
 #include "rough_pickup_transition.h"
 static uint8_t rough_first_pickup_slot=0, rough_pickup_prepared_slot=0;
+static uint8_t rough_pickup_transition_pending=0;
 #include "LED.h"
 #include "OLED.h"
 #include "swith.h"
@@ -1250,7 +1251,7 @@ static void nav_leave_station(void)
  * replies share the UART packet buffer and must not replace an unread task. */
 static float nav_raw_lateral_extra(uint8_t zone,Station from,Station target,uint8_t visits)
 {
-    if(!NAV_RAW_ROUTE_COMP_ENABLED || target!=ST_RAW) return 0;
+    if(!NAV_RAW_ROUTE_COMP_ENABLED || !NAV_RAW_LATERAL_COMP_ENABLED || target!=ST_RAW) return 0;
     if(from==ST_TEMP) return NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM;
     if(visits!=0) return 0;
     if(zone==1) return NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM;
@@ -2025,6 +2026,14 @@ static void retrieve_to_platform(uint8_t platform, uint8_t slot, uint8_t last,
     else na_impl(slot,0,next_yaw);
 }
 
+/* Return to the original colour's tray slot even when pickup order changes. */
+static uint8_t tray_platform_for_slot(const uint8_t ground_slots[3], uint8_t slot)
+{
+    uint8_t i;
+    for(i=0;i<3;++i) if(ground_slots[i]==slot) return i+1;
+    return 0;
+}
+
 static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
 	uint8_t i;
@@ -2036,27 +2045,36 @@ static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
 	         YAW_PROCESS_CENTER_ANGLE_DEG, 13);
 #endif
-	rough_first_pickup_slot=plan->rough_slot[batch][0];
+	rough_first_pickup_slot=station_slot_order[0];
 	rough_pickup_prepared_slot=0;
+    rough_pickup_transition_pending=0;
 	/* Slot poses still require physical confirmation before automatic use. */
 	if (!placement_stage_ready(PLACE_STAGE_ROUGH))
 	{ hmi_show_vision_state("ROUGH POSE UNSET"); return 0; }
 	for (i = 0; i < 3; i ++)
 	{
+		uint8_t slot=station_slot_order[i];
+		uint8_t platform=tray_platform_for_slot(plan->rough_slot[batch],slot);
 		float next_yaw = i == 2 ?
-			placement_rough_pickup[plan->rough_slot[batch][0] - 1].yaw_command_deg :
+			placement_rough_pickup[rough_first_pickup_slot - 1].yaw_command_deg :
 			placement_tray.yaw_command_deg;
-		place_from_platform(i + 1, plan->rough_slot[batch][i],
-		                    PLACE_STAGE_ROUGH, next_yaw, i == 2 ? 1 : i + 2);
+        uint8_t next_platform = i == 2 ?
+            tray_platform_for_slot(plan->rough_slot[batch],rough_first_pickup_slot) :
+            tray_platform_for_slot(plan->rough_slot[batch],station_slot_order[i+1]);
+        rough_pickup_transition_pending = i == 2;
+		place_from_platform(platform, slot,
+		                    PLACE_STAGE_ROUGH, next_yaw, next_platform);
 		stats->rough_place_ok ++;
 		hmi_show_stats(stats, 0);
 	}
 	for (i = 0; i < 3; i ++)
 	{
+        uint8_t slot=station_slot_order[i];
+        uint8_t platform=tray_platform_for_slot(plan->rough_slot[batch],slot);
 		float next_yaw = i < 2 ?
-			placement_rough_pickup[plan->rough_slot[batch][i + 1] - 1].yaw_command_deg :
+			placement_rough_pickup[station_slot_order[i + 1] - 1].yaw_command_deg :
 			placement_tray.yaw_command_deg;
-		retrieve_to_platform(i + 1, plan->rough_slot[batch][i], i == 2, next_yaw);
+		retrieve_to_platform(platform, slot, i == 2, next_yaw);
 		stats->grasp_ok ++;
 		hmi_show_stats(stats, 0);
 	}
@@ -2074,9 +2092,13 @@ static uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 	if (align_station('7', '8') == 0) return 0;
 	for (i = 0; i < 3; i ++)
 	{
-		place_from_platform(i + 1, plan->temp_slot[i], PLACE_STAGE_TEMP_FLAT,
+		uint8_t slot=station_slot_order[i];
+		uint8_t platform=tray_platform_for_slot(plan->temp_slot,slot);
+		uint8_t next_platform=i==2 ? 1 :
+			tray_platform_for_slot(plan->temp_slot,station_slot_order[i+1]);
+		place_from_platform(platform, slot, PLACE_STAGE_TEMP_FLAT,
 		                    i == 2 ? YAW_HOME_ANGLE_DEG : placement_tray.yaw_command_deg,
-		                    i == 2 ? 1 : i + 2);
+		                    next_platform);
 		stats->temp_flat_ok ++;
 		hmi_show_stats(stats, 0);
 	}
@@ -2088,17 +2110,23 @@ static uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 static uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats)
 {
 	uint8_t i;
+	uint8_t ground_slots[3];
 	if (!placement_stage_ready(PLACE_STAGE_TEMP_STACK))
 	{ hmi_show_vision_state("STACK POSE UNSET"); return 0; }
 	hmi_show_stats(stats, "TEMP STACK");
 	if (align_station('9', '0') == 0) return 0;
+	/* Each second-batch tray colour stacks over the first batch's same colour. */
+	for(i=0;i<3;++i)
+		ground_slots[i]=plan->temp_slot_by_color[plan->color_order[1][i]];
 	for (i = 0; i < 3; i ++)
 	{
-		uint8_t color = plan->color_order[1][i];
-		uint8_t slot = plan->temp_slot_by_color[color];
-		place_from_platform(i + 1, slot, PLACE_STAGE_TEMP_STACK,
+		uint8_t slot=station_slot_order[i];
+		uint8_t platform=tray_platform_for_slot(ground_slots,slot);
+		uint8_t next_platform=i==2 ? 1 :
+			tray_platform_for_slot(ground_slots,station_slot_order[i+1]);
+		place_from_platform(platform, slot, PLACE_STAGE_TEMP_STACK,
 		                    i == 2 ? YAW_HOME_ANGLE_DEG : placement_tray.yaw_command_deg,
-		                    i == 2 ? 1 : i + 2);
+		                    next_platform);
 		stats->stack_ok ++;
 		hmi_show_stats(stats, 0);
 	}
@@ -2871,11 +2899,13 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 	set_zhuashou_kai();
 	/* The last rough placement goes straight to its first ground pickup.
      * All earlier placements and storage releases retain the normal fold. */
-    if(stage==PLACE_STAGE_ROUGH && next_platform==1 &&
-       rough_first_pickup_slot>=1 && rough_first_pickup_slot<=3 &&
-       arm_prepare_rough_pickup(pose,&placement_rough_pickup[rough_first_pickup_slot-1])) {
-        rough_pickup_prepared_slot=rough_first_pickup_slot;
-        return;
+    if(stage==PLACE_STAGE_ROUGH && rough_pickup_transition_pending) {
+        rough_pickup_transition_pending=0;
+        if(rough_first_pickup_slot>=1 && rough_first_pickup_slot<=3 &&
+           arm_prepare_rough_pickup(pose,&placement_rough_pickup[rough_first_pickup_slot-1])) {
+            rough_pickup_prepared_slot=rough_first_pickup_slot;
+            return;
+        }
     }
 	/* Release interpolation is complete; retract immediately. */
     if (stage == PLACE_STAGE_TEMP_STACK)

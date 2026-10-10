@@ -349,7 +349,7 @@ class PanelTests(unittest.TestCase):
              mock.patch.object(web,'material_top_circles',side_effect=detect), \
              mock.patch.object(web.cv2,'imencode',return_value=(True,image),create=True):
             result=self.panel.calibration({'operation':'freeze'})
-        self.assertEqual(seen,[(7,None,False),(7,None,True),(7,36,True)])
+        self.assertEqual(seen,[(7,None,False),(7,36,True),(7,36,True)])
         self.assertEqual([row['color'] for row in result['candidates']],['1','2'])
         self.assertEqual(self.panel.frozen_candidates,result['candidates'])
         self.assertEqual(self.panel.frozen_id,result['frame_id'])

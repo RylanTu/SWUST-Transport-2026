@@ -1,4 +1,4 @@
-"""Stateless pending-colour protocol and shared top-face candidate search."""
+"""Pending-colour protocol and request-local top-face candidate search."""
 from material_circle_fast import target_circles
 
 
@@ -15,13 +15,27 @@ def pending_colours(command):
 
 
 def pending_circles(frame, colours, detector, mask_fn, radius, previous,
-                    tracked_colour, missed):
-    # Two misses release a local lock. Every recovery uses the original broad
-    # detector, so a narrow proposal cannot permanently hide a pending colour.
-    if previous is not None and tracked_colour is not None and missed<2:
+                    tracked_colour, missed, search_state=None):
+    kwargs=dict(allow_black='5' in colours,hough_param2=15,target_color=colours)
+    # Keep full-frame recovery for this colour until confirmation completes.
+    # State belongs to one request; release it on lost tracking/colour change.
+    if search_state is not None:
+        if (previous is None or missed>=2 or tracked_colour not in colours or
+                tracked_colour not in search_state.get('full_colours',())):
+            search_state.clear()
+        if search_state.get('full_colours'):
+            rows=detector(frame,radius,**kwargs)
+            return [row for row in rows if str(row['color']) in colours]
+    # Cropping can change Hough seeds on a weak edge. Recover in this same
+    # frame, otherwise full-search success/local-search failure can alternate
+    # forever and prevent the two consecutive confirmations.
+    if previous is not None and tracked_colour in colours and missed<2:
         rows=target_circles(frame,tracked_colour,detector,mask_fn,radius,previous)
+        if not rows:
+            rows=detector(frame,radius,**kwargs)
+            if rows and search_state is not None:
+                search_state['full_colours']=tuple(str(row['color']) for row in rows)
     else:
-        kwargs=dict(allow_black='5' in colours,hough_param2=15,target_color=colours)
         if missed:
             rows=detector(frame,radius,**kwargs)
         else:

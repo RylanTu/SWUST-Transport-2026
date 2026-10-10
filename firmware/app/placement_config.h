@@ -61,28 +61,31 @@ static const PlacementPose placement_tray = {
 /* Ground labels 1, 2, 3: slot 1 uses 229 degrees, slot 3 uses
  * 134 degrees. Swap complete poses, including slide distance; tray IDs
  * and task-code slot numbers are independent and remain unchanged. */
-static const PlacementPose placement_rough_flat[3] = {
-    {112.5f, 125, 229.0f, 1},
-    {47.0f, 125, 180.0f, 1},
-    {114.5f, 125, 132.0f, 1}
+static const PlacementPose placement_rough_flat[3] = {//粗加工放置
+    {111.5f, 128, 227.8f, 1},//第一个是前推 第二个是下降高度 第三个是角度
+    {46.2f, 128, 180.0f, 1},//第二个放置位置
+    {114.0f, 128, 133.8f, 1}
 };
-static const PlacementPose placement_rough_pickup[3] = {
-    {112.5f, 125, 229.0f, 1},
-    {47.0f, 125, 180.0f, 1},
-    {114.5f, 125, 132.0f, 1}
+static const PlacementPose placement_rough_pickup[3] = {//粗加工拾取
+    {111.5f, 128, 227.5f, 1},
+    {46.5f, 128, 180.0f, 1},
+    {114.0f, 128, 134.0f, 1}
 };
+/* Both stations place in ground-slot order 1, 2, 3.
+ * Rough retrieval uses the same order; colour/tray assignments stay intact. */
+static const unsigned char station_slot_order[3] = {1, 2, 3};
 static const PlacementPose placement_temp_flat[3] = {
-    {112.5f, 125, 229.0f, 1},
-    {47.0f, 125, 180.0f, 1},
-    {114.5f, 125, 134.0f, 1}
+    {111.0f, 128, 227.8f, 1},
+    {46.5f, 128, 180.0f, 1},
+    {114.0f, 128, 134.0f, 1}
 };
 /* A 60 mm lower block raises the release plane by 60 mm. Lift software
  * coordinates increase downward: 125 mm flat becomes 65 mm stacked. */
 #define PLACEMENT_BLOCK_STACK_HEIGHT_MM 60
 static const PlacementPose placement_temp_stack[3] = {
-    {112.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1},
-    {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 180.0f, 1},
-    {114.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 132.0f, 1}
+    {112.5f, 128 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 228.0f, 1},
+    {47.0f, 128 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 180.0f, 1},
+    {114.5f, 128 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 134.0f, 1}
 };
 
 #endif

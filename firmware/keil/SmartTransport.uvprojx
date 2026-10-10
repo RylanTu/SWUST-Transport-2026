@@ -860,6 +860,11 @@
               <FilePath>..\app\navigation_config.h</FilePath>
             </File>
             <File>
+              <FileName>navigation_ratio_test.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\navigation_ratio_test.h</FilePath>
+            </File>
+            <File>
               <FileName>nav_distance_test.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\app\nav_distance_test.h</FilePath>
