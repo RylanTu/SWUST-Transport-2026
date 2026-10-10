@@ -840,6 +840,11 @@
               <FilePath>..\app\gripper_config.h</FilePath>
             </File>
             <File>
+              <FileName>arm_motion_parallel.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\arm_motion_parallel.h</FilePath>
+            </File>
+            <File>
               <FileName>raw_grab_config.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\app\raw_grab_config.h</FilePath>

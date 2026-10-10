@@ -32,6 +32,8 @@ typedef struct {
 /* Arm yaw may start once the lift is below 25 mm and the slide has
  * reached its retracted clearance waypoint. */
 #define ARM_YAW_START_LIFT_MM 24
+/* Lift a held block clear before starting the final parallel retraction. */
+#define ARM_PICKUP_CLEARANCE_MM 8
 /* After picking FROM the tray, its next slot must wait until the arm rotates
  * outward to this physical PWM angle. The command is the physical angle. */
 #define TRAY_INDEX_ARM_CLEAR_YAW_DEG 120.0f

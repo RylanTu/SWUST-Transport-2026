@@ -1,0 +1,416 @@
+{
+  "rows": [
+    {
+      "sample": "093042",
+      "variant": "original",
+      "mode": "baseline",
+      "median_ms": 345.6719269997848,
+      "centre_errors_px": {
+        "1": 5.328,
+        "2": 0.311,
+        "3": 0.707,
+        "4": 2.757,
+        "5": 0.474,
+        "6": 0.28
+      },
+      "missing": [],
+      "false_candidates": [
+        "3"
+      ]
+    },
+    {
+      "sample": "093042",
+      "variant": "original",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 149.0531250001368,
+      "centre_errors_px": {
+        "1": 2.529,
+        "2": 0.307,
+        "3": 0.707,
+        "4": 5.523,
+        "5": 0.275,
+        "6": 0.247
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "093042",
+      "variant": "darker20",
+      "mode": "baseline",
+      "median_ms": 436.39536399950885,
+      "centre_errors_px": {
+        "1": 1.101,
+        "2": 0.403,
+        "3": 1.259,
+        "4": 3.536,
+        "6": 0.146
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "093042",
+      "variant": "darker20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 261.69218699942576,
+      "centre_errors_px": {
+        "1": 1.101,
+        "2": 0.433,
+        "3": 1.259,
+        "4": 2.121,
+        "6": 0.146
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "093042",
+      "variant": "brighter20",
+      "mode": "baseline",
+      "median_ms": 410.13364599984925,
+      "centre_errors_px": {
+        "1": 0.707,
+        "2": 47.671,
+        "3": 2.55,
+        "4": 8.587,
+        "5": 0.973,
+        "6": 0.322
+      },
+      "missing": [],
+      "false_candidates": [
+        "2",
+        "2",
+        "3",
+        "5"
+      ]
+    },
+    {
+      "sample": "093042",
+      "variant": "brighter20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 176.87562500032072,
+      "centre_errors_px": {
+        "1": 1.581,
+        "2": 0.182,
+        "3": 0.707,
+        "4": 1.846,
+        "5": 0.97,
+        "6": 0.251
+      },
+      "missing": [],
+      "false_candidates": [
+        "4"
+      ]
+    },
+    {
+      "sample": "093042",
+      "variant": "blur5",
+      "mode": "baseline",
+      "median_ms": 456.75041699996655,
+      "centre_errors_px": {
+        "1": 2.121,
+        "2": 0.531,
+        "3": 1.581,
+        "4": 2.55,
+        "6": 0.19
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "093042",
+      "variant": "blur5",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 251.53593699997145,
+      "centre_errors_px": {
+        "1": 2.121,
+        "2": 0.725,
+        "3": 1.581,
+        "4": 2.731,
+        "6": 0.19
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "093020",
+      "variant": "original",
+      "mode": "baseline",
+      "median_ms": 353.98979199999303,
+      "centre_errors_px": {
+        "1": 0.707,
+        "2": 0.396,
+        "3": 0.707,
+        "4": 0.425,
+        "5": 1.116,
+        "6": 0.195
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "093020",
+      "variant": "original",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 134.9611969999387,
+      "centre_errors_px": {
+        "1": 0.707,
+        "2": 0.396,
+        "3": 0.707,
+        "4": 0.425,
+        "5": 1.116,
+        "6": 2.177
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "093020",
+      "variant": "darker20",
+      "mode": "baseline",
+      "median_ms": 436.3243750003676,
+      "centre_errors_px": {
+        "1": 0.397,
+        "2": 0.479,
+        "3": 0.789,
+        "4": 0.411,
+        "5": 1.581,
+        "6": 0.114
+      },
+      "missing": [],
+      "false_candidates": [
+        "2"
+      ]
+    },
+    {
+      "sample": "093020",
+      "variant": "darker20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 249.33359300030133,
+      "centre_errors_px": {
+        "1": 0.397,
+        "2": 0.518,
+        "3": 0.789,
+        "4": 0.423,
+        "5": 1.581,
+        "6": 3.536
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "093020",
+      "variant": "brighter20",
+      "mode": "baseline",
+      "median_ms": 371.7950000000201,
+      "centre_errors_px": {
+        "1": 2.915,
+        "2": 0.416,
+        "3": 0.707,
+        "4": 0.426,
+        "5": 0.65,
+        "6": 0.759
+      },
+      "missing": [],
+      "false_candidates": [
+        "2"
+      ]
+    },
+    {
+      "sample": "093020",
+      "variant": "brighter20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 145.308125000156,
+      "centre_errors_px": {
+        "1": 2.915,
+        "2": 0.84,
+        "3": 0.707,
+        "4": 0.352,
+        "5": 0.752,
+        "6": 1.976
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "093020",
+      "variant": "blur5",
+      "mode": "baseline",
+      "median_ms": 348.13578099965525,
+      "centre_errors_px": {
+        "1": 5.701,
+        "2": 4.301,
+        "3": 2.55,
+        "4": 0.348,
+        "5": 1.581,
+        "6": 1.891
+      },
+      "missing": [],
+      "false_candidates": [
+        "2"
+      ]
+    },
+    {
+      "sample": "093020",
+      "variant": "blur5",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 258.2337499998175,
+      "centre_errors_px": {
+        "2": 1.545,
+        "3": 2.55,
+        "4": 0.348,
+        "5": 0.707,
+        "6": 0.26
+      },
+      "missing": [
+        "1"
+      ],
+      "false_candidates": [
+        "6"
+      ]
+    },
+    {
+      "sample": "092926",
+      "variant": "original",
+      "mode": "baseline",
+      "median_ms": 313.499062000119,
+      "centre_errors_px": {
+        "1": 1.826,
+        "2": 0.302,
+        "3": 0.682,
+        "4": 0.255,
+        "5": 0.369,
+        "6": 0.474
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "original",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 143.64734399987356,
+      "centre_errors_px": {
+        "1": 1.581,
+        "2": 0.3,
+        "3": 0.682,
+        "4": 0.255,
+        "5": 0.369,
+        "6": 0.403
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "darker20",
+      "mode": "baseline",
+      "median_ms": 404.09427099984896,
+      "centre_errors_px": {
+        "1": 1.119,
+        "2": 0.25,
+        "3": 0.765,
+        "4": 0.262,
+        "6": 0.404
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "darker20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 281.006301999696,
+      "centre_errors_px": {
+        "1": 1.209,
+        "2": 0.308,
+        "3": 0.75,
+        "4": 0.262,
+        "6": 0.404
+      },
+      "missing": [
+        "5"
+      ],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "brighter20",
+      "mode": "baseline",
+      "median_ms": 336.22046900018177,
+      "centre_errors_px": {
+        "1": 1.405,
+        "2": 0.453,
+        "3": 0.658,
+        "4": 0.272,
+        "5": 0.299,
+        "6": 0.4
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "brighter20",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 146.41156200013938,
+      "centre_errors_px": {
+        "1": 1.919,
+        "2": 0.453,
+        "3": 0.658,
+        "4": 0.272,
+        "5": 0.299,
+        "6": 0.433
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "blur5",
+      "mode": "baseline",
+      "median_ms": 271.98062499974185,
+      "centre_errors_px": {
+        "1": 1.238,
+        "2": 0.437,
+        "3": 2.121,
+        "4": 0.305,
+        "5": 1.581,
+        "6": 0.471
+      },
+      "missing": [],
+      "false_candidates": []
+    },
+    {
+      "sample": "092926",
+      "variant": "blur5",
+      "mode": "narrow-radius-prototype",
+      "median_ms": 146.8057290003344,
+      "centre_errors_px": {
+        "1": 1.238,
+        "2": 0.437,
+        "3": 0.707,
+        "4": 0.305,
+        "5": 1.581,
+        "6": 0.471
+      },
+      "missing": [],
+      "false_candidates": []
+    }
+  ],
+  "profile": "         17801 function calls in 0.672 seconds\n\n   Ordered by: cumulative time\n   List reduced from 129 to 18 due to restriction <18>\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        2    0.000    0.000    0.672    0.336 /home/rylantu/vision/.color-first-speed-20261010/vision/raw_color_first.py:17(pending_circles)\n        2    0.089    0.044    0.672    0.336 /home/rylantu/vision/.color-first-speed-20261010/vision/recognition.py:259(material_top_circles)\n        2    0.001    0.001    0.387    0.194 /home/rylantu/vision/.color-first-speed-20261010/vision/material_circle_fast.py:42(material_edge_candidates)\n        4    0.313    0.078    0.313    0.078 {HoughCircles}\n      768    0.009    0.000    0.071    0.000 /usr/lib/python3/dist-packages/numpy/core/fromnumeric.py:2806(mean)\n      768    0.020    0.000    0.062    0.000 /usr/lib/python3/dist-packages/numpy/core/_methods.py:53(_mean)\n       32    0.017    0.001    0.035    0.001 /home/rylantu/vision/.color-first-speed-20261010/vision/material_circle_fast.py:306(black_top_is_valid)\n       10    0.034    0.003    0.034    0.003 {Canny}\n        2    0.000    0.000    0.028    0.014 /home/rylantu/vision/.color-first-speed-20261010/vision/recognition.py:267(<dictcomp>)\n       12    0.001    0.000    0.028    0.002 /home/rylantu/vision/.color-first-speed-20261010/vision/recognition.py:236(color_mask)\n       12    0.005    0.000    0.026    0.002 /home/rylantu/vision/.color-first-speed-20261010/vision/material_circle_fast.py:13(material_color_mask)\n      798    0.026    0.000    0.026    0.000 {method 'reduce' of 'numpy.ufunc' objects}\n        4    0.025    0.006    0.025    0.006 {distanceTransform}\n        2    0.007    0.003    0.023    0.011 /home/rylantu/vision/.color-first-speed-20261010/vision/material_circle_fast.py:206(refine_centers)\n       14    0.019    0.001    0.019    0.001 {inRange}\n      772    0.002    0.000    0.018    0.000 /usr/lib/python3/dist-packages/numpy/core/fromnumeric.py:2792(round_)\n      772    0.004    0.000    0.016    0.000 /usr/lib/python3/dist-packages/numpy/core/fromnumeric.py:2723(around)\n       10    0.014    0.001    0.014    0.001 {GaussianBlur}\n\n\n",
+  "scope": "Jetson offline saved-image audit; runtime sources and formal service unchanged; narrowed radius is an in-memory prototype only",
+  "iterations": "Two runs per setting, first is warm-up; times have limited statistical confidence",
+  "candidate_note": "false_candidates labels extra distant hypotheses, not confirmed final grabs; centre_errors uses highest-quality row per colour before top selection and mechanical checks"
+}

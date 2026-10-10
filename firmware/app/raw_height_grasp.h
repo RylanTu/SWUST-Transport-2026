@@ -4,6 +4,7 @@
 #include <float.h>
 #include "raw_height_config.h"
 #include "arm_motion_boundary.h"
+#include "arm_motion_parallel.h"
 #ifndef RAW_HEIGHT_FIRST_POSITION_READY
 #define RAW_HEIGHT_FIRST_POSITION_READY(batch) 0
 #endif
@@ -118,8 +119,8 @@ static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchSt
         /* Camera/arm is already outside the tray. Index concurrently with
          * the outgoing grasp and return, then wait before descending to tray. */
         set_wukuaipingtai_weizhi(destination);
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
-        arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        arm_turn_and_approach(40.0f,push,(int)lift,yaw,
+                              ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
         if(RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,picked,stats,push,lift,yaw)) {
             raw_tray_commit(&raw_tray_inventory,colour);
@@ -178,9 +179,9 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
         v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
         if(!raw_height_solve(u,v,&push,&yaw,&lift)) { hmi_show_vision_state("RAW UNREACHABLE");return 0; }
-        /* Keep yaw at the safe ready position before moving two axes. */
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
-        arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        /* Extend at full height while yawing, then lower after yaw settles. */
+        arm_turn_and_approach(40.0f,push,(int)lift,yaw,
+                              ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
         if (RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw)) return 1;
         arm_retract_pose_to_yaw(push,(int)lift,yaw,

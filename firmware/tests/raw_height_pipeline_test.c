@@ -117,6 +117,13 @@ static uint8_t mock_defer_last(uint8_t batch,uint8_t slot,MatchStats *stats,
 }
 #define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) \
     mock_defer_last(batch,slot,stats,push,lift,yaw)
+/* Pipeline tests complete simulated motor commands immediately. */
+static int move_all1(float p,uint16_t ps,uint8_t pa,float l,uint16_t ls,uint8_t la,float y,float ys)
+{return move_all(p,ps,pa,l,ls,la,y,ys);}
+static void arm_wait_push(void) {}
+static uint8_t yuantai_motion_done(void) {return 1;}
+static void arm_retract_begin(float p,int l,float y,float f,uint16_t ps,uint16_t ls)
+{(void)p;(void)l;(void)y;(void)f;(void)ps;(void)ls;}
 #include "../app/raw_height_grasp.h"
 
 int main(void)

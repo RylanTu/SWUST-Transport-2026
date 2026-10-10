@@ -51,6 +51,13 @@ static uint8_t last_transfer(uint8_t batch,uint8_t count,MatchStats *stats,float
 #define RAW_HEIGHT_FIRST_POSITION_READY(b) first_ready(b)
 #define RAW_HEIGHT_WAIT_TRAY() wait_tray()
 #define RAW_HEIGHT_LAST_GRASP_COMPLETE(b,c,s,p,l,y) last_transfer(b,c,s,p,l,y)
+/* Pipeline tests complete simulated motor commands immediately. */
+static int move_all1(float p,uint16_t ps,uint8_t pa,float l,uint16_t ls,uint8_t la,float y,float ys)
+{return move_all(p,ps,pa,l,ls,la,y,ys);}
+static void arm_wait_push(void) {}
+static uint8_t yuantai_motion_done(void) {return 1;}
+static void arm_retract_begin(float p,int l,float y,float f,uint16_t ps,uint16_t ls)
+{(void)p;(void)l;(void)y;(void)f;(void)ps;(void)ls;}
 #include "../app/raw_height_grasp.h"
 static void run(const uint8_t colours[3],const uint8_t sequence[3],unsigned pre,unsigned bad,unsigned defer,unsigned batch){
     TaskPlan plan={{{0}}};MatchStats stats={0};unsigned i;

@@ -66,6 +66,7 @@
 #include "arm_motion_async.h"
 #define ARM_RETRACT_ASYNC 1
 #include "arm_motion_boundary.h"
+#include "arm_motion_parallel.h"
 #include "LED.h"
 #include "OLED.h"
 #include "swith.h"
@@ -1315,12 +1316,10 @@ static void nav_depart_after_last_piece(void)
 static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
     uint16_t waited = 0;
-    int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
-    /* Keep the selected final destination until release. In colour-first
-     * mode the third pickup can belong to any of the three tray slots. */
-    move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
-    arm_retract_begin(push,lifted,yaw,
-                            placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    /* Keep the selected tray slot and only serialize the pickup clearance.
+     * The remaining lift and slide retraction run together. */
+    arm_last_pickup_retract(push,lift,yaw,placement_tray.yaw_command_deg,
+                            ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
     /* Release onto the vehicle before any navigation can start. */
     while (!yuantai_motion_done() && waited < 1500)
     { delay_ms1(20); waited += 20; }
@@ -2833,30 +2832,31 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 {
 	const PlacementPose *poses = placement_slots(stage);
 	const PlacementPose *pose;
+    int turn_lift;
 	if (!poses || slot < 1 || slot > 3 || !placement_stage_ready(stage))
 		safe_stop(&match_stats, "PLACE POSE UNSET");
 	pose = &poses[slot - 1];
-	/* Rise 8 mm from the tray pickup pose before yaw; the rest of
-     * the lift may overlap arm rotation. Completion is timed. */
-	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_PICKUP_TURN_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
-	         placement_tray.yaw_command_deg,13);
-	/* The lifted block still overlaps the next tray block until the arm has
-     * swung outward. TIM2 starts indexing only at physical yaw >=120 deg. */
-	if (next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,
-                                      TRAY_INDEX_ARM_CLEAR_YAW_DEG);
-    /* Stay at the tray's 1 mm slide position: do not visit the 10 mm
-     * ground-retraction waypoint with a block held over the tray. */
-    if (TRAY_PICKUP_TURN_LIFT_MM > ARM_YAW_START_LIFT_MM)
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,ARM_YAW_START_LIFT_MM,
-                 ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
-             pose->yaw_command_deg,13);
-	if (stage == PLACE_STAGE_TEMP_STACK)
-		arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
-		                        ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-	else
-		arm_approach_pose(placement_tray.push_mm,pose->push_mm,pose->lift_mm,
-		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    /* One rise satisfies both the 8 mm tray clearance and yaw gate. */
+    turn_lift=TRAY_PICKUP_TURN_LIFT_MM<ARM_YAW_START_LIFT_MM ?
+                  TRAY_PICKUP_TURN_LIFT_MM:ARM_YAW_START_LIFT_MM;
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,turn_lift,
+             ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
+    if(next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,
+                                                   TRAY_INDEX_ARM_CLEAR_YAW_DEG);
+    /* Lift to zero while turning. At full height, extend during the remaining
+     * yaw travel; lowering still waits for the actual yaw interpolation. */
+    move_all1(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,
+              ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+    arm_wait_lift();
+    arm_turn_raised_reach(placement_tray.push_mm,pose->push_mm,pose->yaw_command_deg,
+                         ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    if(stage==PLACE_STAGE_TEMP_STACK) {
+        arm_wait_push(); /* Never lower while moving over the lower block. */
+        arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
+                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    } else
+        arm_approach_pose(pose->push_mm,pose->push_mm,pose->lift_mm,
+                          pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	set_zhuashou_kai();
 	/* Release interpolation is complete; retract immediately. */
     if (stage == PLACE_STAGE_TEMP_STACK)
@@ -2878,9 +2878,8 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
 		safe_stop(&match_stats, "PICK POSE UNSET");
 	pose = &placement_rough_pickup[task - 1];
 	/* Rough-zone retrieval uses the same slot yaw as placement. */
-	move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
-	arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
-	                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    arm_turn_and_approach(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
+                          pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	grip_close_and_wait();
 	if (task == 2) delay_ms1(ROUGH_CENTER_GRIP_SETTLE_MS);
     if (last)
