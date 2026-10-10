@@ -21,6 +21,64 @@ static int calibration_decode(const uint8_t *p, char *op, int *value)
     return 1;
 }
 
+/* Placement calibration only: camera horizontal is assumed parallel to the
+ * chassis. Competition alignment keeps its own IMU-only heading policy. */
+#define PLACEMENT_PARALLEL_TOLERANCE_DEG 1.0f
+
+#if RAW_GRAB_DEBUG_MODE
+static uint8_t calibration_line_angle(float *angle)
+{
+    uint8_t i;
+    unsigned tenths=0;
+    if(!vision_position_valid() || Serial_RxPacket[8]!='2' ||
+       Serial_RxPacket[9]!='A' ||
+       (Serial_RxPacket[10]!='+' && Serial_RxPacket[10]!='-')) return 0;
+    for(i=11;i<15;++i) {
+        if(Serial_RxPacket[i]<'0' || Serial_RxPacket[i]>'9') return 0;
+        tenths=tenths*10+Serial_RxPacket[i]-'0';
+    }
+    *angle=(Serial_RxPacket[10]=='-' ? -1.0f:1.0f)*tenths/10.0f;
+    return fabsf(*angle)<=15.0f;
+}
+
+static uint8_t calibration_align_station(uint8_t coarse, uint8_t fine)
+{
+    uint8_t round, ready;
+    float angle, turn, last_angle=0, last_turn=0, slope=1, total=0;
+    for(round=0;round<8;++round) {
+        station_prefetched_command=0;
+        if(!station_acquire_position(coarse,&ready) || !ready ||
+           !calibration_line_angle(&angle)) return 0;
+        if(fabsf(angle)<=PLACEMENT_PARALLEL_TOLERANCE_DEG) {
+            if(!align_station_once(coarse,fine)) return 0;
+            /* XY motion/gyro trim invalidates the preceding visual angle.
+             * Verify both angle and centre in a fresh native observation. */
+            if(!wait_serial_message(fine,SERIAL_MSG_POSITION,VISION_TIMEOUT_MS) ||
+               !calibration_line_angle(&angle)) return 0;
+            transfer_position_sehuan(0x02,0x02);
+            if(fabsf(angle)<=PLACEMENT_PARALLEL_TOLERANCE_DEG &&
+               fabsf(station_fine_x_mm(x_origin))<=STATION_FINE_TOLERANCE_MM &&
+               fabsf(station_fine_y_mm(y_origin))<=STATION_FINE_TOLERANCE_MM)
+                return 1;
+            last_turn=0; /* Translation must not be mistaken for turn response. */
+            if(fabsf(angle)<=PLACEMENT_PARALLEL_TOLERANCE_DEG) continue;
+        }
+        if(last_turn!=0) {
+            float response=(angle-last_angle)/last_turn;
+            if(fabsf(response)<0.15f || fabsf(response)>4.0f) return 0;
+            slope=response; /* Measure response instead of assuming turn sign. */
+        }
+        turn=station_step(-angle/slope,round==0 ? 1.0f:3.0f);
+        total+=fabsf(turn);
+        if(total>12.0f) return 0;
+        last_angle=angle;last_turn=turn;
+        /* The IMU holds this visually corrected target during subsequent XY. */
+        if(!nav_turn_checked(nav_heading_target+turn)) return 0;
+    }
+    return 0; /* Never report ALIGN OK after exhausting visual verification. */
+}
+#endif
+
 static void calibration_reply(const uint8_t *request, const char *status)
 {
     uint8_t i;
@@ -206,8 +264,7 @@ static void vision_mechanical_calibration_run(void)
             else
             {
                 uint8_t attempt,aligned=0;
-                /* Keep the manually parked heading as the IMU reference;
-                 * ring-line correction then updates it to be parallel. */
+                /* Seed the IMU reference, then correct it from the visual ring line. */
                 imu_scan(fAcc,fGyro,fAngle);
                 if(fAngle[2]!=fAngle[2] || fabsf(fAngle[2])>360.0f)
                 { calibration_reply(request,"IMU INVALID"); continue; }
@@ -217,7 +274,7 @@ static void vision_mechanical_calibration_run(void)
                     (int)(STATION_DETECT_PUSH_MM*10)-RAW_DEBUG_READY_PUSH_MM*10,
                     ARM_PUSH_SPEED_RPM,200,0);
                 for(attempt=0;attempt<2 && !aligned;++attempt)
-                    aligned=align_station_once(value==1?'7':'9',value==1?'8':'0');
+                    aligned=calibration_align_station(value==1?'7':'9',value==1?'8':'0');
                 car_move(0,0,0);
                 /* Calibration must distinguish real success from the formal
                  * run's user-selected "skip and continue" policy. */

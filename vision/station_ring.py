@@ -131,17 +131,42 @@ def _printed_edge_support(gray, center, axes, angle, clipped):
     rotation=math.radians(angle)
     a,b=axes[0]/2,axes[1]/2
     offset=max(3.0,math.sqrt(a*b)*.035)
-    samples=[];valid=np.ones(64,dtype=bool)
-    for delta in (-2*offset,-offset,0,offset,2*offset):
-        x=(a+delta)*np.cos(theta);y=(b+delta)*np.sin(theta)
-        x,y=(center[0]+x*math.cos(rotation)-y*math.sin(rotation),
-             center[1]+x*math.sin(rotation)+y*math.cos(rotation))
-        valid &= (x>=0)&(x<gray.shape[1]-1)&(y>=0)&(y<gray.shape[0]-1)
-        samples.append(cv2.remap(gray,x[None,:].astype(np.float32),
-            y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
-    dark=valid & (np.minimum.reduce(samples[1:4])+4<np.minimum(samples[0],samples[4]))
+    # Sample all five concentric traces in one remap. This keeps the same
+    # two-sided dark-line test while avoiding five native calls per ellipse.
+    delta = np.array((-2*offset, -offset, 0, offset, 2*offset))[:, None]
+    x = (a+delta)*np.cos(theta)
+    y = (b+delta)*np.sin(theta)
+    map_x = center[0]+x*math.cos(rotation)-y*math.sin(rotation)
+    map_y = center[1]+x*math.sin(rotation)+y*math.cos(rotation)
+    valid = np.all((map_x>=0)&(map_x<gray.shape[1]-1)
+                   &(map_y>=0)&(map_y<gray.shape[0]-1), axis=0)
+    samples = cv2.remap(gray, map_x.astype(np.float32), map_y.astype(np.float32),
+                        cv2.INTER_LINEAR).astype(float)
+    dark = valid & (samples[1:4].min(axis=0)+4 < np.minimum(samples[0],samples[4]))
     sectors=np.unique(np.flatnonzero(dark)//4)
     return len(sectors)>=(6 if clipped else 8)
+
+
+def _occluded_ring_contours(edges, center, radius):
+    """Split broken arcs by radius only after intact printed edges fail."""
+    ey, ex = np.nonzero(edges)
+    distances = np.hypot(ex-center[0], ey-center[1])
+    valid = (distances >= radius*0.45) & (distances <= radius*1.6)
+    bins = np.bincount(np.round(distances[valid]).astype(int),
+                       minlength=int(radius*1.6)+3).astype(float)
+    smooth = np.convolve(bins, np.ones(3)/3, mode='same')
+    peaks = [i for i in range(1, len(smooth)-1)
+             if smooth[i] >= smooth[i-1] and smooth[i] > smooth[i+1] and smooth[i] > 5]
+    selected_peaks = []
+    for peak in sorted(peaks, key=lambda i: smooth[i], reverse=True):
+        if any(abs(peak-other) < max(3, radius*0.04) for other in selected_peaks):
+            continue
+        selected_peaks.append(peak)
+        band = valid & (np.abs(distances-peak) <= max(2, radius*0.025))
+        if np.count_nonzero(band) >= 40:
+            yield np.column_stack((ex[band], ey[band])).astype(np.float32)[:, None, :]
+        if len(selected_peaks) == 8:
+            break
 
 
 def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=False):
@@ -173,36 +198,20 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
         kernel=max(3,int(math.ceil(6*sigma))|1)
         edges=cv2.Canny(cv2.GaussianBlur(gray,(kernel,kernel),sigma),10,35)
     contours = list(cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[-2])
-    intact_contour_count = len(contours)
-    # Occluded arcs become closed Canny contours with artificial end caps.
-    # Separate radial bands so those caps do not pull the ellipse centre.
-    ey, ex = np.nonzero(edges)
-    distances = np.hypot(ex-(u-left), ey-(v-top))
-    valid = (distances >= radius*0.45) & (distances <= radius*1.6)
-    bins = np.bincount(np.round(distances[valid]).astype(int),
-                       minlength=int(radius*1.6)+3).astype(float)
-    smooth = np.convolve(bins, np.ones(3)/3, mode='same')
-    peaks = [i for i in range(1, len(smooth)-1)
-             if smooth[i] >= smooth[i-1] and smooth[i] > smooth[i+1] and smooth[i] > 5]
-    selected_peaks = []
-    for peak in sorted(peaks, key=lambda i: smooth[i], reverse=True):
-        if any(abs(peak-other) < max(3, radius*0.04) for other in selected_peaks):
-            continue
-        selected_peaks.append(peak)
-        band = valid & (np.abs(distances-peak) <= max(2, radius*0.025))
-        if np.count_nonzero(band) >= 40:
-            contours.append(np.column_stack((ex[band], ey[band])).astype(np.float32)[:, None, :])
-        if len(selected_peaks) == 8:
-            break
     fits = []
-    for index, contour in enumerate(contours):
-        # Prefer intact contours for oblique rings. Circular radial bands are
-        # only an occlusion fallback, not an override for good ellipse fits.
-        if index == intact_contour_count and any(
-                math.hypot(a[0]-b[0], a[1]-b[1]) <= max(2, radius*0.025)
-                and abs(a[3]-b[3]) >= max(4, radius*0.12)
-                for a, b in combinations(fits, 2)):
-            break
+
+    def observed_contours():
+        yield from contours
+        # Digits and raised block tops are filtered below. When two intact,
+        # separated concentric edges survive, keep the existing ellipse result
+        # and avoid scanning every native edge pixel for an occlusion fallback.
+        if any(math.hypot(a[0]-b[0], a[1]-b[1]) <= max(2, radius*0.025)
+               and abs(a[3]-b[3]) >= max(4, radius*0.12)
+               for a, b in combinations(fits, 2)):
+            return
+        yield from _occluded_ring_contours(edges, (u-left, v-top), radius)
+
+    for contour in observed_contours():
         if len(contour) < 40:
             continue
         clipped = u-radius < 0 or u+radius >= width or v-radius < 0 or v+radius >= height

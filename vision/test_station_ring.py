@@ -19,6 +19,20 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_intact_ground_ring_with_digit_skips_occlusion_scan(self):
+        import station_ring as ring
+        image = np.full((480, 640, 3), 210, np.uint8)
+        for radius in (35, 48, 60):
+            cv2.circle(image, (320, 140), radius, (40, 40, 40), 3)
+        cv2.putText(image, '2', (306, 154), cv2.FONT_HERSHEY_SIMPLEX,
+                    1.1, (40, 40, 40), 3)
+        with patch.object(ring, '_occluded_ring_contours',
+                          side_effect=AssertionError('intact ring needs no arc scan')):
+            center, accepted = ring.refine_ring_center(image, (320, 140, 60))
+        self.assertTrue(accepted)
+        self.assertAlmostEqual(center[0], 320, delta=.5)
+        self.assertAlmostEqual(center[1], 140, delta=.5)
+
     def test_nested_shadow_steps_are_not_printed_rings(self):
         from station_ring import refine_ring_center
         image=np.full((480,640,3),180,np.uint8)

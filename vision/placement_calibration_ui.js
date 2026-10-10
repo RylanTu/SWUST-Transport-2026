@@ -41,7 +41,7 @@ $('stationAlign').onclick=()=>task(async()=>{
   await post('/api/vision-mode',{mode:'ring'});
   await post('/api/camera',{start:true});
   $('ringView').src='/stream?t='+Date.now();
-  $('hint').textContent='正在对正三个地面圆：陀螺仪保持航向（0.3°） → 圆心粗定位 → 圆心细定位。沿用正式对正速度。';
+  $('hint').textContent='正在对正三个地面圆：视觉三圆连线校正平行 → 圆心粗、细定位 → 复查平行与位置。陀螺仪保持修正后的航向。沿用正式对正速度。';
   await runAction('station_align',group.startsWith('rough')?1:2);
   $('hint').textContent='三圆已对正，底盘保持当前位置。现在可点击“转盘取料后自动对位”，微调并保存放置值。';
 });

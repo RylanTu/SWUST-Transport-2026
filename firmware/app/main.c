@@ -66,6 +66,8 @@
 #include "arm_motion_async.h"
 #define ARM_RETRACT_ASYNC 1
 #include "arm_motion_boundary.h"
+#include "rough_pickup_transition.h"
+static uint8_t rough_first_pickup_slot=0, rough_pickup_prepared_slot=0;
 #include "LED.h"
 #include "OLED.h"
 #include "swith.h"
@@ -1291,6 +1293,9 @@ static void nav_prepare_arrival(void)
          * and extend the slide while the camera/arm turns toward raw. */
         move_all1(40.0f,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
     }
+    if(nav_arrival_target==ST_ROUGH || nav_arrival_target==ST_TEMP)
+        move_all1(STATION_DETECT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
+                  ARM_LIFT_SPEED_RPM,200,yaw,13);
     if(nav_arrival_target==ST_RAW || nav_arrival_target==ST_TEMP)
         Serial_SendByte('p');
     nav_arm_prepared=1;
@@ -1681,7 +1686,9 @@ static void nav_go_path(const RouteConfig *config, Station target,
         }
         else if (target == ST_TEMP)
         {
-            uint8_t command = temp_visit_count++ == 0 ? '7' : '9';
+            uint8_t command;
+            arm_wait_push(); /* New frames require the camera/slide to be still. */
+            command = temp_visit_count++ == 0 ? '7' : '9';
             Serial_ClearRxPacket();
             Serial_SendByte(command);
             station_prefetched_command = command;
@@ -2029,6 +2036,8 @@ static uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *st
 	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
 	         YAW_PROCESS_CENTER_ANGLE_DEG, 13);
 #endif
+	rough_first_pickup_slot=plan->rough_slot[batch][0];
+	rough_pickup_prepared_slot=0;
 	/* Slot poses still require physical confirmation before automatic use. */
 	if (!placement_stage_ready(PLACE_STAGE_ROUGH))
 	{ hmi_show_vision_state("ROUGH POSE UNSET"); return 0; }
@@ -2860,6 +2869,14 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 		arm_approach_pose(placement_tray.push_mm,pose->push_mm,pose->lift_mm,
 		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	set_zhuashou_kai();
+	/* The last rough placement goes straight to its first ground pickup.
+     * All earlier placements and storage releases retain the normal fold. */
+    if(stage==PLACE_STAGE_ROUGH && next_platform==1 &&
+       rough_first_pickup_slot>=1 && rough_first_pickup_slot<=3 &&
+       arm_prepare_rough_pickup(pose,&placement_rough_pickup[rough_first_pickup_slot-1])) {
+        rough_pickup_prepared_slot=rough_first_pickup_slot;
+        return;
+    }
 	/* Release interpolation is complete; retract immediately. */
     if (stage == PLACE_STAGE_TEMP_STACK)
         arm_stack_retract_pose(pose->push_mm,pose->yaw_command_deg,next_yaw,
@@ -2879,10 +2896,18 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
 	if (task < 1 || task > 3 || !placement_stage_ready(PLACE_STAGE_ROUGH))
 		safe_stop(&match_stats, "PICK POSE UNSET");
 	pose = &placement_rough_pickup[task - 1];
-	/* Rough-zone retrieval uses the same slot yaw as placement. */
-	move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
-	arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
-	                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+	/* The final rough release may have already positioned the empty claw
+     * above this first pickup. Lower directly without replaying lift zero. */
+    if(rough_pickup_prepared_slot==task) {
+        rough_pickup_prepared_slot=0;
+        move_all(pose->push_mm,ARM_PUSH_SPEED_RPM,200,pose->lift_mm,
+                 ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+    } else {
+        rough_pickup_prepared_slot=0;
+        move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+        arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
+                          pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    }
 	grip_close_and_wait();
 	if (task == 2) delay_ms1(ROUGH_CENTER_GRIP_SETTLE_MS);
     if (last)

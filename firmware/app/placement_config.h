@@ -46,6 +46,9 @@ typedef struct {
 /* Physical rough slot 2 only: allow the claw to seat after its PWM ramp.
  * Extra milliseconds before ANY pickup retraction, including the final block. */
 #define ROUGH_CENTER_GRIP_SETTLE_MS 120U
+/* Empty-claw transition from the last rough placement to its first pickup. */
+#define ROUGH_TRANSFER_BLOCK_HEIGHT_MM 60
+#define ROUGH_TRANSFER_CLEARANCE_MM 20
 /* Rise relative to the tray pickup pose before starting arm rotation.
  * Lift coordinates increase downward; this is travel, not absolute height. */
 #define TRAY_PICKUP_CLEARANCE_MM 8
@@ -59,27 +62,27 @@ static const PlacementPose placement_tray = {
  * 134 degrees. Swap complete poses, including slide distance; tray IDs
  * and task-code slot numbers are independent and remain unchanged. */
 static const PlacementPose placement_rough_flat[3] = {
-    {113.5f, 125, 229.0f, 1},
-    {47.0f, 125, 182.0f, 1},
-    {111.5f, 125, 134.0f, 1}
+    {112.5f, 125, 229.0f, 1},
+    {47.0f, 125, 180.0f, 1},
+    {114.5f, 125, 132.0f, 1}
 };
 static const PlacementPose placement_rough_pickup[3] = {
-    {113.5f, 125, 229.0f, 1},
-    {47.0f, 125, 182.0f, 1},
-    {111.5f, 125, 134.0f, 1}
+    {112.5f, 125, 229.0f, 1},
+    {47.0f, 125, 180.0f, 1},
+    {114.5f, 125, 132.0f, 1}
 };
 static const PlacementPose placement_temp_flat[3] = {
-    {113.5f, 125, 229.0f, 1},
-    {47.0f, 125, 182.0f, 1},
-    {111.5f, 125, 134.0f, 1}
+    {112.5f, 125, 229.0f, 1},
+    {47.0f, 125, 180.0f, 1},
+    {114.5f, 125, 134.0f, 1}
 };
 /* A 60 mm lower block raises the release plane by 60 mm. Lift software
  * coordinates increase downward: 125 mm flat becomes 65 mm stacked. */
 #define PLACEMENT_BLOCK_STACK_HEIGHT_MM 60
 static const PlacementPose placement_temp_stack[3] = {
-    {113.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1},
-    {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 182.0f, 1},
-    {111.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 134.0f, 1}
+    {112.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 229.0f, 1},
+    {47.0f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 180.0f, 1},
+    {114.5f, 125 - PLACEMENT_BLOCK_STACK_HEIGHT_MM, 132.0f, 1}
 };
 
 #endif

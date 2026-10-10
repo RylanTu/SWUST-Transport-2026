@@ -1,7 +1,7 @@
 """Serve the MCU's existing station packets from fresh shared camera frames.
 
-This module only reports vision; the MCU uses the unchanged competition
-alignment motion speeds and IMU logic. No second serial/camera owner exists.
+This module reports stable centres and line angles for placement calibration;
+the MCU uses visual parallel correction with the competition motion speeds. No second serial/camera owner exists.
 """
 import time
 import numpy as np
@@ -44,14 +44,19 @@ def respond_station(port, command, get_frame, config, target, cancel, timeout=3)
             samples=[];angles=[];searches=[]
         identity=current
         uv=np.array([result['u'],result['v']],dtype=float)
-        angle=float(result.get('line_angle_deg',0))
-        # Only XY stability gates a reply; the MCU holds heading with its IMU.
-        if samples and np.linalg.norm(uv-samples[-1])>(12 if fine else 4):
+        search=result.get('kind')=='search'
+        angle=float(result.get('line_angle_deg',float('nan'))) if not search else 0.0
+        if not np.all(np.isfinite(uv)) or not np.isfinite(angle):
+            samples=[];angles=[];searches=[];continue
+        # A stable centre alone cannot establish visual parallel alignment.
+        if samples and (np.linalg.norm(uv-samples[-1])>(12 if fine else 4) or
+                        (not search and abs(angle-angles[-1])>1.0)):
             samples=[];angles=[];searches=[]
         samples.append(uv);angles.append(angle)
         if result.get('kind')=='search':searches.append(float(result['search_mm']))
         if len(samples)<2:continue
         u,v=np.median(samples[-2:],axis=0)
+        angle=float(np.median(angles[-2:]))
         if result.get('kind')=='search':
             packet=station_coarse_packet(dict(kind='search',search_axis=result.get('search_axis','x'),
                                              search_mm=float(np.median(searches[-2:]))),target)
