@@ -840,6 +840,21 @@
               <FilePath>..\app\gripper_config.h</FilePath>
             </File>
             <File>
+              <FileName>raw_grab_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\raw_grab_config.h</FilePath>
+            </File>
+            <File>
+              <FileName>raw_color_first.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\raw_color_first.h</FilePath>
+            </File>
+            <File>
+              <FileName>raw_height_grasp.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\raw_height_grasp.h</FilePath>
+            </File>
+            <File>
               <FileName>navigation_config.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\app\navigation_config.h</FilePath>

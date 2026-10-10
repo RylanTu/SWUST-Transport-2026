@@ -73,7 +73,8 @@ def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_bla
         return []
     missing=set(masks)-{row['color'] for row in existing}
     if target_color is not None:
-        missing.intersection_update({str(target_color)})
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        missing.intersection_update(allowed)
     if not allow_black:
         missing.discard('5')
     if not missing:

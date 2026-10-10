@@ -333,6 +333,9 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             for other in selected):continue
         selected.append(row)
     rows=selected
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        rows=[row for row in rows if str(row['color']) in allowed]
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
     from material_circle_fast import refine_centers, occluded_top_circles
