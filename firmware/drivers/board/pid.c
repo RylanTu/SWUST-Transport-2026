@@ -265,8 +265,8 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->ki = 0.00;
 		pid->kd = 5;
 	}else if(pid_choose == 3){
-		pid->kp = NAV_TURN_KP;
-		pid->ki = 0.0;
+		pid->kp = NAV_TURN_FINAL_KP;
+		pid->ki = NAV_TURN_FINAL_KI;
 		pid->kd = NAV_TURN_FINAL_KD;
 	}else if(pid_choose == 4){
 		pid->kp = 2;
@@ -277,17 +277,18 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->kp = NAV_HALF_TURN_KP;
 		pid->ki = 0.00;
 		pid->kd = NAV_HALF_TURN_KD;
-	}else if(pid_choose == 6){
-		/* 180度精调：独立重置微分，避免积分拖慢收敛。 */
-		pid->kp = NAV_HALF_TURN_KP;
-		pid->ki = 0.0;
+	}else if(pid_choose == 6 || pid_choose == 7){
+		/* 180度精调：按选定参数组运行，微分历史独立重置。 */
+		pid->kp = NAV_HALF_TURN_FINAL_KP;
+		pid->ki = NAV_TURN_FINAL_KI;
 		pid->kd = NAV_TURN_FINAL_KD;
 	}
 	/* 粗转提高上限，180度独立限速；末段精调仍保持低速。 */
 	if(v_x == 0 && v_y == 0)
 	{
 		if(pid_choose == 5) pid->maxOutput = NAV_HALF_TURN_MAX_OUTPUT;
-		else if(pid_choose == 6) pid->maxOutput = 35;
+		else if(pid_choose == 6 || pid_choose == 7) pid->maxOutput = NAV_HALF_TURN_FINAL_MAX_OUTPUT;
+		else if(pid_choose == 3) pid->maxOutput = NAV_TURN_FINAL_MAX_OUTPUT;
 		else pid->maxOutput = NAV_TURN_MAX_OUTPUT;
 	}
 	if(target > 180){
@@ -297,7 +298,8 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	}
 #if NAV_TRANSLATION_CONTROL_MODE == 1
     stream_hold_heading=navigation_finish_heading;
-    if(v_x!=0 || v_y!=0) chassis_stream_begin();
+    if((v_x!=0 || v_y!=0)) chassis_stream_begin();
+    else stream_active=0;
 #endif
 	/* Seed derivative from the current heading, not the previous segment. */
     if(pid_choose==1) {
@@ -310,7 +312,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
         heading_pid_sequence=translation_imu_sequence;
         heading_sample_elapsed_ms=0;
     }
-    rotation_pd_active=(v_x==0 && v_y==0 && (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
+    rotation_pd_active=(v_x==0 && v_y==0 && (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6 || pid_choose==7));
     if(rotation_pd_active) {
         imu_yaw_sample(&fAngle[2],&heading_pid_sequence,&rotation_sample_stamp);
         pid->error=pid->lastError=pid_angle_error(target,fAngle[2],pid->error);
@@ -319,9 +321,11 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
     }
 	PID_DIL(v_x,v_y,w,time,target);
     turn_early_finish=(v_x==0 && v_y==0 && w==0 &&
-                      (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
+                      (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6 || pid_choose==7));
     turn_finish_tolerance=fabsf(target)<0.5f ? NAV_ROAD_HEADING_TOLERANCE_DEG:
                                              NAV_TURN_TOLERANCE_DEG;
+    /* Mode 7 is the station gyro trim: never finish at the road turn tolerance. */
+    if(pid_choose==7) turn_finish_tolerance=NAV_STATION_HEADING_TOLERANCE_DEG;
     turn_settle.sequence=imu_angle_sequence();
     turn_settle.valid=turn_settle.samples=0;
 	TIM_SetCounter(TIM4, 0);
@@ -345,8 +349,18 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	TIM_Cmd(TIM4, DISABLE);
 	TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-    if(!chassis_stream_finish() && motion_error==MOTION_OK)
+    if(!chassis_stream_finish() && motion_error==MOTION_OK) {
         motion_error=MOTION_POSITION_TIMEOUT;
+#if NAV_POSITION_TIMEOUT_CONTINUE_ENABLED
+        if(stream_finish_feedback_mask==0x0f && stream_finish_heading_ready) {
+            /* The planned segment has ended. Record residual error without
+             * replaying the segment or halting the remaining mission. */
+            PID_motion_diagnostics();
+            Serial_SendString("~WARN:NAV POS TIMEOUT CONTINUE\n");
+            motion_error=MOTION_OK;
+        }
+#endif
+    }
     if(v_x!=0 || v_y!=0) car_move(0,0,0);
 #endif
 	flag = 0;
@@ -417,7 +431,7 @@ void TIM4_IRQHandler(void)
                 PID_Calc(pid, targetValue, feedbackValue);
                 if(pid==&heading_pid)
                     pid->output=heading_pd_output_timed(&translation_pd,pid->error,pid->kp,pid->kd,pid->maxOutput,heading_sample_elapsed_ms);
-                if(rotation_pd_active)
+                if(rotation_pd_active && !NAV_TURN_LEGACY_PROFILE)
                     pid->output=turn_pd_output(&rotation_pd,pid->error,pid->kp,pid->kd,
                                                pid->maxOutput,rotation_sample_stamp);
                 heading_pid_sequence=angle_sequence;
@@ -692,8 +706,8 @@ void PID_motion_diagnostics(void)
              stream_finish_feedback_mask,stream_finish_ready_mask);
     Serial_SendString(line);
     for(i=0;i<4;i++) {
-        snprintf(line,sizeof(line),"~POS:W%u:E%d\n",(unsigned)stream_address[i],
-                 (int)stream_finish_error[i]);
+        snprintf(line,sizeof(line),"~POS:W%u:E%.2f\n",(unsigned)stream_address[i],
+                 stream_finish_error[i]);
         Serial_SendString(line);
     }
 #endif

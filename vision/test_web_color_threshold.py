@@ -77,4 +77,34 @@ class ThresholdTests(unittest.TestCase):
         self.assertEqual(again.ranges('material'), material)
 
 
+    def test_multiple_positions_survive_new_frame_and_remain_isolated(self):
+        before=copy.deepcopy(self.config.saved)
+        for hue, value in [(115,100),(123,215)]:
+            self.frame(np.full((20,20,3),(hue,180,value),np.uint8))
+            result=self.panel.color_threshold(dict(operation='sample',group='material',color='3',
+                frame_id='frame',roi=dict(x=0,y=0,width=20,height=20)))
+        self.assertEqual(result['sample_count'],2)
+        self.panel.frozen_id='new-frame'
+        result=self.panel.color_threshold(dict(operation='auto',group='material',color='3',use_samples=True))
+        self.assertEqual(result['sample_count'],2)
+        for hsv in [(115,180,100),(123,180,215)]:
+            self.assertTrue(any(all(a<=v<=b for a,v,b in zip(lo,hsv,hi)) for lo,hi in result['bands']))
+        self.assertEqual(self.config.saved,before)
+        self.assertEqual(self.panel.color_threshold(dict(operation='get',group='ring',color='3'))['sample_count'],0)
+        self.panel.color_threshold(dict(operation='clear_samples',group='material',color='3'))
+        self.assertEqual(self.panel.color_threshold(dict(operation='get',group='material',color='3'))['sample_count'],0)
+
+    def test_small_region_is_not_drowned_out_and_hue_wrap_is_preserved(self):
+        from color_threshold_samples import ColorThresholdSamples
+        pool=ColorThresholdSamples()
+        pool.add(self.config,'material','1',np.tile([178,200,90],(10000,1)))
+        pool.add(self.config,'material','1',np.tile([2,170,210],(100,1)))
+        result=pool.propose('material','1')
+        self.assertEqual(len(result['bands']),2)
+        for hue,value in [(178,90),(2,210)]:
+            self.assertTrue(any(lo[0]<=hue<=hi[0] and lo[2]<=value<=hi[2] for lo,hi in result['bands']))
+        with self.assertRaises(recognition.RecognitionError):
+            pool.add(self.config,'material','1',np.tile([85,200,160],(100,1)))
+        self.assertEqual(pool.count('material','1'),2)
+
 if __name__ == '__main__': unittest.main()

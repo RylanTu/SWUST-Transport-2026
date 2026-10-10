@@ -5,7 +5,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 main = (ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
-start = main.index('static uint8_t station_align_line(')
+start = main.index('static uint8_t station_align_line(uint8_t coarse_command,uint8_t *position_ready,uint8_t align_parallel)\n{')
 function = main[start:main.index('static uint8_t nav_camera_adjust(',start)]
 harness = r'''
 #include <assert.h>
@@ -16,7 +16,7 @@ harness = r'''
 #define VISION_TIMEOUT_MS 8000
 #define STATION_PAIR_SEARCH_MAX 3
 #define STATION_PAIR_SEARCH_STEP_MM 80
-#define STATION_LINE_TOLERANCE_DEG 1.0f
+#define STATION_LINE_TOLERANCE_DEG 0.5f
 #define STATION_LINE_STEP_DEG 2.5f
 #define STATION_LINE_TOTAL_DEG 12.0f
 #ifndef NAV_STATION_NO_RING_RETREAT_ENABLED
@@ -26,6 +26,8 @@ harness = r'''
 static uint8_t station_heading_corrections,station_prefetched_corrections,station_prefetched_command;
 static uint8_t Serial_RxPacket[16];
 static unsigned reads,headings,moves,correct_on_heading;
+static uint32_t pwm_millis(void) {return reads*1000;}
+#include "station_parallel_control.h"
 static unsigned search_reads,search_moves,search_vertical;
 static unsigned blank_reads,blank_moves,generic_failure;
 static uint8_t turn_ok;
@@ -66,33 +68,35 @@ int main(void) {
     uint8_t ready;
     reset();blank_reads=1;angles[2]=0;
     if(NAV_STATION_NO_RING_RETREAT_ENABLED) {
-        assert(station_align_line('7',&ready)==1 && ready==1 && reads==3 && blank_moves==1);
+        assert(station_align_line('7',&ready,1)==1 && ready==1 && reads==2 && blank_moves==1);
     } else {
-        assert(station_align_line('7',&ready)==0 && !ready && reads==1 && !blank_moves);
+        assert(station_align_line('7',&ready,1)==0 && !ready && reads==1 && !blank_moves);
     }
     reset();blank_reads=2;
-    assert(station_align_line('7',&ready)==0 && !ready);
+    assert(station_align_line('7',&ready,1)==0 && !ready);
     assert(blank_moves==NAV_STATION_NO_RING_RETREAT_ENABLED);
     reset();blank_reads=1;generic_failure=1;
-    assert(station_align_line('7',&ready)==0 && !ready && blank_moves==0);
+    assert(station_align_line('7',&ready,1)==0 && !ready && blank_moves==0);
     reset();search_reads=1;angles[2]=0;
-    assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==3 && search_moves==1 && moves==0);
+    assert(station_align_line('7',&ready,1)==1 && ready==1);
+    assert(reads==2 && search_moves==1 && moves==0);
     reset();search_reads=1;search_vertical=1;angles[2]=0;
-    assert(station_align_line('7',&ready)==1 && ready==1 && search_moves==1);
+    assert(station_align_line('7',&ready,1)==1 && ready==1 && search_moves==1);
     reset();search_reads=4;
-    assert(station_align_line('7',&ready)==0 && !ready && search_moves==3);
-    reset();assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==2 && moves==0);
-    reset();correct_on_heading=3;
-    assert(station_align_line('7',&ready)==1 && ready==0);
-    assert(reads==2); /* Caller must request fresh coarse data after this yaw move. */
+    assert(station_align_line('7',&ready,1)==0 && !ready && search_moves==3);
+    reset();assert(station_align_line('7',&ready,1)==1 && ready==1);
+    assert(reads==1 && moves==0);
+    reset();correct_on_heading=1;station_prefetched_command='7';
+    assert(station_align_line('7',&ready,1)==1 && ready==1);
+    assert(reads==1 && station_prefetched_command==0); /* Heading moved before the request: discard any prefetched packet. */
     reset();angles[0]=5;angles[1]=4;angles[2]=.4f;angles[3]=.3f;
-    assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==4 && moves==2);
+    assert(station_align_line('7',&ready,1)==1 && ready==1);
+    assert(reads==3 && moves==2);
     reset();angles[0]=5;turn_ok=0;
-    assert(station_align_line('7',&ready)==0 && ready==0);
+    assert(station_align_line('7',&ready,1)==0 && ready==0);
     assert(reads==1 && moves==1);
+    reset();angles[0]=18;
+    assert(station_align_line('7',&ready,0)==1 && ready && reads==1 && moves==0);
     puts("line/coarse reuse: stable packet reused, yaw-changed packet invalidated, failed turn returns");
     return 0;
 }
@@ -101,10 +105,10 @@ with tempfile.TemporaryDirectory() as directory:
     source=Path(directory)/'line.c';binary=Path(directory)/'line.exe'
     source.write_text(harness+function+suite,encoding='utf-8')
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror',str(source),
-                    '-lm','-o',str(binary)],check=True)
+                    '-I',str(ROOT/'firmware/app'),'-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
 
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror',
                     '-DNAV_STATION_NO_RING_RETREAT_ENABLED=0',str(source),
-                    '-lm','-o',str(binary)],check=True)
+                    '-I',str(ROOT/'firmware/app'),'-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

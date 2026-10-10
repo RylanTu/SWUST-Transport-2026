@@ -1,10 +1,11 @@
 param(
-    [string]$KeilPath = 'D:/Keil5/UV4/UV4.exe'
+    [string]$KeilPath = 'D:/Keil5/UV4/UV4.exe',
+    [string]$ProjectPath
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$projectPath = Join-Path $repoRoot 'firmware/keil/SmartTransport.uvprojx'
+if (!$ProjectPath) { $ProjectPath = Join-Path $repoRoot 'firmware/keil/SmartTransport.uvprojx' }
 $outputDir = Join-Path $repoRoot 'firmware/build'
 $logPath = Join-Path $outputDir 'rebuild.log'
 if (!(Test-Path -LiteralPath $KeilPath)) {

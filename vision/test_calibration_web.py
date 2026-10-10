@@ -22,6 +22,14 @@ class Port:
 
 
 class PanelTests(unittest.TestCase):
+    def test_query_timeout_explains_dedicated_firmware_without_moving(self):
+        self.panel.motion_lock.acquire()
+        with mock.patch.object(web,'uart_users',return_value=[]), mock.patch.object(web.serial,'Serial',return_value=Port(),create=True), mock.patch.object(web,'request',side_effect=TimeoutError('no response')) as query, mock.patch.dict(sys.modules,{'fcntl':SimpleNamespace(ioctl=lambda *args:None),'termios':SimpleNamespace(TIOCEXCL=1)}):
+            self.panel.job_worker('query',None)
+        self.assertEqual(query.call_count,1)
+        self.assertEqual(query.call_args[0][1:],(0,'Q',0))
+        self.assertIn('RawGraspDebug.hex',self.panel.state['error'])
+
     def test_placement_already_at_target_sends_only_pose_queries(self):
         def response(op,n):
             if op=='A':return 'CAL MANUAL'
@@ -341,7 +349,7 @@ class PanelTests(unittest.TestCase):
              mock.patch.object(web,'material_top_circles',side_effect=detect), \
              mock.patch.object(web.cv2,'imencode',return_value=(True,image),create=True):
             result=self.panel.calibration({'operation':'freeze'})
-        self.assertEqual(seen,[(7,None,False),(7,None,True)])
+        self.assertEqual(seen,[(7,None,False),(7,None,True),(7,36,True)])
         self.assertEqual([row['color'] for row in result['candidates']],['1','2'])
         self.assertEqual(self.panel.frozen_candidates,result['candidates'])
         self.assertEqual(self.panel.frozen_id,result['frame_id'])

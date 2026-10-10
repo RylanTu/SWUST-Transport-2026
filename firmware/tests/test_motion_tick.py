@@ -90,6 +90,7 @@ int main(void) {
     now=500;TIM4_IRQHandler();assert(pid_calls==before+2 && last_yaw>0);
     sequence=4;now=550;fAngle[2]=2;
     TIM4_IRQHandler();assert(pid_calls==before+3);
+    if(NAV_TURN_LEGACY_PROFILE) assert(fabsf(last_yaw-(2*8-2*.8f))<.001f);
     assert(heading_pid.error==0 && mypid.error==8); /* No state leakage. */
     targetValue=-90;fAngle[2]=0;mypid.error=-90;
     sequence=5;now=600;TIM4_IRQHandler();assert(last_yaw<0);
@@ -119,6 +120,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as d:
     p=Path(d)/'tick.c';exe=Path(d)/'tick.exe';p.write_text(prefix+calculation+heading+irq+suite)
-    for mode in (0,1):
-        subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-DNAV_TRANSLATION_CONTROL_MODE='+str(mode),'-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(p),'-lm','-o',str(exe)],check=True)
+    for mode,profile in ((0,0),(0,1),(1,0),(1,1)):
+        subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-DNAV_TRANSLATION_CONTROL_MODE='+str(mode),'-DNAV_TURN_LEGACY_PROFILE='+str(profile),'-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(p),'-lm','-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)

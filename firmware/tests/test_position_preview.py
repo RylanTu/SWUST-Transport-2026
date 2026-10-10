@@ -9,6 +9,11 @@ start=pid.index('static void navigation_plan_position(') if 'static void navigat
 preview=pid[start:pid.index('\n#endif',start)]
 start=pid.index('static uint32_t translation_imu_sequence')
 heading=pid[start:pid.index('\n#if NAV_TRANSLATION_CONTROL_MODE',start)]
+# This fixture exercises translation only; stationary-turn state is unrelated.
+heading='\n'.join(line for line in heading.splitlines() if not any(
+    name in line for name in ('static TurnPD rotation_pd;', 'static uint8_t rotation_pd_active;',
+                              'static uint32_t rotation_sample_stamp;')))
+
 fixture=(root/'firmware/tests/chassis_position_stream_test.c').read_text()
 fixture=fixture[:fixture.index('int main(void)')]
 fixture=fixture.replace('"../app/', '"').replace('"../drivers/board/', '"')

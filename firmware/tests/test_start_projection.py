@@ -4,6 +4,7 @@ import subprocess, tempfile
 ROOT = Path(__file__).resolve().parents[2]
 s = (ROOT / "firmware/app/main.c").read_text(encoding="utf-8")
 s = s[s.index("/* Keep the compact pose") :s.index("/* START_PROJECTION_TEST_END */")]
+s=s.replace('#include "start_heading_prepare.h"','')
 config = (ROOT / "firmware/app/start_projection_config.h").read_text()
 app = (ROOT / "firmware/app/main.c").read_text(encoding="utf-8")
 nav = (ROOT / "firmware/app/main.c").read_text(encoding="utf-8")

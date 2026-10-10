@@ -213,6 +213,9 @@ static void vision_mechanical_calibration_run(void)
                 { calibration_reply(request,"IMU INVALID"); continue; }
                 nav_heading_target=fAngle[2];
                 station_prefetched_command=0;
+                calibration_push_to_tenths_profile(&push_offset_tenths,
+                    (int)(STATION_DETECT_PUSH_MM*10)-RAW_DEBUG_READY_PUSH_MM*10,
+                    ARM_PUSH_SPEED_RPM,200,0);
                 for(attempt=0;attempt<2 && !aligned;++attempt)
                     aligned=align_station_once(value==1?'7':'9',value==1?'8':'0');
                 car_move(0,0,0);

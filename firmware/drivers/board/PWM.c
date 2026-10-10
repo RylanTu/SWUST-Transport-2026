@@ -6,6 +6,7 @@
 #include "axis_motion_timing.h"
 #include "tray_yaw_gate.h"
 #include "gripper_config.h"
+#include "servo_motion_profile.h"
 #include "navigation_config.h"
 #include "start_projection_config.h"
 static TrayYawGate tray_yaw_gate={0};
@@ -137,10 +138,8 @@ void servo_update(Servo_t *servo) {
 				servo->t = 0;
 				servo->moving_flag = 0;
 			} else {
-				s = 6 * tau * tau * tau * tau * tau
-				  - 15 * tau * tau * tau * tau
-				  + 10 * tau * tau * tau;
-				servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
+                s = servo_profile_position((float)tau);
+                servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
 			}	
         servo->SetServoAngle(servo->current_angle);
     }
@@ -151,6 +150,9 @@ void servo_update(Servo_t *servo) {
 //???度为放置到物块平台的位置
 //77.4度为初始位置
 void set_yuantai_Angle(float target, float time){
+    yuantai.start_angle=yuantai.current_angle;
+    yuantai.t=0;
+    time=servo_profile_duration(fabsf(target-yuantai.current_angle),ARM_SERVO_RATE_DEG_S,100.0f);
     Servo_t *servo = &yuantai;
 	if(target<0.0f){
 		target = 0.0f;
@@ -215,7 +217,7 @@ void set_zhuashou_Angle(float target, float time){
 
 void set_zhuashou_he(void)
 {
-	set_zhuashou_Angle(5.0f,300);
+	set_zhuashou_Angle(5.0f,GRIP_CLOSE_TIME_MS);
 }	
 
 void set_zhuashou_kai(void)
@@ -245,11 +247,11 @@ void set_wukuaipingtai_Angle(float target, float time){
 void set_wukuaipingtai_weizhi(int pos)
 {	
 	if(pos == 0x01){
-		set_wukuaipingtai_Angle(60.0f,300);
+		set_wukuaipingtai_Angle(60.0f,servo_profile_duration(fabsf(60.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}else if(pos == 0x02){
-		set_wukuaipingtai_Angle(180.0f,300);
+		set_wukuaipingtai_Angle(180.0f,servo_profile_duration(fabsf(180.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}else if(pos == 0x03){
-		set_wukuaipingtai_Angle(300.0f,300);
+		set_wukuaipingtai_Angle(300.0f,servo_profile_duration(fabsf(300.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}
 }
 
@@ -304,12 +306,7 @@ static double yuantai_move_time(float command_angle)
         fabsf(physical_angle - yuantai.target_angle) < 0.1f)
         return yuantai.time > yuantai.t ? yuantai.time - yuantai.t : 0.0;
     if (difference < 0.1f) return 0.0;
-    if (difference <= 28.0f) time = 120.0 * difference / 13.0;
-    else if (difference <= 50.0f) time = 100.0 * difference / 13.0;
-    else if (difference <= 100.0f) time = 85.0 * difference / 13.0;
-    else if (difference <= 150.0f) time = 70.0 * difference / 13.0;
-    else if (difference <= 250.0f) time = 60.0 * difference / 13.0;
-    else time = 50.0 * difference / 13.0;
+    time=servo_profile_duration(difference,ARM_SERVO_RATE_DEG_S,100.0f);
     /* A new target starts from the current PWM angle, without a dead pause. */
     yuantai.start_angle = yuantai.current_angle;
     yuantai.t = 0;

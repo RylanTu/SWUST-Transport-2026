@@ -121,6 +121,29 @@ def refine_ring_center(frame, circle):
     return (fitted[0],fitted[1],circle[2]),accepted
 
 
+def _printed_edge_support(gray, center, axes, angle, clipped):
+    """Printed dark lines have bright pixels on BOTH sides of their edge.
+
+    A shadow boundary has only one bright side. Test angular coverage rather
+    than global brightness, so local shading and partial occlusion are allowed.
+    """
+    theta=np.arange(64,dtype=np.float32)*(2*np.pi/64)
+    rotation=math.radians(angle)
+    a,b=axes[0]/2,axes[1]/2
+    offset=max(3.0,math.sqrt(a*b)*.035)
+    samples=[];valid=np.ones(64,dtype=bool)
+    for delta in (-2*offset,-offset,0,offset,2*offset):
+        x=(a+delta)*np.cos(theta);y=(b+delta)*np.sin(theta)
+        x,y=(center[0]+x*math.cos(rotation)-y*math.sin(rotation),
+             center[1]+x*math.sin(rotation)+y*math.cos(rotation))
+        valid &= (x>=0)&(x<gray.shape[1]-1)&(y>=0)&(y<gray.shape[0]-1)
+        samples.append(cv2.remap(gray,x[None,:].astype(np.float32),
+            y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
+    dark=valid & (np.minimum.reduce(samples[1:4])+4<np.minimum(samples[0],samples[4]))
+    sectors=np.unique(np.flatnonzero(dark)//4)
+    return len(sectors)>=(6 if clipped else 8)
+
+
 def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=False):
     """Fit exposed concentric ground edges in a native-resolution ROI.
     A single disc outline is insufficient evidence of a printed ground ring.
@@ -218,6 +241,8 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
         required_sectors = 6 if clipped else 10
         if len(np.unique(sectors)) < required_sectors or residual > max(1.5, radius * 0.012):
             continue
+        if not _printed_edge_support(gray,(cx,cy),(ew,eh),angle,clipped):
+            continue
         fits.append((cx + left, cy + top, len(contour), fitted_radius))
     if len(fits) < 2:
         return circle, False
@@ -310,15 +335,60 @@ def clipped_ring_search(circles):
                 circles=circles)
 
 
-def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None, diagnostics=None):
+def _station_triples(circles, target):
+    """Rank measured triples using the existing spacing and parallel checks."""
+    triples=[]
+    for left,middle,right in combinations(sorted(circles,key=lambda row:row[0]),3):
+        first=math.hypot(middle[0]-left[0],middle[1]-left[1])
+        second=math.hypot(right[0]-middle[0],right[1]-middle[1])
+        if not (120<=first<=280 and 120<=second<=280):
+            continue
+        if abs(first-second)>45 or max(left[2],middle[2],right[2])/min(left[2],middle[2],right[2])>1.9:
+            continue
+        points=np.array([left[:2],middle[:2],right[:2]],dtype=np.float32)
+        vx,vy,cx,cy=cv2.fitLine(points,cv2.DIST_L2,0,0.01,0.01).ravel()
+        if vx<0:vx,vy=-vx,-vy
+        residual=np.abs((points[:,0]-cx)*vy-(points[:,1]-cy)*vx)
+        if float(residual.max())>max(6,.04*(first+second)/2):
+            continue
+        angle=math.degrees(math.atan2(float(vy),float(vx)))
+        if abs(angle)>20:
+            continue
+        score=abs(first-second)+4*float(residual.sum())+.25*math.hypot(
+            middle[0]-target[0],middle[1]-target[1])
+        triples.append((score,(left,middle,right),angle))
+    return triples
+
+
+def _station_seed_order(circles, target):
+    """Search the likely ring row first; every seed still needs real edge fits.
+
+    Digits and text can produce many Hough seeds. Group nearby outlines,
+    propose a three-ring row, then retain original outline order within each
+    group. If that proposal fails verification, the remaining search stays.
+    """
+    groups=[]
+    for index,circle in enumerate(circles):
+        group=next((g for g in groups if math.hypot(circle[0]-g[0][0],circle[1]-g[0][1])<20),None)
+        if group is None:groups.append((circle,[index]))
+        else:group[1].append(index)
+    proposals=_station_triples([group[0] for group in groups],target)
+    if not proposals:return circles,None
+    guide=min(proposals,key=lambda row:row[0])[1]
+    first=[index for group in groups if group[0] in guide for index in group[1]]
+    indices=set(first)
+    return [circles[index] for index in first]+[row for index,row in enumerate(circles) if index not in indices],guide
+
+
+def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None, diagnostics=None, native_refine=True, local_only=False, prefilter=True, seed_rows=None, retry_lighting=True):
     """Locate in a small view, then fit edges at the capture's native resolution.
 
     Fine packets remain in the 1920x1080 crop coordinates. Coarse packets
     remain in the shared 640x480 view, even when refined on 3264x2464 pixels.
     """
+    shape = frame.shape[:2]
     if diagnostics is not None:
         diagnostics['ground_rings']=0
-    shape = frame.shape[:2]
     if fine:
         if shape != (1080, 1920):
             raise ValueError('station frame size')
@@ -340,35 +410,64 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
     gray = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gray = cv2.GaussianBlur(gray, (9, 9), 2)
+    if not retry_lighting:
+        # Retry only after missing actual ground-ring evidence. Normalize slow
+        # glare/shading, then retain all concentric-edge and triple checks.
+        gray=_normalize_ring_lighting(gray,60)
+    def lighting_fallback():
+        if not retry_lighting or fine:
+            return None
+        return find_station_center(frame,target=target,diagnostics=diagnostics,
+                                   native_refine=native_refine,prefilter=False,
+                                   retry_lighting=False)
     def detect(image, offset=(0, 0)):
         candidates = []
         # Search large outer rings separately: a strong material top must not
         # suppress the ground ring through Hough's minimum-centre distance.
         for minimum, maximum in ((45, 80), (28, 68)):
             found = cv2.HoughCircles(image, cv2.HOUGH_GRADIENT, dp=1.4,
-                                     minDist=100, param1=90, param2=34,
+                                     minDist=100, param1=90, param2=34 if retry_lighting else 28,
                                      minRadius=minimum, maxRadius=maximum)
             if found is not None:
                 candidates.extend((float(x)+offset[0], float(y)+offset[1], float(r))
                                   for x, y, r in found[0][:16])
         return candidates
-    circles = []
+    circles = list(seed_rows) if seed_rows is not None else []
     # Short clipped arcs are sensitive to seed changes. Re-search those frames;
     # track only a fully in-frame, already validated triple.
     coarse_tracking = (not fine and previous is not None and len(previous)==3 and
                        all(r<x<640-r and r<y<480-r for x,y,r in previous))
     if fine and previous is not None:
         x, y = (previous[0]+0.5)/sx-0.5, (previous[1]+0.5)/sy-0.5
-        left, top = max(0, int(x)-110), max(0, int(y)-110)
+        # dp=1.4: align ROI origins to its seven-pixel lattice. This keeps
+        # the Hough grid consistent with a full-frame search.
+        left, top = max(0, (int(x)-110)//7*7), max(0, (int(y)-110)//7*7)
         right, bottom = min(gray.shape[1], int(x)+111), min(gray.shape[0], int(y)+111)
         if right > left and bottom > top:
             circles = detect(gray[top:bottom, left:right], (left, top))
     if coarse_tracking:
         circles = [tuple(row) for row in previous]
-    if not circles:
+    if not circles and not (fine and previous is not None and local_only):
         circles = detect(gray)
+    if (prefilter and native_refine and not fine and shape==(2464,3264)
+            and len(circles)>6 and not coarse_tracking):
+        # Only noisy searches need this screening pass. Reuse the Hough seeds
+        # instead of searching twice; clean triples retain their fast path.
+        guide=find_station_center(frame,target=target,native_refine=False,seed_rows=circles)
+        if (guide is not None and guide.get('kind','center')=='center' and
+                all(r<x<640-r and r<y<480-r for x,y,r in guide['circles'])):
+            return find_station_center(frame,target=target,previous=guide['circles'],
+                diagnostics=diagnostics,native_refine=True,prefilter=False)
+    if fine:
+        anchor = ((previous[0]+.5)/sx-.5,(previous[1]+.5)/sy-.5) if previous is not None else target
+        # Reject distant candidates before any native edge fitting.
+        circles=[row for row in circles if abs(row[0]-target[0])<=104 and abs(row[1]-target[1])<=104]
+        circles.sort(key=lambda row:(row[0]-anchor[0])**2+(row[1]-anchor[1])**2)
     if not circles:
-        return None
+        return lighting_fallback()
+    guide=None
+    if not fine and not coarse_tracking:
+        circles,guide=_station_seed_order(circles,target)
     refined_count = 0
     refined = []
     for x, y, r in circles:
@@ -376,13 +475,31 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
         # Hough radius passes. Rejected seeds still allow another outline.
         if any(math.hypot(x-row[0],y-row[1])<20 for row in refined):
             continue
+        if (not fine and len(refined)==2 and
+                clipped_ring_search(refined) is not None):
+            # Two verified ground rings already define the row. Only when
+            # their neighbour is outside the frame, skip distant text/claw
+            # seeds. Keep a generous band for seed error and clipped arcs;
+            # an along-row seed still needs the full physical edge checks.
+            a,b=refined
+            dx,dy=b[0]-a[0],b[1]-a[1]
+            spacing=math.hypot(dx,dy)
+            distance=abs((x-a[0])*dy-(y-a[1])*dx)/spacing
+            if distance>max(24,spacing*.15):
+                if diagnostics is not None:
+                    diagnostics['two_ring_skipped']=diagnostics.get('two_ring_skipped',0)+1
+                continue
         native = ((x-pad+0.5)*sx-0.5, (y+0.5)*sy-0.5, r*(sx+sy)/2)
-        fitted, accepted = refine_ring_center(frame, native)
+        # Direction can be validated on the corrected small view. Fine
+        # positioning refines only the selected middle on native pixels below.
+        fitted, accepted = refine_ring_center(frame if native_refine else view,
+                                              native if native_refine else (x,y,r))
         if not accepted:
             continue
         # The two searches can find the same concentric family. Keep its
         # outer-radius candidate without manufacturing a three-ring line.
-        point = ((fitted[0]+0.5)/sx-0.5+pad, (fitted[1]+0.5)/sy-0.5, r)
+        point = (((fitted[0]+0.5)/sx-0.5+pad, (fitted[1]+0.5)/sy-0.5, r)
+                 if native_refine else (fitted[0],fitted[1],r))
         duplicate = next((i for i, row in enumerate(refined)
                           if math.hypot(point[0]-row[0], point[1]-row[1]) < 20), None)
         if duplicate is not None:
@@ -391,10 +508,19 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
             continue
         refined_count += 1
         refined.append(point)
+        if (guide is not None and len(refined)==3 and
+                all(any(math.hypot(row[0]-seed[0],row[1]-seed[1])<20 for row in refined)
+                    for seed in guide) and _station_triples(refined,target)):
+            # All three proposed ground rings were measured in this frame.
+            # No need to fit digits, text or another outline of the same ring.
+            break
+        if fine and abs(point[0]-target[0])<=100 and abs(point[1]-target[1])<=100:
+            break  # Nearest validated native ring; no unrelated ROI fits.
     if coarse_tracking and len(refined)!=3:
         # Tracking is confined to this request and verified on current pixels.
         # A moved/missing circle falls back to a full search immediately.
-        return find_station_center(frame,fine=False,target=target,diagnostics=diagnostics)
+        return find_station_center(frame,fine=False,target=target,diagnostics=diagnostics,
+                                   native_refine=native_refine,prefilter=False)
     # Two measured rings may provide a seed for the clipped third ring.
     # The seed is only a search location: actual concentric arc pixels must
     # pass the native fit before a third centre enters the line calculation.
@@ -409,10 +535,12 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
                     continue
                 for offset in (0,-r*.12,r*.12):
                     native=((x+offset-pad+.5)*sx-.5,(y+.5)*sy-.5,r*(sx+sy)/2)
-                    fitted,accepted=refine_ring_center(frame,native)
+                    fitted,accepted=refine_ring_center(frame if native_refine else view,
+                        native if native_refine else (x+offset,y,r))
                     if not accepted:
                         continue
-                    point=((fitted[0]+.5)/sx-.5+pad,(fitted[1]+.5)/sy-.5,r)
+                    point=(((fitted[0]+.5)/sx-.5+pad,(fitted[1]+.5)/sy-.5,r)
+                           if native_refine else (fitted[0],fitted[1],r))
                     if any(math.hypot(point[0]-row[0],point[1]-row[1])<20 for row in refined):
                         continue
                     refined.append(point)
@@ -422,7 +550,7 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
     if diagnostics is not None:
         diagnostics['ground_rings']=len(circles)
     if not circles:
-        return None
+        return lighting_fallback()
     if fine:
         near = [circle for circle in circles
                 if abs(circle[0]-target[0]) <= 100 and abs(circle[1]-target[1]) <= 100]
@@ -431,26 +559,7 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
         anchor = ((previous[0]+0.5)/sx-0.5, (previous[1]+0.5)/sy-0.5) if previous is not None else target
         center = min(near, key=lambda row: (row[0]-anchor[0])**2+(row[1]-anchor[1])**2)
     else:
-        triples = []
-        for left, middle, right in combinations(circles, 3):
-            first = math.hypot(middle[0]-left[0], middle[1]-left[1])
-            second = math.hypot(right[0]-middle[0], right[1]-middle[1])
-            if not (120 <= first <= 280 and 120 <= second <= 280):
-                continue
-            if abs(first-second) > 45 or max(left[2],middle[2],right[2])/min(left[2],middle[2],right[2]) > 1.9:
-                continue
-            points = np.array([left[:2], middle[:2], right[:2]], dtype=np.float32)
-            vx, vy, cx, cy = cv2.fitLine(points, cv2.DIST_L2, 0, 0.01, 0.01).ravel()
-            if vx < 0:
-                vx, vy = -vx, -vy
-            residual = np.abs((points[:, 0]-cx)*vy-(points[:, 1]-cy)*vx)
-            if float(residual.max()) > max(6, 0.04*(first+second)/2):
-                continue
-            angle = math.degrees(math.atan2(float(vy), float(vx)))
-            if abs(angle) > 20:
-                continue
-            score = abs(first-second)+4*float(residual.sum())+0.25*abs(middle[0]-target[0])
-            triples.append((score, (left, middle, right), angle))
+        triples = _station_triples(circles,target)
         if not triples:
             return clipped_ring_search(circles)
         _, selected, angle = min(triples, key=lambda row: row[0])
@@ -487,3 +596,64 @@ def station_coarse_packet(center, target=DEFAULT_TARGET):
     if tenths > 9999:
         raise ValueError('station line angle')
     return f'{u:04d}{v:04d}2A{"-" if angle < 0 else "+"}{tenths:04d}'
+
+
+def station_fine_packet(center):
+    """Native fine centre and its same-frame three-ring angle in 15 bytes."""
+    u,v=int(round(float(center['u']))),int(round(float(center['v'])))
+    angle=float(center['line_angle_deg'])
+    if not (0<=u<=9999 and 0<=v<=9999 and math.isfinite(angle)):
+        raise ValueError('station fine observation')
+    tenths=int(round(abs(angle)*10))
+    if tenths>9999:raise ValueError('station fine angle')
+    return '%04d%04d2A%s%04d' % (u,v,'-' if angle<0 else '+',tenths)
+
+
+def station_joint_center(full_frame,fine_frame,target=DEFAULT_TARGET,
+                         previous=None,line_previous=None,diagnostics=None):
+    """Same-capture direction on a small view, native fit of its middle only.
+
+    Every outside ring still passes concentric-edge and shadow validation on
+    current pixels. History is only a search seed, never a cached observation.
+    """
+    line_diagnostics={}
+    line=find_station_center(full_frame,fine=False,target=target,
+                             previous=line_previous,diagnostics=line_diagnostics,
+                             native_refine=False)
+    if diagnostics is not None:diagnostics.update(line_diagnostics)
+    if line is None or line.get('kind','center')!='center':
+        if diagnostics is not None: diagnostics['rejected_at']='three_ring_confirmation'
+        return None
+    if diagnostics is not None:
+        diagnostics['line_center']=[float(line['u']),float(line['v'])]
+        diagnostics['line_circles']=line.get('circles')
+        diagnostics['line_angle_deg']=float(line['line_angle_deg'])
+    if full_frame.shape[:2]==(2464,3264):
+        sx,sy=3264/636,2464/480
+        u=LEGACY_FINE_TARGET[0]+(line['u']-target[0])*sx
+        v=LEGACY_FINE_TARGET[1]+(line['v']-target[1])*sy
+    else:
+        # Retain the legacy non-CSI crop mapping.
+        sx,sy=fine_frame.shape[1]/640,fine_frame.shape[0]/480
+        u,v=line['u']*sx,line['v']*sy
+    if diagnostics is not None: diagnostics['native_seed']=[float(u),float(v)]
+    if not (0<=u<fine_frame.shape[1] and 0<=v<fine_frame.shape[0]):
+        if diagnostics is not None: diagnostics['rejected_at']='outside_crop'
+        return None
+    # Retain the existing fine-stage acquisition window (100 small-view
+    # pixels = 300 native crop pixels). Never act on a distant corner ring.
+    if abs(u-LEGACY_FINE_TARGET[0])>300 or abs(v-LEGACY_FINE_TARGET[1])>300:
+        if diagnostics is not None: diagnostics['rejected_at']='outside_fine_window'
+        return None
+    # Resolve the circle locally rather than treating a reduced-image centre
+    # as a native fitting seed. Laminate/glare can bias that centre by pixels.
+    center=find_station_center(fine_frame,fine=True,previous=(u,v),local_only=True)
+    if center is None:
+        if diagnostics is not None: diagnostics['rejected_at']='native_middle_fit'
+        return None
+    if diagnostics is not None: diagnostics['native_center']=[float(center['u']),float(center['v'])]
+    if math.hypot((center['u']-u)/sx,(center['v']-v)/sy)>12:
+        if diagnostics is not None: diagnostics['rejected_at']='middle_identity_mismatch'
+        return None
+    return dict(center,line_angle_deg=float(line['line_angle_deg']),
+                line_circles=line.get('circles'))

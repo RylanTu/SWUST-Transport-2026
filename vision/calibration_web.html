@@ -6,7 +6,7 @@
 #visionMode{font:inherit;background:#26374b;border:1px solid #40536b;border-radius:9px;padding:9px;color:var(--text)}
 .pageNav{display:flex;gap:5px;flex-wrap:wrap}.pageNav a{color:var(--blue);text-decoration:none;padding:6px 9px;border:1px solid var(--line);border-radius:7px;white-space:nowrap}.pageNav a[aria-current=page]{background:#245e49;color:#fff;border-color:#429574}.headerTools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 </style></head><body><main>
-<header><div><div class="tag">SWUST · TRANSPORT 2026</div><h1>视觉与机构标定台</h1><p>按任务查看物块顶面或加工区圆环，再核对圆心与微调目标。</p></div><div class="headerTools"><span class="pill" id="badge">连接网页中…</span><nav class="pageNav" aria-label="标定页面切换"><a href="/">原料区夹取</a><a href="/placement">放置标定</a><a href="/advanced" aria-current="page">基础与高级</a></nav></div></header>
+<header><div><div class="tag">SWUST · TRANSPORT 2026</div><h1>视觉与机构标定台</h1><p>按任务查看物块顶面或加工区圆环，再核对圆心与微调目标。</p></div><div class="headerTools"><span class="pill" id="badge">连接网页中…</span><nav class="pageNav" aria-label="标定页面切换"><a href="/">原料区夹取</a><a href="/placement">放置标定</a><a href="/color-threshold">颜色阈值</a><a href="/advanced" aria-current="page">基础与高级</a></nav></div></header>
 <div class="note">先正常跑图、扫码，等主控显示 <b>RAW GRAB DEBUG</b>（已自动对齐并暂停视觉），再查询主控、启动预览。<br><span class="hint">网页启动不会自动移动机构。保存对齐参数后，需导出配置并重新编译烧录才会改变 STM32 自动对齐。</span></div>
 <div class="layout"><div>
 <section class="card"><div class="row between"><h2 style="margin:0">实时视觉</h2><span class="hint" id="cameraState">相机关闭</span></div>

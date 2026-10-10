@@ -1,5 +1,6 @@
 """Jetson LAN calibration panel. Python3.6+, existing OpenCV/pyserial only."""
 import argparse
+from color_threshold_samples import ColorThresholdSamples
 import copy
 import json
 import math
@@ -65,6 +66,11 @@ def material_candidates(frame, config=None):
     rows.extend(row for row in material_top_circles(frame,None,allow_black=True,
                                                     hough_param2=15)
                 if row['color']=='5')
+    present={row['color'] for row in rows}
+    if frame is not None and len(present)<6:
+        rows.extend(row for row in material_top_circles(frame,36,allow_black=True,
+                                                       hough_param2=15)
+                    if row.get('partial') and row['color'] not in present)
     if frame is None or not config:
         return rows
     rows=[row for row in rows if candidate_region_is_full(frame,row,row['color'],color_mask)]
@@ -201,6 +207,7 @@ class Panel:
         self.settings_path=Path(settings_path)
         self.port=port
         self.lock=threading.RLock()
+        self.threshold_samples=ColorThresholdSamples()
         self.motion_lock=threading.Lock()
         self.cancel=threading.Event()
         self.token=secrets.token_urlsafe(24)
@@ -290,8 +297,17 @@ class Panel:
             raise ValueError('请选择有效颜色')
         if data.get('operation')=='get':
             return dict(color=code,group=group,bands=copy.deepcopy(
-                COLOR_CALIBRATION.ranges(group).get(code, [])))
-        if data.get('operation')=='auto':
+                COLOR_CALIBRATION.ranges(group).get(code, [])),
+                sample_count=self.threshold_samples.count(group,code))
+        operation=data.get('operation')
+        if operation=='clear_samples':
+            with self.lock: self.threshold_samples.clear(group,code)
+            return dict(color=code,group=group,sample_count=0)
+        if operation=='auto' and data.get('use_samples') is True:
+            with self.lock: result=self.threshold_samples.propose(group,code)
+            result.update(color=code,group=group)
+            return result
+        if operation in ('auto','sample'):
             with self.lock:
                 if not self.frozen or not self.frozen_id or data.get('frame_id')!=self.frozen_id:
                     raise ValueError('画面已变化，请重新冻结并框选颜色区域')
@@ -305,15 +321,16 @@ class Panel:
             if w<10 or h<10 or x<0 or y<0 or x+w>frame.shape[1] or y+h>frame.shape[0]:
                 raise ValueError('采样框至少 10×10 像素，且必须位于画面内')
             points=cv2.cvtColor(frame[y:y+h,x:x+w],cv2.COLOR_BGR2HSV).reshape(-1,3)
-            # Use the established circular-hue/percentile estimator on an
-            # isolated draft. Neither saved ranges nor screen drafts change.
-            draft=copy.deepcopy(COLOR_CALIBRATION)
-            draft.cancel();draft.begin()
-            try: quality,coverage=draft.sample(group,code,points)
+            try:
+                with self.lock:
+                    if operation=='sample':
+                        count=self.threshold_samples.add(COLOR_CALIBRATION,group,code,points)
+                        return dict(color=code,group=group,sample_count=count,saved=False)
+                    result=ColorThresholdSamples.estimate(COLOR_CALIBRATION,group,code,points)
             except RecognitionError:
-                raise ValueError('采样颜色不集中或有效像素太少，请缩小框选区域，避开背景和强反光')
-            return dict(color=code,group=group,bands=copy.deepcopy(draft.ranges(group,draft=True)[code]),
-                        quality=quality,coverage=coverage,roi=roi,saved=False)
+                raise ValueError('采样颜色不集中或位置间色相差异太大，请避开背景和强反光')
+            result.update(color=code,group=group,roi=roi,saved=False,sample_count=1)
+            return result
         if data.get('operation')!='save':
             raise ValueError('颜色阈值操作无效')
         bands=data.get('bands')
@@ -772,7 +789,10 @@ class Panel:
                 import fcntl,termios
                 fcntl.ioctl(port.fileno(),termios.TIOCEXCL)
                 port.reset_input_buffer()
-                version=request(port,0,'Q',0)
+                try:
+                    version=request(port,0,'Q',0)
+                except TimeoutError as exc:
+                    raise ValueError('查询主控无应答：请确认已烧录 RawGraspDebug.hex（RAW_GRAB_DEBUG_MODE=1），正式比赛固件不响应标定查询；同时检查串口、9600波特率和主控供电') from exc
                 if version not in VERSIONS: raise ValueError('主控固件未知：'+version)
                 with self.lock: self.state['version']=version
                 if action.startswith('nav_') or version.startswith('NAV POINT'):
@@ -1116,6 +1136,11 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/':
                 page=Path(__file__).with_name('fine_calibration.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
                 self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/color-threshold':
+                page=Path(__file__).with_name('color_threshold.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
+                self.send(200,page,'text/html; charset=utf-8')
+            elif path=='/color_threshold_ui.js':
+                self.send(200,Path(__file__).with_name('color_threshold_ui.js').read_text(encoding='utf-8'),'text/javascript; charset=utf-8')
             elif path=='/advanced':
                 page=Path(__file__).with_name('calibration_web.html').read_text(encoding='utf-8').replace('__TOKEN__',panel.token)
                 self.send(200,page,'text/html; charset=utf-8')

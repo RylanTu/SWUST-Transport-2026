@@ -8,11 +8,12 @@ from types import SimpleNamespace
 import numpy as np
 from height_grasp import (calibrate, solve, header, target_height_mm, pixel_at_reference_height,
                           arm_xy_at_pose, fine_offset, compensated_pose, pixel_for_body_xy_at_reference)
-from height_grasp import fine_grid_plan
+from height_grasp import fine_grid_plan, GraspDistanceError
 from calibration_workflow import Workflow
 
 
 def add_target_search_stubs(scope):
+    scope['GraspDistanceError']=GraspDistanceError
     # Geometry/state-machine tests use symbolic frames. The real cropped
     # detector and map-cache behaviour are exercised in test_material_circle_fast.
     scope['undistort_maps'] = lambda *args: (None, None)
@@ -54,9 +55,9 @@ class HeightGraspTests(unittest.TestCase):
         c=calibrate(data)
         self.assertEqual(c['push_max_mm'],190)
         solve(c,319.5,((189-100)/200)*479,height=0)
-        with self.assertRaisesRegex(ValueError,'190'):
+        with self.assertRaisesRegex(GraspDistanceError,'190'):
             solve(c,319.5,((191-100)/200)*479,height=0)
-        self.assertIn('RH_PUSH_MAX_MM 1.900000000e+02f',header(c))
+        self.assertIn('RH_PUSH_MAX_MM 190.0f',header(c))
     def test_raw_flow_waits_and_does_not_move_chassis(self):
         root=Path(__file__).resolve().parents[1]
         source=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
@@ -64,7 +65,7 @@ class HeightGraspTests(unittest.TestCase):
         self.assertNotIn('nav_camera_adjust',source)
         main=(root/'firmware/app/main.c').read_text(encoding='utf-8')
         start=main.index('static uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
-        self.assertIn('return raw_height_collect(batch, plan, stats);',main[start:start+180])
+        self.assertIn('returnraw_height_collect(batch,plan,stats);',''.join(main[start:start+180].split()))
         self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
     def test_height_and_offset_rays(self):
@@ -330,6 +331,42 @@ class HeightGraspTests(unittest.TestCase):
         scope['run_height_grasp_target']('5')
         self.assertEqual(seen,[True]*4)
         self.assertEqual(sent,[('0351020250',80)])
+
+    def test_fine_compensation_reports_distance_as_retryable(self):
+        c=calibrate(fixture())
+        with mock.patch('height_grasp.fine_offset',return_value=(0,20)):
+            with self.assertRaises(GraspDistanceError):
+                compensated_pose(c,319.5,239.5,100)
+
+    def test_distance_retry_reacquires_a_moved_target_before_sending(self):
+        tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
+        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
+        pose=dict(x_mm=10,y_mm=20,push_mm=100,yaw_deg=180,lift_mm=45)
+        for stage in ('initial','rounded'):
+            with self.subTest(stage=stage):
+                detector=mock.Mock(side_effect=[[dict(color='5',u=u,v=200,r=36,quality=.9)]
+                                               for u in (350,350,450,450)])
+                desired=dict(pose,correction_x_mm=0,correction_y_mm=0)
+                mapping=mock.Mock(side_effect=[GraspDistanceError('推出202.5'),desired] if stage=='initial'
+                                  else [desired,desired])
+                encoded=mock.Mock(side_effect=[GraspDistanceError('推出190.1'),pose] if stage=='rounded'
+                                  else [pose])
+                sent=[]
+                scope=dict(np=np,time=__import__('time'),GraspDistanceError=GraspDistanceError,
+                    cv2=SimpleNamespace(remap=lambda frame,*args:frame,INTER_LINEAR=1),
+                    cap=object(),prepare_raw_camera=lambda:None,read_raw_frame=lambda c:object(),
+                    material_top_circles=detector,color_mask=None,
+                    select_top_candidate=lambda rows,config:rows[0],candidate_region_is_full=lambda *args:True,
+                    load_height_vision_config=lambda:dict(camera_matrix=np.eye(3),distortion=[0]*5),
+                    resolve_height_grasp=lambda *args:140,center_bias=lambda *args:(0,0),
+                    compensated_pose=mapping,solve_height_grasp=encoded,
+                    pixel_at_reference_height=lambda c,u,v,h:(u,v),
+                    MSG_POSITION=80,send_data=lambda *args:sent.append(args))
+                add_target_search_stubs(scope)
+                exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
+                scope['run_height_grasp_target']('5')
+                self.assertEqual(detector.call_count,4)
+                self.assertEqual(sent,[('0450020050',80)])
 
     def test_confirmed_circle_bias_changes_only_outgoing_visual_pixel(self):
         import time

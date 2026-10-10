@@ -8,9 +8,15 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / 'firmware/app/main.c').read_text(encoding='utf-8')
 NAV = (ROOT / 'firmware/app/navigation_config.h').read_text(encoding='utf-8')
 GRAPH = MAIN[MAIN.index('#define NAV_NODE_COUNT'):MAIN.index('/* ROUTE_GRAPH_TEST_END */')]
-JOIN = MAIN[MAIN.index('static uint8_t nav_join_qr_route('):
-            MAIN.index('static uint8_t navigate_start_to_qr(',
-                       MAIN.index('static uint8_t nav_join_qr_route('))]
+start = MAIN.index('static uint8_t nav_join_qr_route(')
+end = MAIN.index('{', start) + 1
+depth = 1
+while depth:
+    if MAIN[end] == '{': depth += 1
+    elif MAIN[end] == '}': depth -= 1
+    end += 1
+JOIN = MAIN[start:end] + '\n'
+
 
 HARNESS = r'''
 #include <assert.h>
@@ -113,6 +119,7 @@ def test_joined_route():
             c_path.write_text(source, encoding='utf-8')
             subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror',
                             '-I', str(ROOT / 'firmware/drivers/board'),
+                            '-I', str(ROOT / 'firmware/app'),
                             str(c_path), '-lm', '-o', str(exe_path)], check=True)
             subprocess.run([str(exe_path)], check=True)
 

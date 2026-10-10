@@ -184,7 +184,7 @@ void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint1
 	/* Wait for the longest wheel's trapezoidal move, then camera settling.
 	 * The following visual read verifies the real chassis position. */
 	car_move_delay((float)steps.longest/CAR_Y_PULSES_PER_MM,accel,speed,1);
-	delay_ms1(100);
+	/* The next request validates two fresh stable camera frames. */
 }
 
 //当y>0时左移

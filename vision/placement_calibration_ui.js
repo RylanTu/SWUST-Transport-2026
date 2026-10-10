@@ -25,6 +25,10 @@ async function alignToSaved(){await runAction('query');if(!liveState.pose_ready|
 async function savePose(){await runAction('query');const body={operation:'save_pose',group:$('group').value,slot:Number($('slot').value),confirmed:$('confirmed').checked};if(body.group==='tray')body.dropoff_lift_mm=val('dropLift','转盘放置升降',0,135,true);liveState.placement=await post('/api/placement',body);render();loadSelected();$('hint').textContent='已将刚查询的主控实际姿态保存到所选工位。下载 placement_config.h 后替换固件头文件并用 Keil 编译。'}
 $('group').onchange=loadSelected;$('slot').onchange=loadSelected;
 $('query').onclick=()=>task(()=>runAction('query'));
+$('prepare').onclick=()=>task(async()=>{
+  await runAction('prepare');
+  $('hint').textContent='机械臂准备位已建立。可查询姿态、三圆对正，再从转盘取料并试放。';
+});
 $('stationAlign').onclick=()=>task(async()=>{
   const group=$('group').value;
   if(group==='tray')throw Error('车上转盘不使用三圆对正；请选择粗加工或暂存工位');

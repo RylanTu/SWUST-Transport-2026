@@ -94,6 +94,17 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
     u,v=round(row['u']),round(row['v'])
     if not (0<=u<frame.shape[1] and 0<=v<frame.shape[0]):
         return False
+    if row.get('partial'):
+        # The inferred centre itself may lie under the claw. Require the
+        # validated exposed arc and an in-frame cap, not centre-pixel colour.
+        clearance=min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)
+        return (clearance>1.2*float(row['r']) and
+                row.get('arc_fit_error',float('inf'))<=1 and
+                row.get('support',0)>=(10 if str(color)=='5' else 6)/24.)
+    if str(color)=='5' and row.get('black_geometry'):
+        # Geometry already validates a full neutral disc and its circular
+        # brightness boundary, even when reflection lies outside the HSV band.
+        return min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)>1.6*float(row['r'])
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     mask=mask_for_color(hsv,str(color),'material')
     _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
@@ -129,3 +140,15 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
     # isolated objects and pale cyan retain their saved threshold behaviour.
     if str(color)=='1' and (face_saturation<80 or row.get('coverage',1)<.8):return False
     return face_saturation-float(np.median(patch[surround]))>=10
+
+
+_raw_observation_writer=None
+
+def queue_raw_observation(frame,metadata,directory):
+    """Bounded background capture for diagnosing false grasp targets."""
+    global _raw_observation_writer
+    if _raw_observation_writer is None:
+        from station_failure_writer import StationFailureWriter
+        from station_ring import save_station_failure
+        _raw_observation_writer=StationFailureWriter(save_station_failure)
+    return _raw_observation_writer.submit(frame,metadata,directory)

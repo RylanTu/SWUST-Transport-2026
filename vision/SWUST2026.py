@@ -9,6 +9,8 @@ import time
 import threading
 import re
 from collections import defaultdict, deque
+from station_failure_writer import StationFailureWriter
+from station_trace import StationTrace, StationTraceWriter
 from qr_capture import configure_qr_exposure
 from qr_diagnostics import QRFrameRecorder
 from material_circle_fast import target_circles, undistort_maps
@@ -17,12 +19,12 @@ try:
 except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
-from height_grasp import (solve as solve_height_grasp,
+from height_grasp import (GraspDistanceError, solve as solve_height_grasp,
                           target_height_mm as resolve_height_grasp,
                           pixel_at_reference_height, compensated_pose,
                           pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target,
-                          fine_station_crop, coarse_packet_center,
+                          fine_station_crop, coarse_packet_center, station_joint_center, station_fine_packet,
                           station_coarse_packet, station_undistort, fine_station_roi, save_station_failure)
 from material_center_calibration import (center_bias, select_top_candidate,
                                          candidate_region_is_full)
@@ -144,7 +146,8 @@ class ColorCalibration:
         if len(points) < 100 or not np.isfinite(points).all():
             raise RecognitionError('CAL QUALITY')
         if code == '5':
-            valid = points[:, 2] <= 100
+            # Reflected black caps are neutral grey; reject coloured/bright floor.
+            valid = (points[:, 2] <= 65) | ((points[:, 1] <= 80) & (points[:, 2] <= 110))
         else:
             valid = (points[:, 1] >= 35) & (points[:, 2] >= 35) & (points[:, 2] <= 250)
         coverage = float(np.mean(valid))
@@ -154,9 +157,12 @@ class ColorCalibration:
         lo = np.percentile(colored, 5, axis=0)
         hi = np.percentile(colored, 95, axis=0)
         if code == '5':
-            if np.median(colored[:, 2]) > 75:
+            if np.median(colored[:, 2]) > 100:
                 raise RecognitionError('CAL QUALITY')
-            bands = [[[0, 0, 0], [180, 255, min(100, int(hi[2])+self.margins[2])]]]
+            ceiling = min(120, int(hi[2])+self.margins[2])
+            bands = [[[0, 0, 0], [180, 255, min(65, ceiling)]]]
+            if ceiling > 65:
+                bands.append([[0, 0, 66], [180, 80, ceiling]])
             spread = hi[2]-lo[2]
         else:
             # Hue is circular (179 and 0 are adjacent), including red across zero.
@@ -276,17 +282,17 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25):
+                         hough_param2=25, target_color=None):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
-    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=hough_param2,minRadius=18,maxRadius=65)
-    if circles is None:return []
-    edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    from material_circle_fast import material_edge_candidates
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2)
+    if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
     rows=[]
-    for u,v,r in circles[0]:
+    for u,v,r,source in circles[0]:
+        edge_distance=edge_channels[int(source)]
         # Evaluate the whole perimeter, rather than a short arc on the side wall.
         xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
         ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
@@ -305,15 +311,22 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
         scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
+        from material_circle_fast import black_top_is_valid
+        black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
+        if black_valid: scores['5']=max(scores.get('5',0),.9)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
+        # V only supplements colours with weak grayscale/reflective edges.
+        # Red needs stronger full-edge/face evidence on V; yellow/cyan stay unchanged.
+        if source and code not in ('3','4','5'):
+            if code!='1' or support<.9 or coverage<.85:continue
         # A black circle may be part of the claw/wheel; opt in only after calibration.
-        if code=='5' and not allow_black:continue
+        if code=='5' and not black_valid:continue
         # Reflection/shading can leave much of a real face outside saved S/V bands.
         # Require enough colour evidence and a dominant winner among that evidence.
         evidence=sum(scores[item] for item in ranked)
         if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
-        moments=cv2.moments(cv2.bitwise_and(local_masks[code],face))
+        moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
         cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
         # Compare brightness only with a mostly red surrounding ring. A white
@@ -329,7 +342,7 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
                     face_brightness<=
                     np.percentile(local_hsv[:,:,2][red_ring>0],25)+5):continue
-        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality,black_geometry=bool(black_valid)))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
@@ -346,8 +359,10 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     rows=selected
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
-    from material_circle_fast import refine_centers
-    return sorted(refine_centers(frame, rows),key=lambda row:row['v'])
+    from material_circle_fast import refine_centers, occluded_top_circles
+    rows=refine_centers(frame, rows)
+    rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    return sorted(rows,key=lambda row:row['v'])
 
 
 def working_frame(frame, size=(640, 480)):
@@ -799,14 +814,20 @@ roi_params1 = (150,300,160,160)  # 左下角A1
 roi_params2 = (330, 300, 160,160) # 右下角A2
 roi_param_zhuazi=(210,300,220,160)#爪子
 
-ser = serial.Serial(
-    port='/dev/ttyUSB0',      # 根据你的STM32实际端口进行修改
-    baudrate=9600,            # 设置波特率为9600
-    bytesize=serial.EIGHTBITS, # 数据位为8
-    stopbits=serial.STOPBITS_ONE,  # 停止位为1
-    parity=serial.PARITY_NONE,     # 校验位为None 
-    timeout=0.1
-)
+def open_startup_serial():
+    """Wait for the STM32 USB port; do not restart or send ready while absent."""
+    attempts=0
+    while True:
+        try:
+            return serial.Serial(port='/dev/ttyUSB0',baudrate=9600,
+                                 bytesize=serial.EIGHTBITS,stopbits=serial.STOPBITS_ONE,
+                                 parity=serial.PARITY_NONE,timeout=.1)
+        except (OSError,serial.SerialException) as error:
+            if attempts%10==0: print('SERIAL startup waiting:',error,flush=True)
+            attempts+=1
+            time.sleep(1)
+
+ser=open_startup_serial()
 
 FRAME_HEAD = 0xFF
 FRAME_TAIL = 0xFE
@@ -1123,10 +1144,9 @@ def run_height_grasp_target(color, height_mm=None):
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
-        # The yellow cylinder side can form a larger circle when the scene is dim.
-        # Keep yellow on the tested top-face radius; other colours retain their
-        # existing unconstrained radius search.
-        expected_radius=36 if str(color)=='2' else None
+        # All colours use the measured top-face size. Small red marks or a
+        # large coloured ground rim must not become a grasp target.
+        expected_radius=36
         tick=time.monotonic()
         rows=target_circles(frame,color,material_top_circles,color_mask,
                            expected_radius,previous,
@@ -1167,26 +1187,37 @@ def run_height_grasp_target(color, height_mm=None):
             detected_u,detected_v=float(averaged[0]),float(averaged[1])
             bias_u,bias_v=center_bias(config,color,detected_u,detected_v)
             corrected_u,corrected_v=detected_u+bias_u,detected_v+bias_v
-            solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
-                                    input_undistorted=True)
-            if solved['correction_x_mm'] or solved['correction_y_mm']:
-                output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
-            else:
-                output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
-            packet_u,packet_v=round(output_u),round(output_v)
-            if not 0<=packet_u<=639 or not 0<=packet_v<=479:
-                # A visible edge target can map outside the MCU's pixel domain.
-                # Wait for an encodable observation; never clip the XY mapping.
+            try:
+                solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
+                                        input_undistorted=True)
+                if solved['correction_x_mm'] or solved['correction_y_mm']:
+                    output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
+                else:
+                    output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
+                packet_u,packet_v=round(output_u),round(output_v)
+                if not 0<=packet_u<=639 or not 0<=packet_v<=479:
+                    # A visible edge target can map outside the MCU's pixel domain.
+                    # Wait for an encodable observation; never clip the XY mapping.
+                    outside_count+=1
+                    now=time.monotonic()
+                    if now-last_outside_log>=1:
+                        print('RAW_SKIP color=%s reason=HEIGHT_PIXEL_RANGE detected=%.1f,%.1f encoded=%d,%d' %
+                              (color,detected_u,detected_v,packet_u,packet_v),flush=True)
+                        last_outside_log=now
+                    previous=None; centers=[]
+                    continue
+                # Check what the unchanged MCU formula will calculate after pixel rounding.
+                encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            except GraspDistanceError as exc:
+                # Wait for this colour to rotate into reach. Discard the old
+                # seed so a different reachable position can be acquired.
                 outside_count+=1
                 now=time.monotonic()
                 if now-last_outside_log>=1:
-                    print('RAW_SKIP color=%s reason=HEIGHT_PIXEL_RANGE detected=%.1f,%.1f encoded=%d,%d' %
-                          (color,detected_u,detected_v,packet_u,packet_v),flush=True)
+                    print('RAW_RETRY color=%s reason=PUSH_RANGE detail=%s' % (color,exc),flush=True)
                     last_outside_log=now
-                previous=None; centers=[]
+                previous=None; centers=[]; missed=0
                 continue
-            # Check what the unchanged MCU formula will calculate after pixel rounding.
-            encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
             error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
             if error>2:
                 raise RecognitionError('HEIGHT MAP ERROR')
@@ -1196,6 +1227,15 @@ def run_height_grasp_target(color, height_mm=None):
             print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d outside=%d' %
                   (color,(time.monotonic()-started)*1000,frame_count,
                    capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count,outside_count),flush=True)
+            try:
+                from material_center_calibration import queue_raw_observation
+                queue_raw_observation(frame,dict(color=str(color),u=detected_u,v=detected_v,
+                    radius=float(row['r']),quality=float(row.get('quality',0)),
+                    packet_u=int(packet_u),packet_v=int(packet_v),
+                    push_mm=float(encoded['push_mm']),yaw_deg=float(encoded['yaw_deg'])),
+                    str(Path(__file__).resolve().parent/'raw_target_captures'))
+            except Exception as exc:
+                print('RAW archive skipped:',exc,flush=True)
             send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
             return
 
@@ -2673,7 +2713,10 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
     return frame if fine else working_frame(frame,(640,480))
 
 
-def run_station_center(precision="coarse"):
+_station_failure_writer = None
+_station_trace_writer = None
+
+def run_station_center(precision="coarse", archive=False):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
@@ -2720,6 +2763,13 @@ def run_station_center(precision="coarse"):
     blank_frames = 0
     no_ground_rings = False
     coarse_previous = None
+    trace = None
+    if archive:
+        global _station_trace_writer
+        if _station_trace_writer is None:
+            _station_trace_writer = StationTraceWriter(os.getenv('SWUST_STACK_TRACE_ARCHIVE',
+                str(Path(__file__).resolve().parent / 'stack_alignment_captures')))
+        trace = StationTrace(_station_trace_writer, precision, target)
 
     while time.time() - started < 8.0:
         tick=time.monotonic()
@@ -2728,9 +2778,14 @@ def run_station_center(precision="coarse"):
         if not ok:
             time.sleep(0.03)
             continue
+        raw_frame = frame
         tick=time.monotonic()
         try:
-            frame=station_view(frame,fine,target,calibration)
+            full_view=station_view(frame,False,target,calibration) if fine else None
+            # Correct the full capture once; the fine ROI is a view of those
+            # same native pixels, avoiding a second lens remap.
+            frame=(fine_station_crop(full_view,target) if fine and full_view.shape[:2]==(2464,3264)
+                   else station_view(frame,fine,target,calibration))
         except RecognitionError as exc:
             print('STATION view error:', exc)
             send_data(str(exc), MSG_ERROR)
@@ -2740,10 +2795,16 @@ def run_station_center(precision="coarse"):
         frames_read += 1
         diagnostics={}
         tick=time.monotonic()
-        result = find_station_center(frame, fine=fine, target=target,
-                                     previous=(center_samples[-1] if fine and center_samples else coarse_previous),
-                                     diagnostics=diagnostics)
+        if fine:
+            result=station_joint_center(full_view,frame,target,
+                        previous=(center_samples[-1] if center_samples else None),
+                        line_previous=coarse_previous,diagnostics=diagnostics)
+        else:
+            result=find_station_center(frame,fine=False,target=target,
+                                       previous=coarse_previous,diagnostics=diagnostics)
         detect_seconds+=time.monotonic()-tick
+        if trace is not None:
+            trace.observe(raw_frame, full_view if fine else frame, frame, result, diagnostics)
         blank_frames = blank_frames+1 if diagnostics.get('ground_rings')==0 else 0
         if not fine and blank_frames>=3:
             no_ground_rings=True
@@ -2753,8 +2814,7 @@ def run_station_center(precision="coarse"):
             center_samples = []
             line_samples = []
             continue
-        if not fine:
-            coarse_previous = result.get('circles')
+        coarse_previous = result.get('line_circles') if fine else result.get('circles')
         frames_detected += 1
         kind = result.get('kind', 'center')
         identity=(kind,result.get('search_axis','x'))
@@ -2767,15 +2827,14 @@ def run_station_center(precision="coarse"):
         # Confirm the same physical ring across frames and use its median.
         if center_samples and (
                 np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)
-                or (not fine and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
+                or (line_samples and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
             center_samples = []
             line_samples = []
             search_samples = []
         center_samples.append(center)
         center_samples = center_samples[-stable_required:]
-        if not fine:
-            line_samples.append(float(result['line_angle_deg']))
-            line_samples = line_samples[-stable_required:]
+        line_samples.append(float(result['line_angle_deg']))
+        line_samples = line_samples[-stable_required:]
         if kind == 'search':
             search_samples.append(float(result['search_mm']))
             search_samples = search_samples[-stable_required:]
@@ -2788,9 +2847,11 @@ def run_station_center(precision="coarse"):
                                                        search_mm=float(np.median(search_samples))))
                     print('STATION two-ring search packet=%s' % packet)
                     send_data(packet, MSG_POSITION)
+                    if trace is not None: trace.finish('search', packet)
                     return True
                 packet_center = tuple(int(round(value)) for value in center) if fine else coarse_packet_center(center, target)
-                packet = (f"{packet_center[0]:04}{packet_center[1]:04}2" if fine else
+                packet = (station_fine_packet(dict(u=center[0],v=center[1],
+                                                 line_angle_deg=float(np.median(line_samples)))) if fine else
                           station_coarse_packet({'u': center[0], 'v': center[1],
                                                  'line_angle_deg': float(np.median(line_samples))}, target))
             except ValueError:
@@ -2802,21 +2863,22 @@ def run_station_center(precision="coarse"):
                   (precision,(time.time()-started)*1000,frames_read,frames_detected,
                    capture_seconds*1000,view_seconds*1000,detect_seconds*1000),flush=True)
             send_data(packet, MSG_POSITION)
+            if trace is not None: trace.finish('accepted', packet)
             return True
 
     print('STATION %s middle ring unavailable' % precision)
     send_data("000000004N" if no_ground_rings else "000000004", MSG_POSITION)
-    # Reply first; disk IO must not delay the controller's retry/fallback.
-    try:
-        saved = save_station_failure(last_frame, dict(
-            precision=precision, target=list(target), frames_read=frames_read,
-            frames_detected=frames_detected, stable_frames=len(center_samples),
-            reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
-            captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
-                str(Path(__file__).resolve().parent / 'station_failure_captures')))
-        print('STATION failure image:', saved)
-    except (OSError, ValueError, cv2.error) as exc:
-        print('STATION failure archive error:', exc)
+    if trace is not None: trace.finish('unavailable')
+    # Archive independently: replying first alone still blocked the next request.
+    global _station_failure_writer
+    if _station_failure_writer is None:
+        _station_failure_writer = StationFailureWriter(save_station_failure)
+    _station_failure_writer.submit(last_frame, dict(
+        precision=precision, target=list(target), frames_read=frames_read,
+        frames_detected=frames_detected, stable_frames=len(center_samples),
+        reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
+        captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
+            str(Path(__file__).resolve().parent / 'station_failure_captures')))
     return False
 
 
@@ -3334,9 +3396,9 @@ class SerialInterruptHandler:
             if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "9":
-            run_station_center("coarse")
+            run_station_center("coarse", archive=True)
         elif data == "0":
-            run_station_center("fine")
+            run_station_center("fine", archive=True)
             if cap2 is not cap and cap2 and cap2.isOpened():
                 cap2.release()
         elif data == "d":
@@ -3348,6 +3410,23 @@ class SerialInterruptHandler:
         elif data == "end":
             print(f"任务序列完成。")
             self.running = False
+    def recover_serial(self):
+        """Keep cameras/task state across USB disconnects; never resend ready."""
+        global ser,_serial_pending
+        port,baud=ser.port,ser.baudrate
+        try:ser.close()
+        except (OSError,serial.SerialException):pass
+        while self.running:
+            try:
+                ser=serial.Serial(port=port,baudrate=baud,timeout=0.1)
+                _serial_pending=''
+                print('SERIAL reconnected; task state retained, no startup ready',flush=True)
+                return True
+            except (OSError,serial.SerialException) as exc:
+                print('SERIAL waiting for reconnect:',exc,flush=True)
+                time.sleep(1)
+        return False
+
     def run(self):
         """主运行循环"""
         global task_cap
@@ -3368,20 +3447,28 @@ class SerialInterruptHandler:
         send_data("ready", MSG_STATUS)
         print("已发送ready")
         
+        pending_command=None
         try:
             while self.running:
                 if self.paused:
                     # Keep the service alive so Restart=always cannot reopen UART.
                     time.sleep(0.1)
                     continue
-                # 使用中断机制检查串口数据
-                data = receive_data()
-                if data:
-                    self.handle_serial_data(data)
-                else:
-                    # 没有数据时短暂休眠，减少CPU占用
-                    time.sleep(0.01)
-                self.deliver_task_if_ready()
+                try:
+                    data=pending_command or receive_data()
+                    if data:
+                        pending_command=data
+                        self.handle_serial_data(data)
+                        pending_command=None
+                    else:
+                        time.sleep(0.01)
+                    self.deliver_task_if_ready()
+                except (OSError,serial.SerialException) as exc:
+                    print('SERIAL I/O interrupted:',exc,flush=True)
+                    if not self.recover_serial():break
+                    # If a requested observation failed to send, restart that
+                    # observation using fresh frames. Never resend saved coordinates.
+                    continue
                     
                 # 检查长时间未收到数据的情况
                 if time.time() - self.last_data_time > 300:  # 60秒无数据

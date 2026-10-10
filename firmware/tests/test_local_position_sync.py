@@ -28,7 +28,6 @@ static void Emm_V5_Pos_Control(uint8_t a,uint8_t dir,uint16_t speed,uint8_t acce
     ++staged;
 }
 static void delay_ms(unsigned n) {assert(n==5);}
-static void delay_ms1(unsigned n) {assert(n==100);}
 static void Emm_V5_Synchronous_motion(unsigned a) {assert(a==0 && staged==4);++triggered;}
 static double car_move_delay(float mm,uint16_t a,uint16_t speed,uint8_t dir) {
     assert(mm>0 && a==230 && speed==requested_speed && dir==1);return 0;

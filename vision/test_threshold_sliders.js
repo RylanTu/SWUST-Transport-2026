@@ -10,7 +10,7 @@ class Element {
   querySelectorAll(selector){const all=this.children.flatMap(e=>[e,...e.querySelectorAll('*')]);return selector==='*'?all:all.filter(e=>selector==='.thresholdGrid'?e.className==='thresholdGrid':e.tag==='input'&&e.dataset.thresholdValue)}
 }
 const fields={thresholdBands:new Element('div'),thresholdStatus:new Element('span'),thresholdColor:{value:'1'}};
-const source=fs.readFileSync(__dirname+'/fine_calibration_ui.js','utf8');
+const source=fs.readFileSync(__dirname+'/color_threshold_ui.js','utf8');
 const part=source.slice(source.indexOf('function renderThresholdBands('),source.indexOf('async function refreshThresholdPreview('));
 const scope={document:{createElement:tag=>new Element(tag)},$:id=>fields[id],colorNames:{'1':'红'}};
 vm.createContext(scope);vm.runInContext(part,scope);

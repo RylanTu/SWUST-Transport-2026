@@ -35,11 +35,11 @@ class AlignmentTests(unittest.TestCase):
     def test_fine_blank_frames_do_not_request_retreat(self):
         p=Port();cancel=Event();count=0
         def frames(previous):return np.zeros((2464,3264,3),np.uint8),previous+1,time.monotonic()+1
-        def detect(frame,**kw):
+        def detect(full,frame,*args,**kw):
             nonlocal count
             count+=1;kw['diagnostics']['ground_rings']=0
             if count==3:cancel.set()
-        with patch.object(align,'find_station_center',side_effect=detect):
+        with patch.object(align,'station_joint_center',side_effect=detect):
             align.respond_station(p,'0',frames,None,(340,140),cancel)
         self.assertEqual(p.sent,[align.make_frame('P','000000004')])
 
@@ -70,14 +70,14 @@ class AlignmentTests(unittest.TestCase):
         self.assertEqual(result['search_axis'],'y')
         self.assertEqual(p.sent,[align.make_frame('P','000000003V-1400')])
 
-    def test_fine_uses_native_crop_and_legacy_packet(self):
+    def test_fine_uses_same_capture_centre_and_angle(self):
         p=Port();native=np.zeros((2464,3264,3),np.uint8)
         def frames(previous):return native,previous+1,time.monotonic()+1
-        with patch.object(align,'find_station_center',return_value=dict(u=955,v=519)) as detect:
+        with patch.object(align,'station_joint_center',return_value=dict(u=955,v=519,line_angle_deg=.7)) as detect:
             result=align.respond_station(p,'0',frames,None,(340,140),Event())
-        self.assertEqual(detect.call_args[0][0].shape,(1080,1920,3))
+        self.assertEqual(detect.call_args[0][1].shape,(1080,1920,3))
         self.assertTrue(result['fine'])
-        self.assertEqual(p.sent,[align.make_frame('P','095505192')])
+        self.assertEqual(p.sent,[align.make_frame('P','095505192A+0007')])
 
     def test_cancel_reports_failure_instead_of_fake_alignment(self):
         p=Port();cancel=Event();cancel.set()

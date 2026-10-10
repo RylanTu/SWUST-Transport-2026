@@ -67,11 +67,15 @@ int main(void) {
  assert(heading_pid.kp==NAV_HEADING_KP && heading_pid.kd==NAV_HEADING_KD && heading_pid.output==7 && heading_pid.integral==8 && heading_pid.maxOutput==NAV_HEADING_MAX_OUTPUT);
  assert(PID_move(0,0,0,2000,180,5));assert(mypid.kd==NAV_HALF_TURN_KD);
  assert(PID_move(0,0,0,2000,0,3));
- assert(rotation_pd_active && mypid.ki==0 && mypid.kd==NAV_TURN_FINAL_KD);
+ assert(rotation_pd_active && mypid.ki==NAV_TURN_FINAL_KI && mypid.kd==NAV_TURN_FINAL_KD);
  assert(rotation_pd.derivative==0 && mypid.integral==0);
  assert(turn_finish_tolerance==NAV_ROAD_HEADING_TOLERANCE_DEG);
  assert(PID_move(0,0,0,2000,180,6));
  assert(rotation_pd_active && turn_finish_tolerance==NAV_TURN_TOLERANCE_DEG);
+ assert(PID_move(0,0,0,650,90,7));
+ assert(rotation_pd_active && turn_finish_tolerance==.5f);
+ assert(mypid.kp==NAV_HALF_TURN_FINAL_KP && mypid.ki==NAV_TURN_FINAL_KI);
+ assert(heading_pid.kp==NAV_HEADING_KP && heading_pid.kd==NAV_HEADING_KD);
  puts("PID isolation: real translation/turn mode switches preserve the other controller's state");
 }
 '''

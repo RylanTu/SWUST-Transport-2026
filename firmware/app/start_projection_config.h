@@ -15,7 +15,7 @@
 #define START_PROJECTION_PUSH_MM 160.0f
 /* Allow drivers to settle after initialization before the first push. */
 #define START_PROJECTION_PUSH_DELAY_MS 500
-#define ARM_LEGACY_BOOT_YAW_DEG 54.9f
+#define ARM_LEGACY_BOOT_YAW_DEG 52.9f
 #define TRAY_LEGACY_BOOT_ANGLE_DEG 60.0f
 /* Parked calibration and chassis-only tests retain the old boot pose. */
 #define START_PROJECTION_ACTIVE \

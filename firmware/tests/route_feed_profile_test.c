@@ -173,13 +173,13 @@ static void check_current_center_matches_normal(void)
         NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
     assert(route_feed_build_scan_braking(&normal,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
         NAV_ROUTE_RAMP_MS,0,NAV_CURVE_SPEED,0,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS));
-    assert(fabsf(center.total_ms-normal.total_ms)<.001f);
+    assert(center.total_ms>=normal.total_ms);
     for(i=0;i<center.count;++i) {
         const RouteFeedPart *c=&center.parts[i],*n=&normal.parts[i];
-        assert(fabsf(c->start-n->start)<.000001f);
+        assert(c->start>0 || i==0);
         assert(fabsf(c->peak-n->peak)<.000001f);
-        assert(fabsf(c->accel-n->accel)<.000001f);
-        assert(fabsf(c->decel-n->decel)<.000001f);
+        assert(c->accel<=n->accel);
+        assert(c->decel<=n->decel);
         if(i+1<center.count) {
             float end=c->peak-c->decel*c->down;
             assert(end>0 && fabsf(end-center.parts[i+1].start)<.001f);
@@ -188,7 +188,51 @@ static void check_current_center_matches_normal(void)
             assert(fabsf(c->peak-NAV_CURVE_SPEED/200.0f)<.001f);
     }
     assert(fabsf(route_feed_distance(&center,center.total_ms)-path.length)<.001f);
-    puts("Current N5: same speed and ramps as normal corners, nonzero joins, exact endpoint");
+    puts("Current N5: same corner speed with softer ramps, nonzero joins, exact endpoint");
+}
+
+/* QR slowdown is a distance window, not an entire incoming road edge. */
+static void check_scan_window(const RoutePathPoint *points,unsigned count,unsigned vertex)
+{
+    RoutePathProfile path;
+    RouteFeedProfile feed;
+    float reference,begin,end,elapsed=0,last_speed=0,sum=0;
+    unsigned i;
+    int normal_before=0,normal_after=0;
+    assert(route_path_build(&path,points,count,NAV_CURVE_RADIUS_MM));
+    assert(route_scan_reference(&path,vertex,&reference));
+    begin=fmaxf(0,reference-NAV_QR_SLOW_BEFORE_MM);
+    end=fminf(path.length,reference+NAV_QR_SLOW_AFTER_MM);
+    assert(route_feed_build_scan_corner_soft(&feed,&path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+        NAV_ROUTE_RAMP_MS,0,NAV_CURVE_SPEED,vertex,NAV_QR_SPEED,
+        NAV_ROUTE_BRAKE_MS,NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
+    for(i=0;i<feed.count;++i) {
+        const RouteFeedPart *p=&feed.parts[i];
+        float duration=p->up+p->cruise+p->down;
+        float middle=p->s+p->length/2,geometry_s=0;
+        unsigned j;
+        assert(fabsf(p->s-sum)<.01f);
+        assert(fabsf(p->start-last_speed)<.001f);
+        if(i) assert(p->start>0); /* No stop at QR/window boundaries. */
+        if(middle>begin && middle<end) assert(p->peak<=NAV_QR_SPEED/200.0f+.001f);
+        if(p->s+p->length<=begin+.01f && p->peak>=NAV_ROUTE_SPEED/200.0f-.001f) normal_before=1;
+        if(p->s>=end-.01f && p->peak>=NAV_ROUTE_SPEED/200.0f-.001f) normal_after=1;
+        for(j=0;j<path.count;++j) {
+            if(middle<geometry_s+path.parts[j].length) {
+                if(path.parts[j].radius>0) assert(p->peak<=NAV_CURVE_SPEED/200.0f+.001f);
+                break;
+            }
+            geometry_s+=path.parts[j].length;
+        }
+        sum+=p->length;elapsed+=duration;
+        assert(fabsf(route_feed_distance(&feed,elapsed)-sum)<.05f);
+        last_speed=p->peak-p->decel*p->down;
+    }
+    assert(fabsf(sum-path.length)<.01f);
+    assert(fabsf(last_speed)<.001f);
+    assert(route_feed_distance(&feed,feed.total_ms)==path.length);
+    if(begin>1000) assert(normal_before);
+    if(path.length-end>1000) assert(normal_after);
 }
 
 int main(void)
@@ -204,6 +248,18 @@ int main(void)
     RoutePathProfile path;
     RouteFeedProfile feed;
     float t,x=0,y=0,base,total,max_error=0;
+    {
+        const RoutePathPoint scan_line[]={{0,0},{2200,0},{4400,0}};
+        const RoutePathPoint scan_corner[]={{0,0},{2200,0},{2200,2200}};
+        const RoutePathPoint scan_short[]={{0,0},{100,0},{200,0}};
+        const RoutePathPoint scan_max[]={{0,0},{1800,0},{1800,1800},{3600,1800},
+            {3600,3600},{5400,3600},{5400,5400},{7200,5400},{7200,7200}};
+        check_scan_window(scan_line,3,1);
+        check_scan_window(scan_corner,3,1);
+        check_scan_window(scan_line,3,NAV_QR_AT_START_VERTEX);
+        check_scan_window(scan_short,3,1);
+        check_scan_window(scan_max,9,4);
+    }
     check_braking(straight,3);check_braking(left,3);check_braking(right,3);
     check_braking(zigzag,5);
     check_corner(straight,3,0);check_corner(left,3,0);check_corner(right,3,0);

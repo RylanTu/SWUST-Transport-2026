@@ -103,6 +103,13 @@ int main(void)
     assert(chassis_stream_begin());
     for(i=0;i<4;i++) stream_last[i]=(int32_t)round(stream_origin[i])+11;
     assert(chassis_stream_finish()); /* ~1 mm residual must not freeze the route. */
+    assert(chassis_stream_begin());
+    for(i=0;i<4;i++) stream_last[i]=(int32_t)round(stream_origin[i])+17;
+    assert(chassis_stream_finish()); /* This run's borderline 16.x pulse error. */
+    assert(chassis_stream_begin());
+    stream_last[3]=(int32_t)round(stream_origin[3])+33;
+    assert(!chassis_stream_finish()); /* Deadline remains observable above tolerance. */
+    assert(stream_finish_feedback_mask==15 && stream_finish_ready_mask==7);
     puts("position stream: signed origins, lookahead, integrated distance/PID, fresh feedback and bounded fallback passed");
     return 0;
 }
