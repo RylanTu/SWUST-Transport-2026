@@ -282,11 +282,12 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25, target_color=None):
+                         hough_param2=25, target_color=None, fast_search=False):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     from material_circle_fast import material_edge_candidates
-    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2)
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
     if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
@@ -357,6 +358,9 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             for other in selected):continue
         selected.append(row)
     rows=selected
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        rows=[row for row in rows if str(row['color']) in allowed]
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
     from material_circle_fast import refine_centers, occluded_top_circles
@@ -919,7 +923,7 @@ def receive_data():
     if ser.in_waiting > 0:
         _serial_pending += ser.readline().decode('ascii', errors='ignore')
     _serial_pending = _serial_pending.lstrip('\r\n ')
-    if _serial_pending.startswith('~'):
+    if _serial_pending.startswith(('~','&')):
         if '\n' not in _serial_pending:
             if len(_serial_pending) > 32:
                 _serial_pending = ''
@@ -1113,7 +1117,7 @@ def load_height_vision_config():
     return config
 
 
-def run_height_grasp_target(color, height_mm=None):
+def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
     """Locate a top circle on the undistorted frame and map its height.
 
     ``height_mm`` is the optional top height above ground. The STM32 packet and
@@ -1121,6 +1125,11 @@ def run_height_grasp_target(color, height_mm=None):
     the equivalent pixel on the MCU's compiled reference-height plane.
     """
     config=load_height_vision_config()
+    if allowed_colors:
+        from raw_color_first import pending_circles
+        allowed_colors=tuple(str(c) for c in allowed_colors)
+        color=allowed_colors[0]
+    tracked_colour=None
     target_height=resolve_height_grasp(config,color,height_mm)
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
@@ -1144,33 +1153,69 @@ def run_height_grasp_target(color, height_mm=None):
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
+        region_cache={}  # Rebuilt for every fresh image, including recovery.
         # All colours use the measured top-face size. Small red marks or a
         # large coloured ground rim must not become a grasp target.
         expected_radius=36
         tick=time.monotonic()
-        rows=target_circles(frame,color,material_top_circles,color_mask,
-                           expected_radius,previous,
-                           force_full=missed>0 and missed%4==0)
+        if allowed_colors:
+            rows=pending_circles(frame,allowed_colors,material_top_circles,color_mask,
+                                 expected_radius,previous,tracked_colour,missed)
+            viable=[]
+            for candidate in rows:
+                candidate_colour=str(candidate['color'])
+                if not candidate_region_is_full(frame,candidate,candidate_colour,color_mask,region_cache):
+                    continue
+                try:
+                    candidate_height=resolve_height_grasp(config,candidate_colour,height_mm)
+                    bu,bv=center_bias(config,candidate_colour,candidate['u'],candidate['v'])
+                    pose=compensated_pose(config,candidate['u']+bu,candidate['v']+bv,
+                                          height_mm=candidate_height,input_undistorted=True)
+                    if pose['correction_x_mm'] or pose['correction_y_mm']:
+                        pu,pv=pixel_for_body_xy_at_reference(config,pose['x_mm'],pose['y_mm'])
+                    else:
+                        pu,pv=pixel_at_reference_height(config,candidate['u']+bu,candidate['v']+bv,candidate_height)
+                    if not 0<=round(pu)<=639 or not 0<=round(pv)<=479:continue
+                    solve_height_grasp(config,round(pu),round(pv))
+                except GraspDistanceError:
+                    outside_count+=1
+                    continue  # Other pending colours may already be reachable.
+                viable.append(candidate)
+            rows=viable
+        else:
+            rows=target_circles(frame,color,material_top_circles,color_mask,
+                               expected_radius,previous,
+                               force_full=missed>=2)
         detect_seconds+=time.monotonic()-tick
         if not rows:
             empty_count+=1
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
+        if allowed_colors and previous is not None:
+            same_colour=[r for r in rows if str(r['color'])==tracked_colour]
+            if same_colour:rows=same_colour
+            else:previous=None;centers=[]
         if previous is not None:
             row=min(rows,key=lambda r:(r['u']-previous[0])**2+(r['v']-previous[1])**2)
             if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
                 centers=[]
                 missed+=1
-                if missed>=6: previous=None
+                if missed>=2: previous=None
                 continue
         else:
             row=select_top_candidate(rows,config)
-        if not candidate_region_is_full(frame,row,color,color_mask):
+        if allowed_colors:
+            color=str(row['color'])
+            if color!=tracked_colour:
+                centers=[];previous=None
+            tracked_colour=color
+            target_height=resolve_height_grasp(config,color,height_mm)
+        if not allowed_colors and not candidate_region_is_full(frame,row,color,color_mask,region_cache):
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
         missed=0
         uv=np.array([row['u'],row['v']],dtype=float)
@@ -1236,7 +1281,10 @@ def run_height_grasp_target(color, height_mm=None):
                     str(Path(__file__).resolve().parent/'raw_target_captures'))
             except Exception as exc:
                 print('RAW archive skipped:',exc,flush=True)
-            send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
+            # F identifies a response to a pending-colour request. Legacy
+            # single-colour replies retain 0, so mixed program versions cannot
+            # mistake a station/tray detection for this mode's raw grasp.
+            send_data('%04d%04d%s%s'%(packet_u,packet_v,color,'F' if allowed_colors else '0'),MSG_POSITION)
             return
 
 
@@ -3266,7 +3314,7 @@ class SerialInterruptHandler:
             except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
                 print('CAM warmup:', str(exc), flush=True)
             return
-        raw = data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c', 'j', 'k', 'l', 'm', 'n', 'o')
+        raw = data.strip().startswith('&') or data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c', 'j', 'k', 'l', 'm', 'n', 'o')
         if not raw:
             return self._handle_serial_data(data)
         try:
@@ -3344,6 +3392,11 @@ class SerialInterruptHandler:
                 self.start_task_scan()
             self.task_requested = True
             self.deliver_task_if_ready()
+        elif data.startswith('&'):
+            from raw_color_first import pending_colours
+            colours=pending_colours(data)
+            print('RAW pending colours:', ','.join(colours), flush=True)
+            run_height_grasp_target(colours[0],allowed_colors=colours)
         elif data in ('j','k','l','m','n','o'):
             index=ord(data)-ord('j')
             # Existing A stores triplets at 0..2 and 8..10 (9-byte task separator).

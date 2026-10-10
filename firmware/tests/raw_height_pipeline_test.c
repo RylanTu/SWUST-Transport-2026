@@ -1,3 +1,4 @@
+#define RAW_COLOR_FIRST_ENABLED 0
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>

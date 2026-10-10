@@ -55,6 +55,10 @@
 
 #include "uart6_ckp.h"
 #include "Serial.h"
+#if RAW_COLOR_FIRST_ENABLED
+#include "raw_color_first.h"
+#endif
+
 #include "yyb_move.h"
 #include "imu.h"
 #include "PWM.h"
@@ -1246,7 +1250,9 @@ static float nav_raw_lateral_extra(uint8_t zone,Station from,Station target,uint
 {
     if(!NAV_RAW_ROUTE_COMP_ENABLED || target!=ST_RAW) return 0;
     if(from==ST_TEMP) return NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM;
-    return zone==2 && visits==0 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
+    if(visits!=0) return 0;
+    if(zone==1) return NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM;
+    return zone==2 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
 }
 
 static void raw_request_first(uint8_t batch)
@@ -1259,7 +1265,11 @@ static void raw_request_first(uint8_t batch)
         qr_request_inflight=0;
     }
     Serial_ClearRxPacket();
+#if RAW_COLOR_FIRST_ENABLED
+    raw_pending_request(raw_colour_mask(task_plan.color_order[batch]));
+#else
     Serial_SendByte((uint8_t)('j'+3U*batch));
+#endif
     raw_prefetched_batch=batch;
     hmi_show_vision_state("RAW LOCATING");
 }
@@ -1308,8 +1318,8 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
     uint16_t waited = 0;
     int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
-    /* Keep the final destination (tray slot 3) selected until release.
-     * Indexing slot 1 here would put the final block on the first block. */
+    /* Keep the selected final destination until release. In colour-first
+     * mode the third pickup can belong to any of the three tray slots. */
     move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
     arm_retract_begin(push,lifted,yaw,
                             placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
@@ -1327,7 +1337,7 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
 }
 
 /* The block is already on the tray. Finish only empty-gripper motions
- * after the chassis motor timer starts, keeping slot 3 until lifted clear. */
+ * after the chassis motor timer starts, keeping the last destination until lifted clear. */
 static void finish_empty_tray_clearance(void)
 {
     if (!tray_clearance_pending) return;
@@ -1962,6 +1972,7 @@ static uint8_t raw_complete_last_tray(uint8_t batch,uint8_t slot,MatchStats *sta
 #define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) \
     raw_complete_last_tray(batch,slot,stats,push,lift,yaw)
 #define RAW_HEIGHT_FIRST_POSITION_READY(batch) raw_take_prefetched_first(batch)
+#define RAW_HEIGHT_WAIT_TRAY() wait_tray_index()
 #include "raw_height_grasp.h"
 static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {

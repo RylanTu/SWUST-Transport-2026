@@ -76,20 +76,23 @@ def select_top_candidate(rows, config):
     camera_u,camera_v=projected[:2]/projected[2]
     radial=np.asarray([seed['u']-camera_u,seed['v']-camera_v],dtype=float)
     radial/=max(float(np.linalg.norm(radial)),1e-9)
+    # Arc scores may be negative. Multiplying a negative seed by .65
+    # raises the cutoff above the best candidate and excludes every row.
+    quality_floor=seed['quality']-.35*abs(seed['quality'])
     nearby=[row for row in rows if str(row['color'])==str(seed['color']) and
-            row['r']>=seed['r']*.7 and row['quality']>=seed['quality']*.65 and
+            row['r']>=seed['r']*.7 and row['quality']>=quality_floor and
             math.hypot(row['u']-seed['u'],row['v']-seed['v'])<=seed['r']*2 and
             abs((row['u']-seed['u'])*radial[1]-
                 (row['v']-seed['v'])*radial[0])<=seed['r']*.4]
     # Captured trials show the stronger ground rim can be 60--80 pixels from
     # the cap. The old quality term (4*r) dominated that displacement. Keep
     # only radially aligned candidates and let cap displacement dominate.
-    return max(nearby,key=lambda row:
+    return max(nearby,default=seed,key=lambda row:
                (math.hypot(row['u']-camera_u,row['v']-camera_v)+
                 .5*seed['r']*row['quality'],row['quality']))
 
 
-def candidate_region_is_full(frame, row, color, mask_for_color):
+def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
     """Refuse a rim when its same-colour cylinder runs out of the frame."""
     u,v=round(row['u']),round(row['v'])
     if not (0<=u<frame.shape[1] and 0<=v<frame.shape[0]):
@@ -105,9 +108,20 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
         # Geometry already validates a full neutral disc and its circular
         # brightness boundary, even when reflection lies outside the HSV band.
         return min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)>1.6*float(row['r'])
-    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    mask=mask_for_color(hsv,str(color),'material')
-    _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
+    # A caller-owned cache lasts one captured frame, never across motion.
+    # Multiple circles of one colour share the expensive full-frame labelling.
+    if cache is None:
+        cache={}
+    if 'hsv' not in cache:
+        cache['hsv']=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    hsv=cache['hsv']
+    components=cache.setdefault('components',{})
+    code=str(color)
+    if code not in components:
+        mask=mask_for_color(hsv,code,'material')
+        _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
+        components[code]=(labels,stats)
+    labels,stats=components[code]
     component=labels[v,u]
     if not component:
         # Only an actual bright, desaturated reflection may lack colour at

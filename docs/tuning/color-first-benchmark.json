@@ -1,0 +1,26 @@
+{
+  "platform": "Windows development PC; offline images, not Jetson or live capture",
+  "samples": [
+    {
+      "sample": "093042",
+      "shared_median_ms": 28.619949996937066,
+      "locked_median_ms": 6.0511000046972185,
+      "three_separate_searches_median_ms": 64.87400000332855
+    },
+    {
+      "sample": "093020",
+      "shared_median_ms": 26.976349981850944,
+      "locked_median_ms": 5.349550003302284,
+      "three_separate_searches_median_ms": 57.00674999388866
+    },
+    {
+      "sample": "092926",
+      "shared_median_ms": 24.46855000744108,
+      "locked_median_ms": 4.268849996151403,
+      "three_separate_searches_median_ms": 50.75090000173077
+    }
+  ],
+  "shared_median_ms": 27.29114999237936,
+  "locked_median_ms": 5.307600004016422,
+  "three_separate_searches_median_ms": 57.00674999388866
+}

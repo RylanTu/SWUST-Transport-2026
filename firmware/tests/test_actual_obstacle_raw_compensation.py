@@ -71,7 +71,7 @@ int main(void) {
  unsigned masks[]={0,1UL<<19,1UL<<20,(1UL<<19)|(1UL<<20)},m,zone;
  for(zone=1;zone<=2;zone++) for(m=0;m<4;m++) {
   RouteConfig config={1,zone,masks[m]};NavLeg joined;
-  float first=zone==2 ? NAV_FIRST_RAW_LATERAL_EXTRA_MM:0;
+  float first=zone==1 ? NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM:NAV_FIRST_RAW_LATERAL_EXTRA_MM;
   assert(nav_prepare_mission(zone,masks[m],0));nav_current_node=zone==1?2:8;
   assert(nav_raw_longitudinal_extra(ST_QR,ST_RAW)==NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM);
   assert(nav_raw_longitudinal_extra(ST_TEMP,ST_RAW)==-NAV_TEMP_TO_RAW_SHORTEN_MM);
