@@ -282,11 +282,12 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25, target_color=None):
+                         hough_param2=25, target_color=None, fast_search=False):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     from material_circle_fast import material_edge_candidates
-    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2)
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
     if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
@@ -1152,6 +1153,7 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
+        region_cache={}  # Rebuilt for every fresh image, including recovery.
         # All colours use the measured top-face size. Small red marks or a
         # large coloured ground rim must not become a grasp target.
         expected_radius=36
@@ -1162,7 +1164,7 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
             viable=[]
             for candidate in rows:
                 candidate_colour=str(candidate['color'])
-                if not candidate_region_is_full(frame,candidate,candidate_colour,color_mask):
+                if not candidate_region_is_full(frame,candidate,candidate_colour,color_mask,region_cache):
                     continue
                 try:
                     candidate_height=resolve_height_grasp(config,candidate_colour,height_mm)
@@ -1183,13 +1185,13 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
         else:
             rows=target_circles(frame,color,material_top_circles,color_mask,
                                expected_radius,previous,
-                               force_full=missed>0 and missed%4==0)
+                               force_full=missed>=2)
         detect_seconds+=time.monotonic()-tick
         if not rows:
             empty_count+=1
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
         if allowed_colors and previous is not None:
             same_colour=[r for r in rows if str(r['color'])==tracked_colour]
@@ -1200,7 +1202,7 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
             if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
                 centers=[]
                 missed+=1
-                if missed>=6: previous=None
+                if missed>=2: previous=None
                 continue
         else:
             row=select_top_candidate(rows,config)
@@ -1210,10 +1212,10 @@ def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
                 centers=[];previous=None
             tracked_colour=color
             target_height=resolve_height_grasp(config,color,height_mm)
-        if not candidate_region_is_full(frame,row,color,color_mask):
+        if not allowed_colors and not candidate_region_is_full(frame,row,color,color_mask,region_cache):
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
         missed=0
         uv=np.array([row['u'],row['v']],dtype=float)

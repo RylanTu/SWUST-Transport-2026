@@ -257,11 +257,12 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25, target_color=None):
+                         hough_param2=25, target_color=None, fast_search=False):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     from material_circle_fast import material_edge_candidates
-    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2)
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
     if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}

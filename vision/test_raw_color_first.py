@@ -22,7 +22,7 @@ class ColorFirstTests(unittest.TestCase):
         detector=Mock(return_value=[dict(color=str(c),u=200,v=200) for c in range(1,7)])
         rows=pending_circles(frame,('1','3','5'),detector,None,36,None,None,0)
         self.assertEqual([r['color'] for r in rows],['1','3','5'])
-        detector.assert_called_once_with(frame,36,allow_black=True,hough_param2=15,target_color=('1','3','5'))
+        detector.assert_called_once_with(frame,36,fast_search=True,allow_black=True,hough_param2=15,target_color=('1','3','5'))
 
     def test_locked_candidate_uses_local_search_then_recovers_full_view(self):
         detector=Mock(return_value=[])
@@ -32,6 +32,42 @@ class ColorFirstTests(unittest.TestCase):
             detector.assert_not_called()
             pending_circles(None,('1','3'),detector,None,36,(200,200),'3',4)
             detector.assert_called_once()
+
+    def test_empty_fast_search_falls_back_to_broad_search(self):
+        recovered=dict(color='1',u=100,v=100,r=36)
+        detector=Mock(side_effect=[[],[recovered]])
+        rows=pending_circles(None,('1',),detector,None,36,None,None,0)
+        self.assertEqual(rows,[recovered])
+        self.assertTrue(detector.call_args_list[0][1]['fast_search'])
+        self.assertNotIn('fast_search',detector.call_args_list[1][1])
+
+    def test_second_miss_releases_local_lock_and_uses_broad_search(self):
+        detector=Mock(return_value=[])
+        with patch('raw_color_first.target_circles',return_value=[]) as local:
+            pending_circles(None,('1','3'),detector,None,36,(200,200),'3',1)
+            self.assertEqual(local.call_count,1)
+            pending_circles(None,('1','3'),detector,None,36,(200,200),'3',2)
+            self.assertEqual(local.call_count,1)
+            detector.assert_called_once()
+            self.assertNotIn('fast_search',detector.call_args[1])
+
+    def test_no_valid_fast_candidate_uses_broad_recovery_on_next_frame(self):
+        detector=Mock(return_value=[dict(color='1',u=200,v=200,r=36)])
+        pending_circles(None,('1',),detector,None,36,None,None,1)
+        self.assertNotIn('fast_search',detector.call_args[1])
+
+    def test_blurred_real_red_remains_recoverable(self):
+        import json
+        import cv2
+        import recognition
+        folder=Path(__file__).with_name('testdata')/'six_color_20261010'
+        frame=cv2.imread(str(next(folder.glob('*093020*.jpg'))))
+        frame=cv2.GaussianBlur(frame,(5,5),1.2)
+        config=json.loads((folder/'colors.json').read_text(encoding='utf-8'))
+        with patch.object(recognition.COLOR_CALIBRATION,'saved',config):
+            rows=pending_circles(frame,('1',),recognition.material_top_circles,
+                                 recognition.color_mask,36,None,None,0)
+        self.assertTrue(any(row['color']=='1' and np.hypot(row['u']-414,row['v']-417)<6 for row in rows))
 
     def run_target(self, observations, unreachable=()):
         tree=ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))

@@ -89,7 +89,7 @@ def select_top_candidate(rows, config):
                 .5*seed['r']*row['quality'],row['quality']))
 
 
-def candidate_region_is_full(frame, row, color, mask_for_color):
+def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
     """Refuse a rim when its same-colour cylinder runs out of the frame."""
     u,v=round(row['u']),round(row['v'])
     if not (0<=u<frame.shape[1] and 0<=v<frame.shape[0]):
@@ -105,9 +105,20 @@ def candidate_region_is_full(frame, row, color, mask_for_color):
         # Geometry already validates a full neutral disc and its circular
         # brightness boundary, even when reflection lies outside the HSV band.
         return min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)>1.6*float(row['r'])
-    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    mask=mask_for_color(hsv,str(color),'material')
-    _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
+    # A caller-owned cache lasts one captured frame, never across motion.
+    # Multiple circles of one colour share the expensive full-frame labelling.
+    if cache is None:
+        cache={}
+    if 'hsv' not in cache:
+        cache['hsv']=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    hsv=cache['hsv']
+    components=cache.setdefault('components',{})
+    code=str(color)
+    if code not in components:
+        mask=mask_for_color(hsv,code,'material')
+        _,labels,stats,_=cv2.connectedComponentsWithStats(mask)
+        components[code]=(labels,stats)
+    labels,stats=components[code]
     component=labels[v,u]
     if not component:
         # Only an actual bright, desaturated reflection may lack colour at

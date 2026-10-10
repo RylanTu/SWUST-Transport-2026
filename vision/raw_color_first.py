@@ -16,10 +16,17 @@ def pending_colours(command):
 
 def pending_circles(frame, colours, detector, mask_fn, radius, previous,
                     tracked_colour, missed):
-    # One full-frame candidate pass for all pending colours. Once a candidate
-    # is locked, reuse the existing fast local search on the next frame.
-    if previous is not None and tracked_colour is not None and not (missed and missed % 4 == 0):
-        rows = target_circles(frame, tracked_colour, detector, mask_fn, radius, previous)
+    # Two misses release a local lock. Every recovery uses the original broad
+    # detector, so a narrow proposal cannot permanently hide a pending colour.
+    if previous is not None and tracked_colour is not None and missed<2:
+        rows=target_circles(frame,tracked_colour,detector,mask_fn,radius,previous)
     else:
-        rows = detector(frame, radius, allow_black='5' in colours, hough_param2=15, target_color=colours)
+        kwargs=dict(allow_black='5' in colours,hough_param2=15,target_color=colours)
+        if missed:
+            rows=detector(frame,radius,**kwargs)
+        else:
+            rows=detector(frame,radius,fast_search=True,**kwargs)
+            rows=[row for row in rows if str(row['color']) in colours]
+            if not rows:
+                rows=detector(frame,radius,**kwargs)
     return [row for row in rows if str(row['color']) in colours]

@@ -39,7 +39,7 @@ def material_color_mask(hsv, code, bands):
     return mask
 
 
-def material_edge_candidates(frame, hsv, threshold):
+def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
     """Search intensity and HSV value without changing colour or coordinates.
 
     Blue carries little grayscale weight. Its cap/body boundary is visible
@@ -48,11 +48,17 @@ def material_edge_candidates(frame, hsv, threshold):
     """
     gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2)
     value=cv2.GaussianBlur(hsv[:,:,2],(9,9),2)
+    # Fast proposals use the same radius interval as final validation. The
+    # caller retains the old broad search as a fallback for weaker outlines.
+    minimum,maximum=18,65
+    if expected_radius:
+        minimum=max(18,int(np.ceil(expected_radius*.8)))
+        maximum=min(65,int(np.floor(expected_radius*1.2)))
     seeds=[]
     distances=[]
     for source,channel in enumerate((gray,value)):
         found=cv2.HoughCircles(channel,cv2.HOUGH_GRADIENT,1,8,
-                              param1=25,param2=threshold,minRadius=18,maxRadius=65)
+                              param1=25,param2=threshold,minRadius=minimum,maxRadius=maximum)
         if found is not None:seeds.extend((u,v,r,source) for u,v,r in found[0])
         distances.append(cv2.distanceTransform(255-cv2.Canny(channel,5,15),cv2.DIST_L2,3))
     circles=np.asarray([seeds],dtype=np.float32) if seeds else None
