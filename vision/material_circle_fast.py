@@ -14,7 +14,8 @@ def material_color_mask(hsv, code, bands):
     """Allow bounded shading/desaturation without crossing saved hue bands.
 
     Peripheral shading and reflections reduce V/S. Only lower those bounds;
-    do not expand hue, upper brightness, or the black preset. This mask is
+    do not expand hue or the black preset. The legacy yellow upper
+    S/V caps are corrected; user-defined custom upper bounds are retained. This mask is
     shared by colour-guided search and top validation, with geometry and
     colour dominance still required before any coordinate is sent.
     Saved calibration samples and ring thresholds remain unchanged.
@@ -25,8 +26,177 @@ def material_color_mask(hsv, code, bands):
         if str(code) != '5':
             lower[1] = max(min(int(low[1]), 20), round(int(low[1]) * .6))
             lower[2] = max(min(int(low[2]), 25), round(int(low[2]) * .65))
-        mask |= cv2.inRange(hsv, lower, np.array(high, dtype=np.uint8))
+        upper = np.array(high, dtype=np.uint8)
+        if str(code) == '5':
+            # Hue is undefined near grey/black; a saved hue floor must not
+            # discard neutral pixels. Retain the user's S/V limits.
+            lower[0], upper[0] = 0, 180
+        # The legacy yellow preset clipped bright/saturated real yellow tops.
+        # Correct that exact preset only; custom bands and hue remain intact.
+        if str(code) == '2' and tuple(low) == (20, 90, 90) and tuple(high) == (30, 150, 175):
+            upper[1:] = 255
+        mask |= cv2.inRange(hsv, lower, upper)
     return mask
+
+
+def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
+    """Search intensity and HSV value without changing colour or coordinates.
+
+    Blue carries little grayscale weight. Its cap/body boundary is visible
+    in V even when grayscale misses it. Every seed still passes the same
+    colour, radius, full perimeter and top-face checks in the caller.
+    """
+    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2)
+    value=cv2.GaussianBlur(hsv[:,:,2],(9,9),2)
+    # Fast proposals use the same radius interval as final validation. The
+    # caller retains the old broad search as a fallback for weaker outlines.
+    minimum,maximum=18,65
+    if expected_radius:
+        minimum=max(18,int(np.ceil(expected_radius*.8)))
+        maximum=min(65,int(np.floor(expected_radius*1.2)))
+    seeds=[]
+    distances=[]
+    for source,channel in enumerate((gray,value)):
+        found=cv2.HoughCircles(channel,cv2.HOUGH_GRADIENT,1,8,
+                              param1=25,param2=threshold,minRadius=minimum,maxRadius=maximum)
+        if found is not None:seeds.extend((u,v,r,source) for u,v,r in found[0])
+        distances.append(cv2.distanceTransform(255-cv2.Canny(channel,5,15),cv2.DIST_L2,3))
+    circles=np.asarray([seeds],dtype=np.float32) if seeds else None
+    return gray,circles,distances
+
+
+def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_black,
+                         target_color=None):
+    """Recover missing colours from a measured arc, never a colour centroid.
+
+    A hidden cap can bias the visible colour centroid towards its exposed side.
+    Fit only edges with cap colour on the inside and a brightness boundary.
+    Distributed arc samples and a bounded radius are required;
+    black needs 150 degrees because its colour alone is less distinctive.
+    Completely hidden caps have no measurement and produce no coordinate.
+    """
+    if not expected_radius:
+        return []
+    missing=set(masks)-{row['color'] for row in existing}
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        missing.intersection_update(allowed)
+    if not allow_black:
+        missing.discard('5')
+    if not missing:
+        return []
+    value=cv2.GaussianBlur(hsv[:,:,2],(5,5),1)
+    seeds=cv2.HoughCircles(value,cv2.HOUGH_GRADIENT,1,8,param1=25,
+                          param2=12,minRadius=round(expected_radius*.8),
+                          maxRadius=round(expected_radius*1.2))
+    if seeds is None:
+        return []
+    edges=cv2.Canny(value,15,40)
+    height,width=value.shape
+    edge_y,edge_x=np.nonzero(edges)
+    output=[]
+    for u,v,r in seeds[0]:
+        if u-r<0 or v-r<0 or u+r>=width or v+r>=height:
+            continue
+        left,top=max(0,int(u-r)),max(0,int(v-r))
+        right,bottom=min(width,int(u+r)+2),min(height,int(v+r)+2)
+        yy,xx=np.ogrid[top:bottom,left:right]
+        face=(xx-u)**2+(yy-v)**2<(.8*r)**2
+        scores={code:float(np.mean(mask[top:bottom,left:right][face]>0))
+                for code,mask in masks.items()}
+        chromatic={code:score for code,score in scores.items() if code!='5'}
+        code=max(chromatic,key=chromatic.get)
+        if scores[code]<.35 and allow_black:
+            code='5'
+        if code not in missing or scores[code]<.4:
+            continue
+        if code!='5' and scores[code]/max(sum(chromatic.values()),1e-6)<.8:
+            continue
+        if code=='5' and scores[code]>.85:
+            continue
+        if code=='5':
+            exposed=hsv[top:bottom,left:right][face]
+            occluder=exposed[exposed[:,2]>65]
+            # A black cap behind the light claw has a distinct bright
+            # occluder. Slightly brighter floor/body shading is not one.
+            if (len(occluder)<40 or np.median(occluder[:,2])<100 or
+                    np.median(occluder[:,1])>65):
+                continue
+        # Restrict the fit to the seed neighbourhood; a distant side wall
+        # must not move the centre onto another circle.
+        x,y=edge_x,edge_y
+        distance=np.hypot(x-u,y-v)
+        chosen=np.abs(distance-r)<3.5
+        x,y=x[chosen],y[chosen]
+        angle=np.arctan2(y-v,x-u)
+        ix=np.clip(np.round(u+.75*r*np.cos(angle)).astype(int),0,width-1)
+        iy=np.clip(np.round(v+.75*r*np.sin(angle)).astype(int),0,height-1)
+        ox=np.clip(np.round(u+1.1*r*np.cos(angle)).astype(int),0,width-1)
+        oy=np.clip(np.round(v+1.1*r*np.sin(angle)).astype(int),0,height-1)
+        contrast=value[iy,ix].astype(float)-value[oy,ox]
+        visible=(masks[code][iy,ix]>0)&(np.abs(contrast)>8)
+        if code!='5':
+            visible &= contrast>8
+        else:
+            visible &= contrast<-8
+            pixels=hsv[top:bottom,left:right][face & (masks[code][top:bottom,left:right]>0)]
+            if (np.median(pixels[:,1])>40 or
+                    np.percentile(pixels[:,2],80)-np.percentile(pixels[:,2],10)>20):
+                continue
+        x,y=x[visible].astype(float),y[visible].astype(float)
+        if len(x)<32:
+            continue
+        for _ in range(3):
+            local_x,local_y=x-u,y-v
+            fit=np.linalg.lstsq(np.column_stack((2*local_x,2*local_y,np.ones(len(x)))),
+                                local_x**2+local_y**2,rcond=1e-12)[0]
+            squared=fit[2]+fit[0]**2+fit[1]**2
+            if squared<=0:
+                break
+            fu,fv,fr=u+fit[0],v+fit[1],np.sqrt(squared)
+            residual=np.abs(np.hypot(x-fu,y-fv)-fr)
+            keep=residual<1.5
+            if np.count_nonzero(keep)<32:
+                break
+            x,y=x[keep],y[keep]
+        else:
+            sectors=np.floor((np.arctan2(y-fv,x-fu)+np.pi)*24/(2*np.pi)).astype(int)%24
+            support=len(np.unique(sectors))/24.
+            error=np.sqrt(np.mean((np.hypot(x-fu,y-fv)-fr)**2))
+            if (support<(10 if code=='5' else 6)/24. or error>1 or np.hypot(fu-u,fv-v)>6 or
+                    abs(fr-expected_radius)>expected_radius*.2 or abs(fr-r)>4):
+                continue
+            if support<7/24. and (error>.65 or np.hypot(fu-u,fv-v)>2 or abs(fr-r)>2):
+                continue
+            # Interleaved edge subsets must independently reproduce the centre.
+            # Short/ambiguous arcs can otherwise have a small residual but
+            # an unstable centre far beyond their visible segment.
+            stable=True
+            for offset in (0,1):
+                sx,sy=x[offset::2]-u,y[offset::2]-v
+                check=np.linalg.lstsq(np.column_stack((2*sx,2*sy,np.ones(len(sx)))),
+                                      sx*sx+sy*sy,rcond=1e-12)[0]
+                if np.hypot(u+check[0]-fu,v+check[1]-fv)>1.5:
+                    stable=False
+            if not stable:
+                continue
+            # A neutral dark patch alone is insufficient for black: require
+            # dark, low-saturation exposed face rather than ground lettering.
+            if code=='5' and (np.median(hsv[iy[visible],ix[visible],1])>65 or
+                             np.median(hsv[iy[visible],ix[visible],2])>65):
+                continue
+            output.append(dict(u=float(fu),v=float(fv),r=float(fr),color=code,
+                               coverage=scores[code],support=support,
+                               quality=float(support-2*abs(fr-expected_radius)/expected_radius),
+                               black_geometry=code=='5',partial=True,
+                               arc_fit_error=float(error)))
+    selected=[]
+    for row in sorted(output,key=lambda item:item['quality'],reverse=True):
+        if not any(row['color']==other['color'] and
+                   np.hypot(row['u']-other['u'],row['v']-other['v'])<expected_radius
+                   for other in selected):
+            selected.append(row)
+    return selected
 
 
 def undistort_maps(matrix, distortion):
@@ -130,9 +300,57 @@ def target_circles(frame, color, detector, mask_fn, expected_radius=None,
     rows = []
     for left, top, right, bottom in boxes:
         for result in detector(frame[top:bottom, left:right], expected_radius,
-                               allow_black=str(color)=='5', hough_param2=15):
+                               allow_black=str(color)=='5', hough_param2=15,
+                               target_color=str(color)):
             if str(result['color']) == str(color):
                 row = dict(result)
                 row['u'], row['v'] = row['u']+left, row['v']+top
                 rows.append(row)
     return rows
+
+
+def black_top_is_valid(hsv, u, v, radius, support):
+    """A neutral, uniform disc with a circular brightness boundary.
+
+    Reflected black tops may be brighter than the black HSV band. Both a
+    dark disc on bright floor and a grey top surrounded by its dark body
+    are supported; printed text and ground-ring interiors fail the boundary.
+    """
+    if support < .72:
+        return False
+    span=int(np.ceil(radius*1.6))
+    left,top=max(0,int(u)-span),max(0,int(v)-span)
+    right,bottom=min(hsv.shape[1],int(u)+span+1),min(hsv.shape[0],int(v)+span+1)
+    patch=hsv[top:bottom,left:right]
+    yy,xx=np.ogrid[top:bottom,left:right]
+    face=(xx-u)**2+(yy-v)**2 < (.72*radius)**2
+    pixels=patch[face]
+    if len(pixels)<40 or np.mean((pixels[:,2]<=65)|((pixels[:,1]<=80)&(pixels[:,2]<=130)))<.85:
+        return False
+    spread=float(np.percentile(pixels[:,2],80)-np.percentile(pixels[:,2],10))
+    theta=np.arange(72)*2*np.pi/72
+    levels=[]
+    for scale in (.72,1.16):
+        x=u+radius*scale*np.cos(theta);y=v+radius*scale*np.sin(theta)
+        if np.any((x<0)|(x>=hsv.shape[1]-1)|(y<0)|(y>=hsv.shape[0]-1)):
+            return False
+        levels.append(cv2.remap(hsv[:,:,2],x[None,:].astype(np.float32),
+            y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
+    contrast=levels[0]-levels[1]
+    # A reflected grey cap must retain a dark body rim. A grey floor
+    # patch enclosed by bright paint (hexagons/digits) is not a black block.
+    # A textured reflected cap may have mixed bright/dark edge polarity.
+    # Only this high-support, neutral, bounded-reflection case uses |contrast|.
+    if spread>20:
+        brightness=float(np.median(pixels[:,2]))
+        # Venue lights can raise a textured black cap above V=70. Keep the
+        # neutral face and strong circular edge; brighter caps must also
+        # expose a darker body rim, rather than a grey patch in bright paint.
+        return (spread<=50 and support>=.85 and
+                25<=brightness<=110 and
+                np.median(pixels[:,1])<=40 and
+                (brightness<=70 or np.mean(contrast>=8)>=.45) and
+                np.mean(np.abs(contrast)>=8)>=.78)
+    if np.median(pixels[:,2]) > 65:
+        return np.mean(contrast>=8)>=.72
+    return np.mean(contrast<=-8)>=.72

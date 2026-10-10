@@ -10,6 +10,15 @@ import material_circle_fast as fast
 
 
 class FastCircleTests(unittest.TestCase):
+    def test_legacy_yellow_keeps_bright_tops_without_expanding_hue_or_custom_bands(self):
+        from material_circle_fast import material_color_mask
+        hsv=np.array([[[25,255,230],[25,130,140],[35,255,230],[110,255,230]]], dtype=np.uint8)
+        old=[([20,90,90],[30,150,175])]
+        self.assertEqual(material_color_mask(hsv,'2',old).tolist(),[[255,255,0,0]])
+        custom=[([20,90,90],[30,149,175])]
+        self.assertEqual(material_color_mask(hsv,'2',custom)[0,0],0)
+
+
     def test_dim_desaturated_edge_colours_keep_hue_and_black_boundaries(self):
         # These plausible shaded pixels were outside the strict preset S/V.
         pixels = {'1': (5, 50, 40), '2': (25, 45, 50),

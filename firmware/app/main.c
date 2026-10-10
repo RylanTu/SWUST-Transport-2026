@@ -54,6 +54,10 @@
 
 #include "uart6_ckp.h"
 #include "Serial.h"
+#if RAW_COLOR_FIRST_ENABLED
+#include "raw_color_first.h"
+#endif
+
 #include "yyb_move.h"
 #include "imu.h"
 #include "PWM.h"
@@ -1171,7 +1175,11 @@ static void raw_request_first(uint8_t batch)
         qr_request_inflight=0;
     }
     Serial_ClearRxPacket();
+#if RAW_COLOR_FIRST_ENABLED
+    raw_pending_request(raw_colour_mask(task_plan.color_order[batch]));
+#else
     Serial_SendByte((uint8_t)('j'+3U*batch));
+#endif
     raw_prefetched_batch=batch;
     hmi_show_vision_state("RAW LOCATING");
 }
@@ -1218,8 +1226,8 @@ static void nav_depart_after_last_piece(void)
 static void defer_tray_transfer(uint8_t kind,float push,int lift,float yaw)
 {
     int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
-    /* Keep the final destination (tray slot 3) selected until release.
-     * Indexing slot 1 here would put the final block on the first block. */
+    /* Keep the selected final destination until release. In colour-first
+     * mode the third pickup can belong to any of the three tray slots. */
     move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
     arm_retract_begin(push,lifted,yaw,
                             placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
@@ -1741,6 +1749,7 @@ static uint8_t raw_defer_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
 #define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
     raw_defer_last_tray(batch,slot,stats,push,lift,yaw)
 #define RAW_HEIGHT_FIRST_POSITION_READY(batch) raw_take_prefetched_first(batch)
+#define RAW_HEIGHT_WAIT_TRAY() wait_tray_index()
 #include "raw_height_grasp.h"
 static uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {

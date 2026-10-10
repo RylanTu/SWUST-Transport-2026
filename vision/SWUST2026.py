@@ -16,7 +16,7 @@ try:
 except (ImportError, OSError):
     decode = None  # New QR recognizer can use OpenCV without ZBar.
 from pathlib import Path
-from height_grasp import (solve as solve_height_grasp,
+from height_grasp import (GraspDistanceError, solve as solve_height_grasp,
                           target_height_mm as resolve_height_grasp,
                           pixel_at_reference_height, compensated_pose,
                           pixel_for_body_xy_at_reference)
@@ -275,17 +275,18 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25):
+                         hough_param2=25, target_color=None, fast_search=False):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
-    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=hough_param2,minRadius=18,maxRadius=65)
-    if circles is None:return []
-    edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    from material_circle_fast import material_edge_candidates
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
+    if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
     rows=[]
-    for u,v,r in circles[0]:
+    for u,v,r,source in circles[0]:
+        edge_distance=edge_channels[int(source)]
         # Evaluate the whole perimeter, rather than a short arc on the side wall.
         xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
         ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
@@ -304,15 +305,22 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
         scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
+        from material_circle_fast import black_top_is_valid
+        black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
+        if black_valid: scores['5']=max(scores.get('5',0),.9)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
+        # V only supplements colours with weak grayscale/reflective edges.
+        # Red needs stronger full-edge/face evidence on V; yellow/cyan stay unchanged.
+        if source and code not in ('3','4','5'):
+            if code!='1' or support<.9 or coverage<.85:continue
         # A black circle may be part of the claw/wheel; opt in only after calibration.
-        if code=='5' and not allow_black:continue
+        if code=='5' and not black_valid:continue
         # Reflection/shading can leave much of a real face outside saved S/V bands.
         # Require enough colour evidence and a dominant winner among that evidence.
         evidence=sum(scores[item] for item in ranked)
         if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
-        moments=cv2.moments(cv2.bitwise_and(local_masks[code],face))
+        moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
         cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
         # Compare brightness only with a mostly red surrounding ring. A white
@@ -328,7 +336,7 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
                     face_brightness<=
                     np.percentile(local_hsv[:,:,2][red_ring>0],25)+5):continue
-        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality,black_geometry=bool(black_valid)))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
@@ -343,10 +351,15 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             for other in selected):continue
         selected.append(row)
     rows=selected
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        rows=[row for row in rows if str(row['color']) in allowed]
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
-    from material_circle_fast import refine_centers
-    return sorted(refine_centers(frame, rows),key=lambda row:row['v'])
+    from material_circle_fast import refine_centers, occluded_top_circles
+    rows=refine_centers(frame, rows)
+    rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    return sorted(rows,key=lambda row:row['v'])
 
 
 def working_frame(frame, size=(640, 480)):
@@ -881,7 +894,7 @@ def receive_data():
     if ser.in_waiting > 0:
         _serial_pending += ser.readline().decode('ascii', errors='ignore')
     _serial_pending = _serial_pending.lstrip('\r\n ')
-    if _serial_pending.startswith('~'):
+    if _serial_pending.startswith(('~','&')):
         if '\n' not in _serial_pending:
             if len(_serial_pending) > 32:
                 _serial_pending = ''
@@ -1066,7 +1079,7 @@ def load_height_vision_config():
     return config
 
 
-def run_height_grasp_target(color, height_mm=None):
+def run_height_grasp_target(color, height_mm=None, allowed_colors=None):
     """Locate a top circle on the undistorted frame and map its height.
 
     ``height_mm`` is the optional top height above ground. The STM32 packet and
@@ -1074,6 +1087,11 @@ def run_height_grasp_target(color, height_mm=None):
     the equivalent pixel on the MCU's compiled reference-height plane.
     """
     config=load_height_vision_config()
+    if allowed_colors:
+        from raw_color_first import pending_circles
+        allowed_colors=tuple(str(c) for c in allowed_colors)
+        color=allowed_colors[0]
+    tracked_colour=None
     target_height=resolve_height_grasp(config,color,height_mm)
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
@@ -1085,6 +1103,8 @@ def run_height_grasp_target(color, height_mm=None):
     started=time.monotonic()
     capture_seconds=detect_seconds=0.0
     frame_count=empty_count=unstable_count=0
+    outside_count=0
+    last_outside_log=started-1
     previous=None
     centers=[]
     missed=0
@@ -1095,34 +1115,69 @@ def run_height_grasp_target(color, height_mm=None):
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
-        # The yellow cylinder side can form a larger circle when the scene is dim.
-        # Keep yellow on the tested top-face radius; other colours retain their
-        # existing unconstrained radius search.
-        expected_radius=36 if str(color)=='2' else None
+        region_cache={}  # Rebuilt for every fresh image, including recovery.
+        # All colours use the measured top-face size. Small red marks or a
+        # large coloured ground rim must not become a grasp target.
+        expected_radius=36
         tick=time.monotonic()
-        rows=target_circles(frame,color,material_top_circles,color_mask,
-                           expected_radius,previous,
-                           force_full=missed>0 and missed%4==0)
+        if allowed_colors:
+            rows=pending_circles(frame,allowed_colors,material_top_circles,color_mask,
+                                 expected_radius,previous,tracked_colour,missed)
+            viable=[]
+            for candidate in rows:
+                candidate_colour=str(candidate['color'])
+                if not candidate_region_is_full(frame,candidate,candidate_colour,color_mask,region_cache):
+                    continue
+                try:
+                    candidate_height=resolve_height_grasp(config,candidate_colour,height_mm)
+                    bu,bv=center_bias(config,candidate_colour,candidate['u'],candidate['v'])
+                    pose=compensated_pose(config,candidate['u']+bu,candidate['v']+bv,
+                                          height_mm=candidate_height,input_undistorted=True)
+                    if pose['correction_x_mm'] or pose['correction_y_mm']:
+                        pu,pv=pixel_for_body_xy_at_reference(config,pose['x_mm'],pose['y_mm'])
+                    else:
+                        pu,pv=pixel_at_reference_height(config,candidate['u']+bu,candidate['v']+bv,candidate_height)
+                    if not 0<=round(pu)<=639 or not 0<=round(pv)<=479:continue
+                    solve_height_grasp(config,round(pu),round(pv))
+                except GraspDistanceError:
+                    outside_count+=1
+                    continue  # Other pending colours may already be reachable.
+                viable.append(candidate)
+            rows=viable
+        else:
+            rows=target_circles(frame,color,material_top_circles,color_mask,
+                               expected_radius,previous,
+                               force_full=missed>=2)
         detect_seconds+=time.monotonic()-tick
         if not rows:
             empty_count+=1
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
+        if allowed_colors and previous is not None:
+            same_colour=[r for r in rows if str(r['color'])==tracked_colour]
+            if same_colour:rows=same_colour
+            else:previous=None;centers=[]
         if previous is not None:
             row=min(rows,key=lambda r:(r['u']-previous[0])**2+(r['v']-previous[1])**2)
             if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
                 centers=[]
                 missed+=1
-                if missed>=6: previous=None
+                if missed>=2: previous=None
                 continue
         else:
             row=select_top_candidate(rows,config)
-        if not candidate_region_is_full(frame,row,color,color_mask):
+        if allowed_colors:
+            color=str(row['color'])
+            if color!=tracked_colour:
+                centers=[];previous=None
+            tracked_colour=color
+            target_height=resolve_height_grasp(config,color,height_mm)
+        if not allowed_colors and not candidate_region_is_full(frame,row,color,color_mask,region_cache):
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
         missed=0
         uv=np.array([row['u'],row['v']],dtype=float)
@@ -1139,27 +1194,50 @@ def run_height_grasp_target(color, height_mm=None):
             detected_u,detected_v=float(averaged[0]),float(averaged[1])
             bias_u,bias_v=center_bias(config,color,detected_u,detected_v)
             corrected_u,corrected_v=detected_u+bias_u,detected_v+bias_v
-            solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
-                                    input_undistorted=True)
-            if solved['correction_x_mm'] or solved['correction_y_mm']:
-                output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
-            else:
-                output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
-            packet_u,packet_v=round(output_u),round(output_v)
-            if not 0<=packet_u<=639 or not 0<=packet_v<=479:
-                raise RecognitionError('HEIGHT PIXEL ERROR')
-            # Check what the unchanged MCU formula will calculate after pixel rounding.
-            encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            try:
+                solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
+                                        input_undistorted=True)
+                if solved['correction_x_mm'] or solved['correction_y_mm']:
+                    output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
+                else:
+                    output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
+                packet_u,packet_v=round(output_u),round(output_v)
+                if not 0<=packet_u<=639 or not 0<=packet_v<=479:
+                    # A visible edge target can map outside the MCU's pixel domain.
+                    # Wait for an encodable observation; never clip the XY mapping.
+                    outside_count+=1
+                    now=time.monotonic()
+                    if now-last_outside_log>=1:
+                        print('RAW_SKIP color=%s reason=HEIGHT_PIXEL_RANGE detected=%.1f,%.1f encoded=%d,%d' %
+                              (color,detected_u,detected_v,packet_u,packet_v),flush=True)
+                        last_outside_log=now
+                    previous=None; centers=[]
+                    continue
+                # Check what the unchanged MCU formula will calculate after pixel rounding.
+                encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            except GraspDistanceError as exc:
+                # Wait for this colour to rotate into reach. Discard the old
+                # seed so a different reachable position can be acquired.
+                outside_count+=1
+                now=time.monotonic()
+                if now-last_outside_log>=1:
+                    print('RAW_RETRY color=%s reason=PUSH_RANGE detail=%s' % (color,exc),flush=True)
+                    last_outside_log=now
+                previous=None; centers=[]; missed=0
+                continue
             error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
             if error>2:
                 raise RecognitionError('HEIGHT MAP ERROR')
             print('RAW circle: U=%.1f V=%.1f bias=%.1f,%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
                   (detected_u,detected_v,bias_u,bias_v,target_height,packet_u,packet_v,error,
                    encoded['push_mm'],encoded['yaw_deg'],encoded['lift_mm']),flush=True)
-            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d' %
+            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d outside=%d' %
                   (color,(time.monotonic()-started)*1000,frame_count,
-                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count),flush=True)
-            send_data('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
+                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count,outside_count),flush=True)
+            # F identifies a response to a pending-colour request. Legacy
+            # single-colour replies retain 0, so mixed program versions cannot
+            # mistake a station/tray detection for this mode's raw grasp.
+            send_data('%04d%04d%s%s'%(packet_u,packet_v,color,'F' if allowed_colors else '0'),MSG_POSITION)
             return
 
 
@@ -3103,7 +3181,7 @@ class SerialInterruptHandler:
             except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
                 print('CAM warmup:', str(exc), flush=True)
             return
-        raw = data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c', 'j', 'k', 'l', 'm', 'n', 'o')
+        raw = data.strip().startswith('&') or data.strip() in ('2', 'a', '3', '4', '5', '6', 'b', 'c', 'j', 'k', 'l', 'm', 'n', 'o')
         if not raw:
             return self._handle_serial_data(data)
         try:
@@ -3167,6 +3245,11 @@ class SerialInterruptHandler:
                 self.start_task_scan()
             self.task_requested = True
             self.deliver_task_if_ready()
+        elif data.startswith('&'):
+            from raw_color_first import pending_colours
+            colours=pending_colours(data)
+            print('RAW pending colours:', ','.join(colours), flush=True)
+            run_height_grasp_target(colours[0],allowed_colors=colours)
         elif data in ('j','k','l','m','n','o'):
             index=ord(data)-ord('j')
             # Existing A stores triplets at 0..2 and 8..10 (9-byte task separator).

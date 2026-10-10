@@ -16,6 +16,23 @@ class MaterialCenterTests(unittest.TestCase):
         sideways=dict(top,u=59.5,v=260,quality=.68)
         self.assertIs(select_top_candidate([base,top,sideways],config),top)
 
+    def test_negative_arc_quality_keeps_detected_seed(self):
+        config=dict(ground_h=[[1,0,0],[0,1,0],[0,0,1]],
+                    camera_x_mm=0,camera_y_mm=0)
+        for quality in (-.1,0):
+            with self.subTest(quality=quality):
+                seed=dict(u=200,v=200,r=36,color='1',quality=quality,
+                          partial=True)
+                self.assertIs(select_top_candidate([seed],config),seed)
+
+    def test_negative_quality_does_not_admit_unrelated_or_weak_circle(self):
+        config=dict(ground_h=[[1,0,0],[0,1,0],[0,0,1]],
+                    camera_x_mm=0,camera_y_mm=0)
+        seed=dict(u=200,v=200,r=36,color='1',quality=-.1,partial=True)
+        weak=dict(seed,u=220,v=220,quality=-.5)
+        other_color=dict(seed,u=225,v=225,color='3',quality=-.11)
+        self.assertIs(select_top_candidate([seed,weak,other_color],config),seed)
+
     def test_same_frame_match_and_miss(self):
         rows=[dict(u=100.0,v=80.0,color='2')]
         hit=match_center(rows,103,82,'2')

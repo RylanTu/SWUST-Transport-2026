@@ -253,17 +253,18 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
-                         hough_param2=25):
+                         hough_param2=25, target_color=None, fast_search=False):
     """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2,2)
-    circles=cv2.HoughCircles(gray,cv2.HOUGH_GRADIENT,1,8,param1=25,param2=hough_param2,minRadius=18,maxRadius=65)
-    if circles is None:return []
-    edge_distance=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    from material_circle_fast import material_edge_candidates
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
+    if circles is None:circles=np.empty((1,0,4),np.float32)
     angles=np.linspace(0,2*np.pi,72,endpoint=False)
     masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
     rows=[]
-    for u,v,r in circles[0]:
+    for u,v,r,source in circles[0]:
+        edge_distance=edge_channels[int(source)]
         # Evaluate the whole perimeter, rather than a short arc on the side wall.
         xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
         ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
@@ -282,15 +283,22 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         cv2.circle(face,local_center,round(float(r)*.85),255,-1)
         area=max(1,cv2.countNonZero(face))
         scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
+        from material_circle_fast import black_top_is_valid
+        black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
+        if black_valid: scores['5']=max(scores.get('5',0),.9)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
+        # V only supplements colours with weak grayscale/reflective edges.
+        # Red needs stronger full-edge/face evidence on V; yellow/cyan stay unchanged.
+        if source and code not in ('3','4','5'):
+            if code!='1' or support<.9 or coverage<.85:continue
         # A black circle may be part of the claw/wheel; opt in only after calibration.
-        if code=='5' and not allow_black:continue
+        if code=='5' and not black_valid:continue
         # Reflection/shading can leave much of a real face outside saved S/V bands.
         # Require enough colour evidence and a dominant winner among that evidence.
         evidence=sum(scores[item] for item in ranked)
         if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
-        moments=cv2.moments(cv2.bitwise_and(local_masks[code],face))
+        moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
         cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
         # Compare a red face with its surroundings only when that ring is also
@@ -307,7 +315,7 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
                     face_brightness<=
                     np.percentile(local_hsv[:,:,2][red_ring>0],25)+5):continue
-        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality))
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality,black_geometry=bool(black_valid)))
     coloured=[row for row in rows if row['color']!='5']
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
@@ -322,10 +330,15 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
             for other in selected):continue
         selected.append(row)
     rows=selected
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        rows=[row for row in rows if str(row['color']) in allowed]
     if expected_radius:
         rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
-    from material_circle_fast import refine_centers
-    return sorted(refine_centers(frame, rows),key=lambda row:row['v'])
+    from material_circle_fast import refine_centers, occluded_top_circles
+    rows=refine_centers(frame, rows)
+    rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    return sorted(rows,key=lambda row:row['v'])
 
 
 def working_frame(frame, size=(640, 480)):

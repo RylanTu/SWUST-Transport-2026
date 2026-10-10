@@ -82,6 +82,77 @@ static uint8_t raw_height_wait_prefetched(void)
     }
 }
 
+#include "raw_grab_config.h"
+/* This older branch defers legacy transfers. Colour-first completes release
+ * locally before committing inventory or allowing navigation to continue. */
+#ifndef RAW_HEIGHT_LAST_GRASP_COMPLETE
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) 0
+#endif
+#if RAW_COLOR_FIRST_ENABLED
+#include "raw_color_first.h"
+#ifndef RAW_HEIGHT_WAIT_TRAY
+#define RAW_HEIGHT_WAIT_TRAY() ((void)0)
+#endif
+static RawTrayInventory raw_tray_inventory;
+
+static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchStats *stats)
+{
+    uint8_t picked,i,colour,destination; float u,v,push,yaw,lift;
+    raw_tray_begin(&raw_tray_inventory,plan->color_order[batch]);
+    if(!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+    }
+    set_zhuashou_kai();
+    for(picked=0;picked<3;++picked) {
+        /* Reject duplicates, wrong colours and unreachable replies before
+         * changing the tray or commanding the arm. Reacquire the same mask. */
+        while(1) {
+            if(!raw_height_wait_prefetched()) return 0;
+            colour=Serial_RxPacket[8]-'0';
+            destination=raw_tray_destination(&raw_tray_inventory,colour);
+            for(i=0;i<8;++i) if(Serial_RxPacket[i]<'0'||Serial_RxPacket[i]>'9') break;
+            if(destination && i==8 && Serial_RxPacket[9]=='F' && !raw_position_failed()) {
+                u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
+                v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
+                if(raw_height_solve(u,v,&push,&yaw,&lift)) break;
+            }
+            hmi_show_vision_state("RAW RETRY");
+            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+        }
+        /* Camera/arm is already outside the tray. Index concurrently with
+         * the outgoing grasp and return, then wait before descending to tray. */
+        set_wukuaipingtai_weizhi(destination);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        grip_close_and_wait();
+        if(RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,picked,stats,push,lift,yaw)) {
+            raw_tray_commit(&raw_tray_inventory,colour);
+            return 1;
+        }
+        arm_retract_pose_to_yaw(push,(int)lift,yaw,placement_tray.yaw_command_deg,
+                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        RAW_HEIGHT_WAIT_TRAY();
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        set_zhuashou_kai();raw_tray_commit(&raw_tray_inventory,colour);
+        stats->grasp_ok++;hmi_show_stats(stats,0);
+        if(picked<2) {
+            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+                     placement_tray.yaw_command_deg,13);
+            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+        }
+    }
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+             placement_tray.yaw_command_deg,13);
+    set_wukuaipingtai_weizhi(1);
+    return 1;
+}
+#endif
+
 static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
     uint8_t slot,i,expected; float u,v,push,yaw,lift;
@@ -90,8 +161,11 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         placement_tray.push_mm > 190.0f ||
         TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
     { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
-    /* Navigation can request the first colour as soon as the camera is stable,
-     * then advance the slide to 40 mm while Jetson computes the position. */
+#if RAW_COLOR_FIRST_ENABLED
+    return raw_height_collect_any(batch,plan,stats);
+#endif
+    /* Reuse navigation prefetch, already gated on completed camera yaw.
+     * Without prefetch, reach the raw view before requesting coordinates. */
     if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
         Serial_ClearRxPacket();
         Serial_SendByte((uint8_t)('j'+batch*3));

@@ -1,6 +1,16 @@
 #ifndef RAW_GRAB_CONFIG_H
 #define RAW_GRAB_CONFIG_H
 
+/* 0: task-order pickup (legacy j..o); 1: first visible pending colour.
+ * Colours retain their task-order tray slots; ground placement is unchanged.
+ * Mode 1 requires matching vision with the &HH newline request protocol. */
+#ifndef RAW_COLOR_FIRST_ENABLED
+#define RAW_COLOR_FIRST_ENABLED 1
+#endif
+#if RAW_COLOR_FIRST_ENABLED != 0 && RAW_COLOR_FIRST_ENABLED != 1
+#error Invalid RAW_COLOR_FIRST_ENABLED
+#endif
+
 /* CSI full sensor3264x2464 -> uniform fit640x480, 2px side padding.
  * Approximate conversion from old1920x1080 central sensor crop:
  * u_new=2+(912+2.25*u_old)*480/2464; v_new=(692+2.25*v_old)*480/2464.
