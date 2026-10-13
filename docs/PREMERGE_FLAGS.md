@@ -9,7 +9,7 @@
 | `NAV_RATIO_TEST_MODE` | 1 | 1直接使用两轴脉冲/mm，取消原料区纵向偏移 | 8 |
 | `NAV_DISTANCE_TEST_MODE` | 0 | 1屏幕触发单段距离测试（比例模式开启时强制关闭） | 9 |
 | `NAV_FIELD_CALIBRATED` | 1 | 1允许使用已测地图运行 | 18 |
-| `NAV_TRANSLATION_CONTROL_MODE` | 1 | 0时间速度+航向PID，1滚动轮位置+航向PID | 22 |
+| `NAV_TRANSLATION_CONTROL_MODE` | 1 | 固定1：滚动轮位置+航向PID，不允许速度平移模式 | 22 |
 | `NAV_POSITION_TIMEOUT_CONTINUE_ENABLED` | 1 | 1最终位置等待超时后记录并继续；初始反馈缺失不切模式 | 24 |
 | `NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED` | 0 | 1启用各轮独立追赶速度 | 26 |
 | `NAV_TEMP_REVERSE_DEPARTURE_ENABLED` | 1 | 1暂存区反向离站 | 28 |

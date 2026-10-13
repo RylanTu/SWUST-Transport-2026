@@ -47,10 +47,10 @@ extern const float NAV_PARK_FORWARD_EXTRA_MM;
 extern const float NAV_PARK_LEFT_EXTRA_MM;
 extern const float NAV_WORLD_X_SIGN;
 extern const float NAV_WORLD_Y_SIGN;
-/* 0: original timed velocity + heading PID; 1: experimental rolling
- * absolute wheel targets + heading PID. Stationary turns stay unchanged. */
-#if NAV_TRANSLATION_CONTROL_MODE != 0 && NAV_TRANSLATION_CONTROL_MODE != 1
-#error Invalid NAV_TRANSLATION_CONTROL_MODE
+/* Translation always uses absolute wheel targets plus heading PID.
+ * Stationary turns retain their rotation controller. */
+#if NAV_TRANSLATION_CONTROL_MODE != 1
+#error Translation_requires_position_mode
 #endif
 /* Must match the chassis drivers' subdivision: 16 -> 3200 pulses/rev. */
 extern const float NAV_POSITION_PULSES_PER_REV;

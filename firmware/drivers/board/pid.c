@@ -94,6 +94,7 @@ static void navigation_preview(float *forward,float *lateral)
 #endif
 /* Translation uses one command type at a time; pure turns always retain
  * the original velocity PID. */
+static volatile unsigned motion_error;
 static void navigation_wheel_output(int lateral,int forward,float yaw)
 {
 #if NAV_TRANSLATION_CONTROL_MODE == 1
@@ -101,6 +102,11 @@ static void navigation_wheel_output(int lateral,int forward,float yaw)
         float pf,pl;
         navigation_preview(&pf,&pl);
         chassis_stream_output(lateral,forward,yaw,real_time,delay_time,pf,pl);
+        return;
+    }
+    /* Never issue velocity translation when its position stream is absent. */
+    if(lateral != 0 || forward != 0) {
+        motion_error=MOTION_POSITION_FEEDBACK;
         return;
     }
 #endif
@@ -193,7 +199,6 @@ static uint8_t rotation_pd_active;
 static uint32_t rotation_sample_stamp;
 static HeadingPD translation_pd;
 static volatile unsigned translation_imu_stale_ticks;
-static volatile unsigned motion_error;
 static uint32_t heading_pid_sequence;
 unsigned PID_motion_error(void) { return motion_error; }
 static int translation_heading_valid(void)

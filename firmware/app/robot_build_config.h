@@ -18,7 +18,7 @@
 #define NAV_FIELD_CALIBRATED 1
 
 /* Competition behavior: 0 disables, 1 enables unless stated otherwise. */
-/* 0=timed speed/PID, 1=wheel position/PID */
+/* Translation is fixed to wheel position targets with heading PID. */
 #define NAV_TRANSLATION_CONTROL_MODE 1
 /* 1=log a final-position timeout and continue */
 #define NAV_POSITION_TIMEOUT_CONTINUE_ENABLED 1
