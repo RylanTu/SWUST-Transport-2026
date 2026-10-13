@@ -1,3 +1,7 @@
+# 预合并版
+
+使用和维护说明请先阅读 [PREMERGE_README.md](PREMERGE_README.md)。
+
 # SWUST 智能搬运校赛
 ## 目录
 

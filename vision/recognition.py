@@ -36,6 +36,10 @@ class ColorCalibration:
             try:
                 data = json.loads(self.path.read_text(encoding='utf-8'))
                 self.validate(data)
+                # Upgrade the previous unmodified material-red preset; keep custom bands.
+                legacy_red=json.loads(json.dumps(COLORS['1']))
+                if data['groups']['material']['ranges']['1']==legacy_red:
+                    data['groups']['material']['ranges']['1']=self.defaults()['groups']['material']['ranges']['1']
                 self.saved = data
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self.load_error = str(exc)
@@ -48,8 +52,11 @@ class ColorCalibration:
 
     @staticmethod
     def defaults():
-        return json.loads(json.dumps({'version': 1, 'groups': {
+        data=json.loads(json.dumps({'version': 1, 'groups': {
             group: {'ranges': COLORS, 'controls': {}} for group in ('material', 'ring')}}))
+        # Actual reflective red face can be magenta under the installed camera/light.
+        data['groups']['material']['ranges']['1'][1][0]=[140,25,25]
+        return data
 
     @staticmethod
     def validate(data):
@@ -114,7 +121,8 @@ class ColorCalibration:
         if len(points) < 100 or not np.isfinite(points).all():
             raise RecognitionError('CAL QUALITY')
         if code == '5':
-            valid = points[:, 2] <= 100
+            # Reflected black caps are neutral grey; reject coloured/bright floor.
+            valid = (points[:, 2] <= 65) | ((points[:, 1] <= 80) & (points[:, 2] <= 110))
         else:
             valid = (points[:, 1] >= 35) & (points[:, 2] >= 35) & (points[:, 2] <= 250)
         coverage = float(np.mean(valid))
@@ -124,9 +132,12 @@ class ColorCalibration:
         lo = np.percentile(colored, 5, axis=0)
         hi = np.percentile(colored, 95, axis=0)
         if code == '5':
-            if np.median(colored[:, 2]) > 75:
+            if np.median(colored[:, 2]) > 100:
                 raise RecognitionError('CAL QUALITY')
-            bands = [[[0, 0, 0], [180, 255, min(100, int(hi[2])+self.margins[2])]]]
+            ceiling = min(120, int(hi[2])+self.margins[2])
+            bands = [[[0, 0, 0], [180, 255, min(65, ceiling)]]]
+            if ceiling > 65:
+                bands.append([[0, 0, 66], [180, 80, ceiling]])
             spread = hi[2]-lo[2]
         else:
             # Hue is circular (179 and 0 are adjacent), including red across zero.
@@ -223,6 +234,9 @@ COLOR_CALIBRATION = ColorCalibration()
 
 
 def color_mask(hsv, code, group='material', draft=False):
+    if group == 'material' and not draft:
+        from material_circle_fast import material_color_mask
+        return material_color_mask(hsv, code, COLOR_CALIBRATION.ranges(group).get(code, []))
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for low, high in COLOR_CALIBRATION.ranges(group, draft).get(code, []):
         mask |= cv2.inRange(hsv, np.array(low, dtype=np.uint8), np.array(high, dtype=np.uint8))
@@ -242,6 +256,146 @@ def apply_camera_controls(capture, group='material', draft=False):
             raise RecognitionError('CONTROL ERROR')
 
 
+def material_top_circles(frame, expected_radius=36, allow_black=False,
+                         hough_param2=25, target_color=None, fast_search=False):
+    """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
+    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    from material_circle_fast import material_edge_candidates
+    gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
+                                                   expected_radius if fast_search else None)
+    if circles is None:circles=np.empty((1,0,4),np.float32)
+    angles=np.linspace(0,2*np.pi,72,endpoint=False)
+    masks={str(code):color_mask(hsv,code,'material') for code in COLOR_CALIBRATION.ranges('material')}
+    rows=[]
+    for u,v,r,source in circles[0]:
+        edge_distance=edge_channels[int(source)]
+        # Evaluate the whole perimeter, rather than a short arc on the side wall.
+        xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
+        ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
+        inside=(xs>=0)&(xs<gray.shape[1])&(ys>=0)&(ys<gray.shape[0])
+        if np.mean(inside)<.9:continue
+        support=float(np.mean(edge_distance[ys[inside],xs[inside]]<2.5))
+        quality=support-(2*abs(float(r)-expected_radius)/expected_radius if expected_radius else 0)
+        if quality<.35:continue
+        margin=int(np.ceil(float(r)*1.2))+2
+        x0,y0=max(0,round(float(u))-margin),max(0,round(float(v))-margin)
+        x1,y1=min(gray.shape[1],round(float(u))+margin+1),min(gray.shape[0],round(float(v))+margin+1)
+        local_masks={code:mask[y0:y1,x0:x1] for code,mask in masks.items()}
+        local_hsv=hsv[y0:y1,x0:x1]
+        face=np.zeros((y1-y0,x1-x0),np.uint8)
+        local_center=(round(float(u))-x0,round(float(v))-y0)
+        cv2.circle(face,local_center,round(float(r)*.85),255,-1)
+        area=max(1,cv2.countNonZero(face))
+        scores={code:cv2.countNonZero(cv2.bitwise_and(mask,face))/float(area) for code,mask in local_masks.items()}
+        from material_circle_fast import black_top_is_valid, black_weak_top_is_valid
+        black_valid=allow_black and black_top_is_valid(hsv,float(u),float(v),float(r),support)
+        if (allow_black and not black_valid and expected_radius and
+                abs(float(r)-expected_radius)<=expected_radius*.2):
+            black_valid=black_weak_top_is_valid(hsv,float(u),float(v),float(r),support,
+                                              circles[0],edge_channels)
+        if black_valid:
+            scores['5']=max(scores.get('5',0),.9)
+            # Hue on a dark, weakly saturated black face can fall inside red
+            # or blue bands. After strong circle/black validation, count only
+            # saturated pixels as competing colour evidence on that face.
+            neutral_dark = (local_hsv[:,:,1] <= 80) & (local_hsv[:,:,2] <= 65)
+            if np.mean(neutral_dark[face > 0]) >= .85:
+                for item in scores:
+                    if item != '5':
+                        competing = local_masks[item].copy()
+                        competing[neutral_dark] = 0
+                        scores[item] = cv2.countNonZero(cv2.bitwise_and(competing,face))/float(area)
+        ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
+        code=ranked[0];coverage=scores[code]
+        # V only supplements colours with weak grayscale/reflective edges.
+        # Red needs stronger full-edge/face evidence on V; yellow/cyan stay unchanged.
+        if source and code not in ('3','4','5'):
+            if code!='1' or support<.9 or coverage<.85:continue
+        # A black circle may be part of the claw/wheel; opt in only after calibration.
+        if code=='5' and not black_valid:continue
+        # Reflection/shading can leave much of a real face outside saved S/V bands.
+        # Require enough colour evidence and a dominant winner among that evidence.
+        evidence=sum(scores[item] for item in ranked)
+        if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
+        moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
+        cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
+        if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
+        # Compare a red face with its surroundings only when that ring is also
+        # mostly red. A white calibration board can be brighter than a valid
+        # dark-red top, so comparing against the whole ring rejects real tops.
+        if code=='1':
+            ring=np.zeros(face.shape,np.uint8)
+            cv2.circle(ring,local_center,round(float(r)*1.16),255,-1)
+            cv2.circle(ring,local_center,round(float(r)*1.02),0,-1)
+            red_ring=cv2.bitwise_and(local_masks[code],ring)
+            face_brightness=np.median(local_hsv[:,:,2][face>0])
+            # The darker cylinder base can otherwise form a strong full circle.
+            if face_brightness<68:continue
+            if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
+                    face_brightness<=
+                    np.percentile(local_hsv[:,:,2][red_ring>0],25)+5):continue
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color=code,coverage=coverage,support=support,quality=quality,black_geometry=bool(black_valid)))
+    coloured=[row for row in rows if row['color']!='5']
+    rows=[row for row in rows if row['color']!='5' or not any(
+        (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
+        for other in coloured)]
+    # A top face and the larger base rim may have almost the same centre.
+    # Keep substantially different radii for the geometry selector below.
+    selected=[]
+    for row in sorted(rows,key=lambda row:row['quality'],reverse=True):
+        if any(row['color']==other['color'] and
+            min(row['r'],other['r'])/max(row['r'],other['r'])>=.82 and
+            (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (min(row['r'],other['r'])*.75)**2
+            for other in selected):continue
+        selected.append(row)
+    rows=selected
+    if target_color is not None:
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        rows=[row for row in rows if str(row['color']) in allowed]
+    if expected_radius:
+        rows=[row for row in rows if abs(row['r']-expected_radius)<=expected_radius*.2]
+    from material_circle_fast import refine_centers, occluded_top_circles
+    rows=refine_centers(frame, rows)
+    rows.extend(occluded_top_circles(frame,hsv,masks,expected_radius,rows,allow_black,target_color))
+    if allow_black and not any(row['color']=='5' for row in rows):
+        allowed={str(c) for c in target_color} if isinstance(target_color,(tuple,list,set)) else {str(target_color)}
+        if target_color is None or '5' in allowed:
+            from material_circle_fast import recover_black_top
+            recovered=recover_black_top(frame,hsv,expected_radius,circles[0],edge_channels)
+            # Preserve the normal rule: an already validated coloured cap
+            # must not also become a black target in the recovery pass.
+            rows.extend(row for row in recovered if not any(
+                other['color']!='5' and (row['u']-other['u'])**2+(row['v']-other['v'])**2
+                < (row['r']+other['r'])**2 for other in rows))
+    return sorted(rows,key=lambda row:row['v'])
+
+
+def working_frame(frame, size=(640, 480)):
+    """Centre-crop before uniform resizing; never stretch 16:9 into 4:3.
+
+    Legacy position packets/ROIs use this working coordinate system. Camera
+    capture and code recognition retain the original high-resolution frame.
+    """
+    height, width = frame.shape[:2]
+    out_w, out_h = size
+    if (height,width)==(2464,3264):
+        # Full IMX219 sensor: preserve every edge and uniform geometry.
+        scale=min(out_w/width,out_h/height)
+        rw,rh=round(width*scale),round(height*scale)
+        resized=cv2.resize(frame,(rw,rh),interpolation=cv2.INTER_AREA)
+        left,top=(out_w-rw)//2,(out_h-rh)//2
+        return cv2.copyMakeBorder(resized,top,out_h-rh-top,left,out_w-rw-left,cv2.BORDER_CONSTANT)
+    if width * out_h > height * out_w:
+        crop_w = height * out_w // out_h
+        left = (width-crop_w)//2
+        frame = frame[:, left:left+crop_w]
+    elif width * out_h < height * out_w:
+        crop_h = width * out_h // out_w
+        top = (height-crop_h)//2
+        frame = frame[top:top+crop_h]
+    return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+
 def open_camera(camera, backend=None, group='material', draft=False, size=(640, 480)):
     if group is not None:
         camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
@@ -249,21 +403,38 @@ def open_camera(camera, backend=None, group='material', draft=False, size=(640, 
     # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
     if isinstance(camera, str) and camera.startswith('csi:'):
         sensor = int(camera.split(':', 1)[1])
-        width, height = size
+        # Material and ring recognition share the full sensor. A standalone
+        # ungrouped 1080p request remains available for camera diagnostics.
+        mode, width, height, fps = ((2, 1920, 1080, 30) if
+                                    group is None and size == (1920, 1080)
+                                    else (0, 3264, 2464, 21))
         flip = int(os.getenv('SWUST_CSI_FLIP', '0'))
         if sensor < 0 or min(width, height) <= 0 or flip not in range(8):
             raise RecognitionError('CSI CONFIG ERROR')
         camera = (
-            'nvarguscamerasrc sensor-id=%d ! '
-            'video/x-raw(memory:NVMM), format=(string)NV12, framerate=(fraction)30/1 ! '
+            'nvarguscamerasrc sensor-id=%d sensor-mode=%d exposurecompensation=%g ! '
+            'video/x-raw(memory:NVMM), width=(int)%d, height=(int)%d, '
+            'format=(string)NV12, framerate=(fraction)%d/1 ! '
             'nvvidconv flip-method=%d ! '
             'video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! '
             'videoconvert ! video/x-raw, format=(string)BGR ! '
             'appsink max-buffers=1 drop=true sync=false'
-        ) % (sensor, flip, width, height)
+        ) % (sensor, mode, float(os.getenv('SWUST_CSI_EXPOSURE_COMPENSATION','-1.3')),
+             width, height, fps, flip, width, height)
+        backend = cv2.CAP_GSTREAMER
+    elif os.name == 'posix' and (isinstance(camera, int) or
+            isinstance(camera, str) and camera.startswith('/dev/video')):
+        node = '/dev/video%d' % camera if isinstance(camera, int) else camera
+        camera = ('v4l2src device=%s ! image/jpeg, width=(int)1920, height=(int)1080 ! '
+                  'jpegdec ! videoconvert ! video/x-raw, format=(string)BGR ! '
+                  'appsink max-buffers=1 drop=true sync=false') % json.dumps(node)
         backend = cv2.CAP_GSTREAMER
     capture = cv2.VideoCapture(camera) if backend is None else cv2.VideoCapture(camera, backend)
     try:
+        if os.name != 'posix' and backend != cv2.CAP_GSTREAMER:
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
         apply_camera_controls(capture, group, draft)
         return capture
     except Exception:
@@ -328,17 +499,35 @@ def barcode_views(gray):
     return views
 
 
-def read_codes(frame, kind):
+def read_codes(frame, kind, first_valid_task=False):
     values = set()
+    if first_valid_task:
+        # ZBar is much cheaper than running every OpenCV QR path on 1080p.
+        try:
+            from pyzbar.pyzbar import decode
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            for obj in decode(gray):
+                if (obj.type == 'QRCODE') == (kind == 'qr'):
+                    value = obj.data.decode('utf-8', errors='replace').strip()
+                    if task_valid(value):
+                        return result(kind, value)
+        except (ImportError, OSError):
+            pass
     if kind == 'qr':
         detector = cv2.QRCodeDetector()
         value, _, _ = detector.detectAndDecode(frame)
         if value:
             values.add(value.strip())
+            if first_valid_task and task_valid(value.strip()):
+                return result(kind, value.strip())
         if hasattr(detector, 'detectAndDecodeMulti'):
             ok, decoded, _, _ = detector.detectAndDecodeMulti(frame)
             if ok:
                 values.update(v.strip() for v in decoded if v.strip())
+                if first_valid_task:
+                    for value in decoded:
+                        if task_valid(value.strip()):
+                            return result(kind, value.strip())
     try:
         from pyzbar.pyzbar import decode
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -352,11 +541,45 @@ def read_codes(frame, kind):
                             values.add(value)
                     except UnicodeDecodeError:
                         continue
+        if kind == 'barcode' and not values:
+            # Fall back only after the untouched gray views fail. Never erode bars.
+            enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+            _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            for view in (enhanced, binary):
+                view = cv2.copyMakeBorder(view, 16, 16, 32, 32, cv2.BORDER_CONSTANT, value=255)
+                for obj in decode(view):
+                    if obj.type != 'QRCODE':
+                        try:
+                            value = obj.data.decode('utf-8').strip()
+                            if value:
+                                values.add(value)
+                        except UnicodeDecodeError:
+                            continue
     except (ImportError, OSError):
         if kind == 'barcode':
             raise RecognitionError('ZBAR MISSING')
     # Multiple different codes need a tighter ROI, not an arbitrary first result.
     return result(kind, next(iter(values))) if len(values) == 1 else None
+
+
+def read_moving_task_qr(frame):
+    """Decode a moving task QR with ZBar at at most 960 x 540 pixels."""
+    try:
+        from pyzbar.pyzbar import ZBarSymbol, decode
+    except (ImportError, OSError):
+        raise RecognitionError('ZBAR MISSING')
+    height, width = frame.shape[:2]
+    scale = min(1.0, 960.0 / width, 540.0 / height)
+    if scale < 1.0:
+        frame = cv2.resize(frame, (int(round(width * scale)),
+                                   int(round(height * scale))),
+                           interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    for symbol in decode(gray, symbols=[ZBarSymbol.QRCODE]):
+        value = symbol.data.decode('utf-8', errors='replace').strip()
+        if task_valid(value):
+            return result('qr', value)
+    return None
 
 
 def read_shape(frame):
@@ -420,11 +643,21 @@ def read_text(frame, kind, language='eng+chi_sim'):
         if kind == 'digits':
             config += ' -c tessedit_char_whitelist=0123456789'
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        # Avoid enlarging a full 1080p frame to 4K for every OCR subprocess.
+        scale = min(2.0, 1280.0 / gray.shape[1], 480.0 / gray.shape[0])
+        if abs(scale - 1.0) > .01:
+            gray = cv2.resize(gray, None, fx=scale, fy=scale,
+                              interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+        gray = cv2.copyMakeBorder(gray, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        os.environ.setdefault('OMP_THREAD_LIMIT', '1')
         data = pytesseract.image_to_data(gray, lang='eng' if kind == 'digits' else language,
                                        config=config, output_type=pytesseract.Output.DICT, timeout=3)
-    except (ImportError, OSError, RuntimeError) as exc:
-        raise RecognitionError('OCR UNAVAILABLE') from exc
+    except RuntimeError as exc:
+        if 'timeout' in str(exc).lower():
+            return None  # A slow sample must not abort the entire live test.
+        raise RecognitionError('OCR ERROR: ' + str(exc)) from exc
+    except (ImportError, OSError) as exc:
+        raise RecognitionError('OCR UNAVAILABLE: ' + str(exc)) from exc
     words, scores = [], []
     for text, confidence in zip(data['text'], data['conf']):
         if text.strip():
@@ -487,7 +720,7 @@ class Recognizer:
 
     def recognize(self, frame, kind):
         if kind in ('qr', 'barcode'):
-            return read_codes(frame, kind)
+            return read_codes(frame, kind, getattr(self, 'task_only', False))
         if kind == 'shape':
             return read_shape(frame)
         if kind == 'color':
@@ -502,15 +735,20 @@ class Recognizer:
 
 
 def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
-                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None):
+                model_config=None, language='eng+chi_sim', task_only=False, on_frame=None,
+                on_result=None, capture=None):
     kind = 'qr' if task_only else KINDS[command]
-    capture = open_camera(camera, group='material' if kind == 'color' else None)
+    owns_capture = capture is None
+    if owns_capture:
+        capture = open_camera(camera, group='material' if kind == 'color' else None)
     if not capture.isOpened():
-        capture.release()
+        if owns_capture:
+            capture.release()
         raise RecognitionError('CAMERA ERROR')
     recognizer = Recognizer(model_config, language)
-    # A valid competition task QR can be acted on immediately.
-    stable = StableResult(1 if task_only else 3)
+    recognizer.task_only = task_only
+    # Valid tasks/barcodes return immediately; OCR needs two matching samples.
+    stable = StableResult(1 if task_only or kind == 'barcode' else (2 if kind in ('digits', 'text') else 3))
     deadline = time.monotonic()+timeout if timeout is not None else float('inf')
     try:
         while time.monotonic() < deadline:
@@ -519,14 +757,23 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
                 raise RecognitionError('FRAME ERROR')
             if on_frame is not None:
                 on_frame(frame)
-            found = recognizer.recognize(crop_roi(frame, roi), kind)
-            if task_only and found and not task_valid(found['value']):
+            cropped = crop_roi(frame, roi)
+            if task_only:
                 found = None
+                for code_kind in ('qr', 'barcode'):
+                    candidate = recognizer.recognize(cropped, code_kind)
+                    if candidate and task_valid(candidate['value']):
+                        if on_result is not None:
+                            on_result(candidate, frame)
+                        return candidate, frame
+            else:
+                found = recognizer.recognize(cropped, kind)
             if stable.update(found['value'] if found else None):
                 return found, frame
         raise RecognitionError('NO STABLE RESULT')
     finally:
-        capture.release()
+        if owns_capture:
+            capture.release()
 
 
 def archive_result(found, frame, folder):

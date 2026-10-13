@@ -180,8 +180,9 @@ def main():
     state=code[code.index('typedef struct',code.index('/* PRESTART_TEST_BEGIN')):code.index('/* PRESTART_TEST_END */')]
     globals_code=uart[uart.index('#define HMI_CONFIG_HEAD'):uart.index('/********')]
     parser=uart[uart.index('void HMI_ProcessRxByte(uint8_t data)'):uart.index('/* ROUTE_RX_TEST_END */')]
-    source='#include <stdint.h>\n#include <assert.h>\n#include <stdlib.h>\n#include <string.h>\n'+'\n'.join((packet,globals_code,graph,state,parser,TEST))
-    nav_go=code[code.index('static void nav_go('):code.index('static void navigate_start_to_qr(',code.index('static void nav_go('))]
+    nav_header=(BASE/'firmware/app/navigation_config.h').read_text(encoding='utf-8')
+    source='#include <stdint.h>\n#include <assert.h>\n#include <stdlib.h>\n#include <string.h>\n'+nav_header+'\n'+'\n'.join((packet,globals_code,graph,state,parser,TEST))
+    nav_go=code[code.index('static void nav_go_path('):code.index('static uint8_t navigate_start_to_qr(',code.index('static void nav_go_path('))]
     assert 'nav_cached_leg(' in nav_go and 'nav_plan(' not in nav_go and 'nav_prepare_mission(' not in nav_go and 'nav_floyd(' not in nav_go
     spec=importlib.util.spec_from_file_location('panel_builder',BASE/'hmi/build_panel.py')
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)

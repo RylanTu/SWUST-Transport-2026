@@ -110,6 +110,14 @@ def inspect_frame(frame, roi, mode, recognizer, color):
             cv2.drawMarker(overlay, (x, y), (0, 0, 255))
         cv2.drawMarker(overlay, tuple(target.astype(int)), (255, 0, 255))
         packet_type = 'P'
+    elif mode == 'task':
+        # Match production: one valid QR or barcode is enough; invalid codes retry.
+        for kind in ('qr', 'barcode'):
+            candidate = recognizer.recognize(image, kind)
+            if candidate and task_valid(candidate['value']):
+                found = candidate
+                break
+        packet_type = 'Q'
     elif mode != 'preview':
         kind = 'qr' if mode == 'task' else mode
         found = recognizer.recognize(image, kind)
@@ -136,12 +144,15 @@ class TestState:
         self.reset()
         self.active = True
         self.deadline = time.monotonic() + timeout if timeout > 0 else float('inf')
-        self.stable = StableResult(5 if mode.endswith(('coarse', 'fine')) else 3)
+        self.stable = StableResult(5 if mode.endswith(('coarse', 'fine')) else
+                                   (1 if mode in ('task', 'barcode') else (2 if mode in ('digits', 'text') else 3)))
         self.status = 'TESTING'
 
     def accept(self, sample):
         self.sample = sample
         found = sample['found']
+        if sample['mode'] == 'task' and found and not task_valid(found['value']):
+            found = None
         value = found['value'] if found else None
         if sample['mode'] in ('material_center', 'station_coarse', 'station_fine'):
             center = found.get('center') if found else None
@@ -302,7 +313,7 @@ def main():
             sample = state.sample
             if sample:
                 tile(canvas, sample['overlay'], 640, 0, '2 SAMPLED ROI / detection (last tested frame)')
-                tile(canvas, sample['gray'], 0, 360, '3 GRAY (OCR internally enlarges 2x)')
+                tile(canvas, sample['gray'], 0, 360, '3 GRAY (OCR limits input size; select a tight ROI)')
                 title = '4 OTSU diagnostic (codes/OCR/3D do not use this mask)'
                 if MODES[index] in ('color', 'material_center'):
                     title = '4 HSV mask: selected color '+color
@@ -317,7 +328,7 @@ def main():
                      f'ROI: {roi or "FULL"} | Mask color: {color} | Repeat: {repeat} | '+state.status,
                      'Result: '+(json.dumps(found, ensure_ascii=True) if found else 'NONE'),
                      'UART (not sent): '+(' '.join('%02X' % b for b in state.packet) if state.packet else 'NONE'),
-                     'N/P next/previous mode | Enter test (3 samples; station 5) | A repeat | X cancel | S save evidence',
+                     'N/P mode | Enter test (task/barcode 1; OCR 2; other 3; station 5) | A repeat | X cancel | S save',
                      'R clear ROI | C switch camera | H color 1..6 | F fullscreen | Q/Esc quit',
                      'Modes: 0 preview, 1 task, 2 QR, 3 barcode, 4 shape, 5 digits, 6 text, 7 color, 8 3D',
                      '       9 material center, 10 station coarse (640x480), 11 station fine (1920x1080)']

@@ -111,6 +111,7 @@ class RecognitionTests(unittest.TestCase):
         class Capture:
             released = False
             def isOpened(self): return True
+            def set(self, *args): return True
             def release(self): self.released = True
         cap = Capture()
         with patch('cv2.VideoCapture', return_value=cap):
@@ -120,9 +121,9 @@ class RecognitionTests(unittest.TestCase):
 
     def test_integration_parses_without_opening_hardware(self):
         tree = ast.parse((Path(__file__).parent/'SWUST2026.py').read_text(encoding='utf-8'))
-        methods = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
-        self.assertIn('run_recognition', methods)
-        self.assertEqual(methods.count('run_erweima'), 1)
+        classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'VisionService']
+        self.assertEqual(len(classes), 1)
+        self.assertIn('recognize', [n.name for n in classes[0].body if isinstance(n, ast.FunctionDef)])
 
 
 if __name__ == '__main__':

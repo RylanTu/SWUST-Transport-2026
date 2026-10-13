@@ -2,6 +2,7 @@
 
 将 `SWUST2026.py` 和 `install_jetson_autostart.sh` 放到 `/home/rylantu/vision`。
 服务使用 root 权限运行程序，无需开机后输入 sudo 密码，也不显示预览窗口。
+通过 sudo 安装时，HOME 使用安装用户的家目录，以便加载该用户安装的 pyzbar 等 Python 依赖。USB 设备节点明确使用 V4L2，CSI 使用 Argus GStreamer。
 
 在 Jetson 上执行：
 

@@ -26,7 +26,7 @@ class ScreenTests(unittest.TestCase):
         blocks = {b.objname: b for b in self.page.blocks}
         self.assertIn('b29', blocks)
         self.assertIn('cfgkind=3', blocks['b29'].event_tokens)
-        self.assertNotIn('b52', blocks)
+        self.assertEqual(blocks['b52'].get_field('txt').value.decode('utf-8'), '重启Jetson')
         self.panel.event('b0')
         self.panel.reply(1)
         self.panel.event('b29')
@@ -58,6 +58,27 @@ class ScreenTests(unittest.TestCase):
         expected += bytes([functools.reduce(int.__xor__, expected), 122])
         self.assertEqual(raw, expected)
         return value['calseq']
+
+    def test_reboot_double_confirmation_checked_packet_and_busy_lock(self):
+        p = self.panel
+        p.event('b30'); self.transmit(1)
+        p.event('b52')
+        self.assertEqual(bytes(p.tx), b'')
+        self.reply(1)
+        p.event('b52')
+        self.assertEqual(bytes(p.tx), b'')
+        p.event('b33')  # changing settings cancels confirmation
+        p.event('b52')
+        self.assertEqual(bytes(p.tx), b'')
+        p.event('b52')
+        data = bytes(p.tx)
+        self.assertEqual(data[:3], bytes([167,4,5]))
+        self.assertEqual(data[5:12], bytes([1,0,1,0,0,0,0]))
+        self.assertEqual(data[12], functools.reduce(int.__xor__, data[:12]))
+        self.assertEqual(data[13], 122)
+        p.event('b52')
+        self.assertEqual(bytes(p.tx), data)
+        self.assertFalse(p.values['cfgok'])
 
     def reply(self, state, sequence=None, error=0):
         p = self.panel
@@ -143,6 +164,12 @@ static uint8_t reply(CalibrationBridge *s,uint16_t seq,char event,uint8_t group,
     uint8_t p[32];snprintf((char *)p,sizeof(p),"%04X%c%u%u0990980",seq,event,group,color);
     return cal_receive(s,p);
 }
+static void maintenance(uint8_t action,uint8_t mask) {
+    uint8_t p[14]={167,4,5,1,0,0,0,1,0,0,0,0,0,122},i;
+    p[5]=action;p[8]=mask;
+    for(i=0;i<12;++i) p[12]^=p[i];
+    for(i=0;i<14;++i) HMI_ProcessRxByte(p[i]);
+}
 int main(void) {
     CalibrationBridge s={0};unsigned i;
     frame(1,1,1);assert(hmi_config_ready && hmi_packet.kind==4 && hmi_packet.token==1);
@@ -163,7 +190,11 @@ int main(void) {
     frame(1,3,1);assert(!hmi_config_ready);
     frame(1,1,7);assert(!hmi_config_ready);
     frame(1,1,1);assert(hmi_config_ready); /* sliding-window recovery */
-    hmi_config_ready=0;hmi_config_locked=1;frame(1,1,1);assert(!hmi_config_ready);
+    hmi_config_ready=0;maintenance(2,0);assert(!hmi_config_ready);
+    maintenance(1,1);assert(!hmi_config_ready);
+    maintenance(1,0);assert(hmi_config_ready && hmi_packet.kind==5);
+    hmi_config_ready=0;hmi_config_locked=1;maintenance(1,0);assert(!hmi_config_ready);
+    frame(1,1,1);assert(!hmi_config_ready);
     return 0;
 }
 '''

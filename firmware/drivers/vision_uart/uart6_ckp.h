@@ -9,7 +9,7 @@ void HMISends(char *buf1);
 void HMISendb(uint8_t k);	
 typedef struct
 {
-    uint8_t kind; /* 0 edit, 1 confirm, 2 frozen start, 3 start request, 4 color calibration */
+    uint8_t kind; /* 0 edit, 1 confirm, 2 frozen start, 3 start request, 4 color calibration, 5 Jetson reboot, 6 parked IMU */
     uint16_t sequence;
     uint16_t token; /* kind 4: action 1..9; kind 6: 1 calibrate, 2 exit, 3 hold */
     uint8_t start_zone; /* kind 4: group 1 material, 2 ring */

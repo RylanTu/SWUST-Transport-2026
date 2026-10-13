@@ -40,7 +40,7 @@ class VisualDebugTests(unittest.TestCase):
         capture.read.return_value = (True, np.zeros((20, 20, 3), np.uint8))
         answer = dict(kind='qr', value='156+123+516+231', confidence=None)
         with patch.object(cv2, 'VideoCapture', return_value=capture), patch.object(
-                recognition.Recognizer, 'recognize', side_effect=[None]*30+[answer]*3), patch.object(
+                recognition.Recognizer, 'recognize', side_effect=[None]*60+[answer]*3), patch.object(
                 recognition.time, 'monotonic', side_effect=range(0, 10000, 100)):
             found, _ = recognition.scan_camera('K', task_only=True)
         self.assertEqual(found, answer)
@@ -95,6 +95,7 @@ class VisualDebugTests(unittest.TestCase):
         class Capture:
             released = False
             def isOpened(self): return True
+            def set(self, *args): return True
             def read(self): return True, np.zeros((20, 20, 3), np.uint8)
             def release(self): self.released = True
         capture = Capture()

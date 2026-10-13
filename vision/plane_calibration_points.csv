@@ -1,0 +1,16 @@
+id,u,v,x_mm,y_mm,role
+P01,,,0,0,train
+P02,,,40,0,train
+P03,,,80,0,train
+P04,,,120,0,train
+P05,,,160,0,train
+P06,,,0,40,train
+P07,,,40,40,train
+P08,,,80,40,train
+P09,,,120,40,train
+P10,,,160,40,train
+P11,,,0,80,check
+P12,,,40,80,check
+P13,,,80,80,check
+P14,,,120,80,check
+P15,,,160,80,check

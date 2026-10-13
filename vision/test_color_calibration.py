@@ -118,59 +118,42 @@ class CalibrationTests(unittest.TestCase):
                 r.open_camera('/dev/video0')
         capture.release.assert_called_once()
 
-    def production_scope(self):
-        tree = ast.parse(Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8'))
-        names = {'capture_calibration_points', 'calibration_reply', 'handle_color_calibration',
-                 'SerialInterruptHandler', 'receive_data', 'classify_hsv_roi'}
-        nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
-        scope = dict(r.__dict__)
-        scope.update(COLOR_CALIBRATION=self.cal, cap=None, cap2=None, ser=Mock(),
-                     _serial_pending='', MSG_STATUS=ord('S'), MSG_ERROR=ord('E'),
-                     send_data=Mock(), run_recognition=Mock(), run_erweima=Mock())
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), '<production>', 'exec'), scope)
-        return scope
-
     def test_protocol_session_dedup_and_normal_tasks_blocked(self):
-        scope = self.production_scope()
-        handler = scope['SerialInterruptHandler']()
-        handler.handle_serial_data('~0001111')
-        self.assertTrue(self.cal.active)
-        first = scope['ser'].write.call_args.args[0]
-        handler.handle_serial_data('~0001111')
-        self.assertEqual(scope['ser'].write.call_args.args[0], first)
-        handler.handle_serial_data('1')
-        scope['run_erweima'].assert_not_called()
-        handler.handle_serial_data('~0002511')
-        self.assertFalse(self.cal.active)
-        self.assertEqual(scope['ser'].write.call_args.args[0][6], ord('X'))
+        import SWUST2026 as service
+        import vision_color_maintenance as maintenance
+        port=Mock();cameras=Mock();scanner=Mock()
+        app=service.VisionService(port,cameras,scanner)
+        app.serial.send=Mock()
+        with patch.object(service,'COLOR_CALIBRATION',self.cal), patch.object(maintenance,'COLOR_CALIBRATION',self.cal):
+            app.handle_command('~0001111')
+            self.assertTrue(self.cal.active)
+            first=port.write.call_args.args[0]
+            app.handle_command('~0001111')
+            self.assertEqual(port.write.call_args.args[0],first)
+            app.handle_command('1')
+            scanner.start.assert_not_called()
+            app.serial.send.assert_called_once_with('CAL ACTIVE',ord('E'))
+            app.handle_command('~0002511')
+            self.assertFalse(self.cal.active)
+            self.assertEqual(port.write.call_args.args[0][6],ord('X'))
 
-    def test_partial_calibration_command_is_not_executed(self):
-        scope = self.production_scope()
-        scope['ser'].in_waiting = 1
-        scope['ser'].readline.side_effect = [b'~123', b'4211\n', b'h~1235511\n']
-        self.assertIsNone(scope['receive_data']())
-        self.assertEqual(scope['receive_data'](), '~1234211')
-        self.assertEqual(scope['receive_data'](), 'h')
-        scope['ser'].in_waiting = 0
-        self.assertEqual(scope['receive_data'](), '~1235511')
-
-    def test_multiframe_capture_closes_camera_and_unified_roi_classifier(self):
+    def test_multiframe_capture_closes_camera_and_samples_saved_thresholds(self):
+        import vision_color_maintenance as maintenance
         self.cal.begin()
-        scope = self.production_scope()
-        hsv = np.full((100, 100, 3), (5, 200, 160), np.uint8)
-        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-        capture = Mock()
-        capture.read.return_value = True, frame
-        capture.get.return_value = 0
-        scope['open_camera'] = Mock(return_value=capture)
-        samples = scope['capture_calibration_points']('material')
-        self.assertEqual(capture.read.call_count, 17)
+        hsv=np.full((100,100,3),(5,200,160),np.uint8)
+        frame=cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR)
+        capture=Mock();capture.read.return_value=(True,frame);capture.get.return_value=0
+        cameras=Mock()
+        with patch.object(maintenance,'COLOR_CALIBRATION',self.cal), patch.object(maintenance,'open_camera',return_value=capture):
+            samples=maintenance.capture_calibration_points(cameras,'material')
+        self.assertEqual(capture.read.call_count,17)
         capture.release.assert_called_once()
-        self.cal.sample('material', '1', samples)
-        self.cal.preview('material', '1', samples)
+        cameras.close_positioning.assert_called_once()
+        self.cal.sample('material','1',samples)
+        self.cal.preview('material','1',samples)
         self.cal.save()
-        scope['color_mask'] = lambda hsv, code, group='material': color_mask_for(self.cal, hsv, code, group)
-        self.assertEqual(scope['classify_hsv_roi'](frame), '1')
+        with patch.object(r,'COLOR_CALIBRATION',self.cal):
+            self.assertEqual(cv2.countNonZero(r.color_mask(hsv,'1')),10000)
 
 
 def color_mask_for(calibration, hsv, code, group):

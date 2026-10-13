@@ -3,6 +3,13 @@
 #include "math.h"
 #include "servo.h"
 #include "delay.h"
+#include "axis_motion_timing.h"
+#include "tray_yaw_gate.h"
+#include "gripper_config.h"
+#include "servo_motion_profile.h"
+#include "navigation_config.h"
+#include "start_projection_config.h"
+static TrayYawGate tray_yaw_gate={0};
 
 typedef struct {
     float start_angle;    	//从什么角度开始
@@ -14,12 +21,17 @@ typedef struct {
     void (*SetServoAngle)(float angle);  // 设置当前角度的函数指针
 } Servo_t;
 
-Servo_t yuantai = {54.9f, 0.0f, 54.9f, 0, 0, 0, Servo_SetAngle4_yuntai};
+static volatile uint32_t pwm_elapsed_ms = 0;
+
+Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
 Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
-Servo_t wukuaipingtai = {20.0f, 20.0f, 20.0f, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
+/* Software state matches the power-on PWM pose. */
+Servo_t wukuaipingtai = {0, 0, 0, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
 
 void PWM_Init(void)
 {
+    yuantai.start_angle = yuantai.target_angle = yuantai.current_angle = ARM_BOOT_PWM_YAW_DEG;
+    wukuaipingtai.start_angle = wukuaipingtai.target_angle = wukuaipingtai.current_angle = TRAY_BOOT_ANGLE_DEG;
 	/* 开启时钟 */
 	RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, ENABLE);			// 开启TIM2的时钟
 	RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);			// 开启GPIOA的时钟
@@ -74,8 +86,8 @@ void PWM_Init(void)
 	/* TIM使能 */
 	TIM_Cmd(TIM2, ENABLE);			// 使能TIM2，定时器开始运行
 	TIM_SetCompare2(TIM2, 500);		// 抓手
-	TIM_SetCompare3(TIM2, 944);		// 物块平台
-	TIM_SetCompare4(TIM2, 805);		// 云台
+	TIM_SetCompare3(TIM2, (uint16_t)(TRAY_BOOT_ANGLE_DEG / 270.0f * 2000.0f + 500.0f));		// 物块平台
+	TIM_SetCompare4(TIM2, (uint16_t)(ARM_BOOT_PWM_YAW_DEG / 360.0f * 2000.0f + 500.0f));		// 云台
 	TIM_ITConfig(TIM2, TIM_IT_Update, ENABLE);
 }
 
@@ -128,10 +140,8 @@ void servo_update(Servo_t *servo) {
 				servo->t = 0;
 				servo->moving_flag = 0;
 			} else {
-				s = 6 * tau * tau * tau * tau * tau
-				  - 15 * tau * tau * tau * tau
-				  + 10 * tau * tau * tau;
-				servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
+                s = servo_profile_position((float)tau);
+                servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
 			}	
         servo->SetServoAngle(servo->current_angle);
     }
@@ -142,6 +152,9 @@ void servo_update(Servo_t *servo) {
 //???度为放置到物块平台的位置
 //77.4度为初始位置
 void set_yuantai_Angle(float target, float time){
+    yuantai.start_angle=yuantai.current_angle;
+    yuantai.t=0;
+    time=servo_profile_duration(fabsf(target-yuantai.current_angle),ARM_SERVO_RATE_DEG_S,100.0f);
     Servo_t *servo = &yuantai;
 	if(target<0.0f){
 		target = 0.0f;
@@ -157,31 +170,74 @@ void set_yuantai_Angle(float target, float time){
 //2.7度为初始位置
 //10度为抓物块的位置
 //60度张开夹爪
+uint32_t pwm_millis(void)
+{
+    return pwm_elapsed_ms;
+}
+
+/* Fine-resolution receive clock; keep legacy motion timers unchanged. */
+uint32_t pwm_sample_millis(void)
+{
+    uint32_t mask=__get_PRIMASK(),ms,count;
+    __disable_irq();
+    ms=pwm_elapsed_ms;
+    count=TIM_GetCounter(TIM2);
+    if(TIM_GetFlagStatus(TIM2,TIM_FLAG_Update)!=RESET) {
+        ms+=20U;
+        count=TIM_GetCounter(TIM2);
+    }
+    __set_PRIMASK(mask);
+    return ms+count/1000U;
+}
+
+int yuantai_motion_done(void)
+{
+    return yuantai.moving_flag == 0;
+}
+
+int wukuaipingtai_motion_done(void)
+{
+    return tray_yaw_gate.slot == 0 && wukuaipingtai.moving_flag == 0;
+}
+
 void set_zhuashou_Angle(float target, float time){
     Servo_t *servo = &zhuashou;
+    if((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
+       (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) {
+        while(servo->moving_flag) {}
+        return;
+    }
+    servo->start_angle=servo->current_angle;
+    servo->t=0;
     servo->target_angle = target;
 	servo->time = time;
     servo->moving_flag = 1;
     // 等待运动完成，注意这里改为等待moving_flag为0
     while(servo->moving_flag != 0){}
-    delay_ms1(30);
+    /* The interpolation has completed; no extra fixed dwell. */
 }
 
 void set_zhuashou_he(void)
 {
-	set_zhuashou_Angle(5.0f,300);
+	set_zhuashou_Angle(5.0f,GRIP_CLOSE_TIME_MS);
 }	
 
 void set_zhuashou_kai(void)
 {
-	set_zhuashou_Angle(44.0f,300);
+	set_zhuashou_Angle(GRIP_OPEN_COMMAND_ANGLE_DEG,GRIP_OPEN_TIME_MS);
 }	
 	
 //20.0f度放置物块一
 //20.0f+113.0f度放置物块二
 //20.0f+113.0f+117.0f度放置物块三
-void set_wukuaipingtai_Angle(float target, float time){ 
+void set_wukuaipingtai_Angle(float target, float time){
+    tray_yaw_gate.slot=0; /* Explicit/manual indexing cancels stale deferred work. */
     Servo_t *servo = &wukuaipingtai;
+    /* Repeated commands keep position; retarget from the current PWM angle. */
+    if ((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
+        (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) return;
+    servo->start_angle = servo->current_angle;
+    servo->t = 0;
     servo->target_angle = target;
 	servo->time = time;
     servo->moving_flag = 1;
@@ -193,24 +249,38 @@ void set_wukuaipingtai_Angle(float target, float time){
 void set_wukuaipingtai_weizhi(int pos)
 {	
 	if(pos == 0x01){
-		set_wukuaipingtai_Angle(60.0f,300);
+		set_wukuaipingtai_Angle(60.0f,servo_profile_duration(fabsf(60.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}else if(pos == 0x02){
-		set_wukuaipingtai_Angle(180.0f,300);
+		set_wukuaipingtai_Angle(180.0f,servo_profile_duration(fabsf(180.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}else if(pos == 0x03){
-		set_wukuaipingtai_Angle(300.0f,300);
+		set_wukuaipingtai_Angle(300.0f,servo_profile_duration(fabsf(300.0f-wukuaipingtai.current_angle),TRAY_SERVO_RATE_DEG_S,160.0f));
 	}
 }
 
 
 // 统一调用三个伺服的更新函数
+void set_wukuaipingtai_after_arm_yaw(int pos,float physical_angle)
+{
+    tray_yaw_gate_arm(&tray_yaw_gate,(unsigned)pos,physical_angle);
+}
+
 void TIM2_IRQHandler(void) {
     if (TIM_GetITStatus(TIM2, TIM_IT_Update) != RESET) {
         // 分别更新三个伺服的插值
+        uint32_t mask=__get_PRIMASK();
+        /* Publish overflow and clear its flag atomically for the IMU clock. */
+        __disable_irq();
+        pwm_elapsed_ms += 20U;
+        TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
+        __set_PRIMASK(mask);
+        unsigned tray_slot;
         servo_update(&yuantai);
+        tray_slot=tray_yaw_gate_take(&tray_yaw_gate,yuantai.current_angle,
+                                    yuantai.target_angle);
+        if(tray_slot) set_wukuaipingtai_weizhi((int)tray_slot);
         servo_update(&zhuashou);
         servo_update(&wukuaipingtai);
 
-        TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
     }
 }
 
@@ -227,57 +297,79 @@ void TIM2_IRQHandler(void) {
 	云台的转速：13左右
 
 */
-int move_all(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai)
-{	
-	accel1 = 240;
-	accel = 230;
-	speed1 = 2000;
-	double time1 = pingtui_control(target_pos,speed,accel);
-	double time2 = shengjiang_control(target_pos1,speed1,accel1);
-	double time;
-	if(fabs(target - yuantai.current_angle) <= 28){
-		time = 120 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 50){
-		time = 100 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 100){
-		time = 85 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 150){
-		time = 70 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 250){
-		time = 60 * fabs(target - yuantai.current_angle)/13.0f;
-	}else{
-		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
-	}
-	set_yuantai_Angle(target,time);
-	double max = fmax(time, fmax(time1, time2));
-	delay_ms1((int)max);
-	return (int)max;
+static double yuantai_move_time(float command_angle)
+{
+    float physical_angle = command_angle;
+    float difference;
+    double time;
+    if (physical_angle < 0.0f) physical_angle = 0.0f;
+    difference = fabsf(physical_angle - yuantai.current_angle);
+    if (yuantai.moving_flag &&
+        fabsf(physical_angle - yuantai.target_angle) < 0.1f)
+        return yuantai.time > yuantai.t ? yuantai.time - yuantai.t : 0.0;
+    if (difference < 0.1f) return 0.0;
+    time=servo_profile_duration(difference,ARM_SERVO_RATE_DEG_S,100.0f);
+    /* A new target starts from the current PWM angle, without a dead pause. */
+    yuantai.start_angle = yuantai.current_angle;
+    yuantai.t = 0;
+    set_yuantai_Angle(command_angle, (float)time);
+    return time;
 }
 
+static AxisMotionTiming push_motion={0}, lift_motion={0};
 
-int move_all1(float target_pos, uint16_t speed, uint8_t accel,float target_pos1, uint16_t speed1, uint8_t accel1,float target, float speed_of_yuntai)
-{	
-	accel1 = 240;
-	accel = 230;
-	speed1 = 2000;
-	double time1 = pingtui_control(target_pos,speed,accel);
-	double time2 = shengjiang_control(target_pos1,speed1,accel1);
-	double time;
-	if(fabs(target - yuantai.current_angle) <= 28){
-		time = 120 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 50){
-		time = 100 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 100){
-		time = 85 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 150){
-		time = 70 * fabs(target - yuantai.current_angle)/13.0f;
-	}else if(fabs(target - yuantai.current_angle) <= 250){
-		time = 60 * fabs(target - yuantai.current_angle)/13.0f;
-	}else{
-		time = 50 * fabs(target - yuantai.current_angle)/13.0f;
-	}
-	set_yuantai_Angle(target,time);
-	double max = fmax(time, fmax(time1, time2));
-	return (int)max;
+void arm_wait_push(void)
+{
+    while(axis_motion_remaining(&push_motion,pwm_millis())) delay_ms1(2);
+}
+void arm_wait_lift(void)
+{
+    while(axis_motion_remaining(&lift_motion,pwm_millis())) delay_ms1(2);
 }
 
+static int arm_begin_pose(float push,uint16_t ps,uint8_t pa,float lift,
+                          uint16_t ls,uint8_t la,float yaw)
+{
+    double duration;
+    uint32_t pr,lr,yr;
+    pa=230; la=240;
+    if(ls<2000) ls=2000;
+    if(ls>3200) ls=3200;
+    /* A repeated pending target must retain its remaining time. A changed
+     * target cannot overwrite an unfinished relative stepper command. */
+    if(!axis_motion_same(&push_motion,push) ||
+       fabsf(arm_push_command_position()-push)>0.01f) {
+        arm_wait_push();
+        duration=pingtui_control(push,ps,pa);
+        axis_motion_record(&push_motion,push,pwm_millis(),(float)duration);
+    }
+    if(!axis_motion_same(&lift_motion,lift) ||
+       fabsf(arm_lift_command_position()-lift)>0.01f) {
+        arm_wait_lift();
+        duration=shengjiang_control((int)lift,ls,la);
+        axis_motion_record(&lift_motion,lift,pwm_millis(),(float)duration);
+    }
+    duration=yuantai_move_time(yaw);
+    pr=axis_motion_remaining(&push_motion,pwm_millis());
+    lr=axis_motion_remaining(&lift_motion,pwm_millis());
+    yr=(uint32_t)ceil(duration);
+    return (int)(pr>lr ? (pr>yr?pr:yr) : (lr>yr?lr:yr));
+}
+
+int move_all(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
+             uint8_t la,float yaw,float yaw_speed)
+{
+    int duration;
+    (void)yaw_speed;
+    duration=arm_begin_pose(push,ps,pa,lift,ls,la,yaw);
+    arm_wait_push(); arm_wait_lift();
+    while(!yuantai_motion_done()) delay_ms1(2);
+    return duration;
+}
+
+int move_all1(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
+              uint8_t la,float yaw,float yaw_speed)
+{
+    (void)yaw_speed;
+    return arm_begin_pose(push,ps,pa,lift,ls,la,yaw);
+}
