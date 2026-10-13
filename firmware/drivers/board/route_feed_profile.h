@@ -3,7 +3,7 @@
 #include "route_path_profile.h"
 #include "../../app/navigation_config.h"
 
-/* Two extra speed boundaries; geometric path parts stay unchanged. */
+/* 添加速度边界，不改变几何路径分段。 */
 #define ROUTE_FEED_MAX_PARTS (ROUTE_PATH_MAX_PARTS + 2)
 
 typedef struct {
@@ -15,8 +15,7 @@ typedef struct {
     float total_ms, length;
 } RouteFeedProfile;
 
-/* QR at a rounded corner refers to the arc midpoint (nearest the node).
- * QR at a straight node refers to the end of its incoming edge. */
+/* 圆角扫码点取最接近节点的弧中点，直线扫码点取前一段终点。 */
 static int route_scan_reference(const RoutePathProfile *path,unsigned vertex,float *reference)
 {
     unsigned i;
@@ -34,9 +33,7 @@ static int route_scan_reference(const RoutePathProfile *path,unsigned vertex,flo
     return found;
 }
 
-/* Speed units match the existing timed calibration: 200 ms per mm/RPM.
- * Corner speed limits propagate into neighbouring lines before their joins.
- * The profile remains continuous; intermediate nodes never command a stop. */
+/* 速度单位沿用原时间换算；弯道限速向相邻直线传播，中间节点不停车。 */
 static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
@@ -55,7 +52,7 @@ static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RouteP
         scan_begin=fmaxf(0,reference-NAV_QR_SLOW_BEFORE_MM);
         scan_end=fminf(path->length,reference+NAV_QR_SLOW_AFTER_MM);
     }
-    /* Split speed segments at the window edges, never the route geometry. */
+    /* 只在减速窗口边界拆分速度段，不拆改路线几何。 */
     for(i=0;i<path->count;++i) {
         float end=s+path->parts[i].length,begin=s;
         while(begin<end) {
@@ -75,14 +72,13 @@ static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RouteP
     for(i=0;i<n;++i) {
         const RoutePathPart *geometry=&path->parts[source[i]];
         RouteFeedPart *part=&feed->parts[i];
-        /* Use output fields as scratch to keep the MCU stack small.
-         * peak holds the speed cap until the final timing pass below. */
-        /* Start slowing on the straight before the selected junction. */
+        /* 用输出结构临时存放计算结果以节约栈，最终计时前peak暂存速度上限。 */
+        /* 选定路口前的直线提前减速。 */
         float down_ms=i+1==n ? brake_ms:
             (slow_corner && geometry->radius==0 &&
              geometry->edge+1==slow_corner ? corner_brake_ms:ramp_ms);
         part->decel=straight_rpm/(200.0f*down_ms);
-        /* Ease back to cruise after this corner, preserving moving joins. */
+        /* 过弯后平滑回到巡航速度，连接处不停。 */
         part->accel=(slow_corner && i>0 && geometry->radius==0 &&
                    path->parts[source[i-1]].radius>0 &&
                    path->parts[source[i-1]].edge+1==slow_corner) ?
@@ -119,7 +115,7 @@ static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RouteP
     return feed->total_ms>0 && feed->total_ms<=60000;
 }
 
-/* Compatibility API retains the previous exit acceleration. */
+/* 兼容入口保留原出弯加速时间。 */
 static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
@@ -129,7 +125,7 @@ static int route_feed_build_scan_braking_corner(RouteFeedProfile *feed,const Rou
                  slow_corner,slow_corner_rpm,scan_vertex,scan_rpm,brake_ms,corner_brake_ms,ramp_ms);
 }
 
-/* Retain the existing API for callers without a separate corner brake. */
+/* 兼容未单独设置弯前制动的调用者。 */
 static int route_feed_build_scan_braking(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
@@ -139,7 +135,7 @@ static int route_feed_build_scan_braking(RouteFeedProfile *feed,const RoutePathP
                         slow_corner,slow_corner_rpm,scan_vertex,scan_rpm,brake_ms,ramp_ms);
 }
 
-/* Compatibility entry point retains symmetric profiles for callers/tests. */
+/* 兼容入口为原调用者和测试保留对称曲线。 */
 static int route_feed_build_scan(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm,
@@ -149,7 +145,7 @@ static int route_feed_build_scan(RouteFeedProfile *feed,const RoutePathProfile *
                                         slow_corner,slow_corner_rpm,scan_vertex,scan_rpm,ramp_ms);
 }
 
-/* Keep the Oct 3 acceleration profile; QR only adds a local distance window. */
+/* 沿用原加速曲线，扫码只增加局部距离窗口。 */
 static int route_feed_build_corner(RouteFeedProfile *feed,const RoutePathProfile *path,
                             float straight_rpm,float corner_rpm,float ramp_ms,
                             unsigned slow_corner,float slow_corner_rpm)
@@ -185,8 +181,7 @@ static float route_feed_distance(const RouteFeedProfile *feed,float elapsed)
     return feed->length;
 }
 
-/* Average the exact displacement over one 50 ms controller tick. Sampling
- * just the tangent at the tick start biases short, fast quarter-circle turns. */
+/* 按控制周期对精确位移取平均，避免快速短圆角仅采样起点切线导致偏差。 */
 static void route_path_position(const RoutePathProfile *path,float s,float *x,float *y)
 {
     unsigned i;
@@ -203,8 +198,7 @@ static void route_path_position(const RoutePathProfile *path,float s,float *x,fl
         s-=step;
     }
 }
-/* Apply a smooth normal offset only on the arc. Both the offset and its
- * slope vanish at the line/arc joins; left/right turns use their own normal. */
+/* 只对圆弧平滑施加法向偏移；连接处偏移及其斜率归零，左右弯使用各自法向。 */
 static void route_path_position_adjusted(const RoutePathProfile *path,float s,
                                          float offset,float *x,float *y)
 {

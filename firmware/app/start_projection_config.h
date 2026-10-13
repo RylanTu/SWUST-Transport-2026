@@ -2,15 +2,15 @@
 #define START_PROJECTION_CONFIG_H
 #include "robot_build_config.h"
 #include "navigation_ratio_test.h"
-/* 1: compact power-on pose; 0: original power-on pose. */
+/* 1紧凑上电姿态，0原有上电姿态。 */
 extern const float START_PROJECTION_SERVO_ANGLE_DEG;
 #define START_PROJECTION_YAW_DEG START_PROJECTION_SERVO_ANGLE_DEG
 extern const float START_PROJECTION_PUSH_MM;
-/* Allow drivers to settle after initialization before the first push. */
+/* 初始化后等待驱动器稳定，再执行首次推出。 */
 extern const int START_PROJECTION_PUSH_DELAY_MS;
 extern const float ARM_LEGACY_BOOT_YAW_DEG;
 extern const float TRAY_LEGACY_BOOT_ANGLE_DEG;
-/* Parked calibration and chassis-only tests retain the old boot pose. */
+/* 停车标定和底盘测试保留原有上电姿态。 */
 #define START_PROJECTION_ACTIVE \
     (START_PROJECTION_POSE_ENABLED && !PLACEMENT_CALIBRATION_MODE && !BASIC_MOTION_ONLY && !IMU_CALIBRATION_MODE && \
      !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && \

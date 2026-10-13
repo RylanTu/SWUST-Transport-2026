@@ -22,7 +22,7 @@ static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *li
 #endif
     if (!raw_height_finite(u)||!raw_height_finite(v)) return 0;
 #if defined(RAW_FULL_FRAME_FIT)
-    /* The measured homography is extrapolated over the camera frame. */
+    /* 使用实测地面单应映射外推整幅画面。 */
     if (u<0.0f||u>639.0f||v<0.0f||v>479.0f) return 0;
 #else
     for(i=0;i<
@@ -67,8 +67,7 @@ static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *li
 #endif
 }
 
-/* The next position can arrive while the arm returns; leave the UART packet
- * untouched until the arm is ready for another grasp. */
+/* 机械臂返回期间可接收下一坐标，但在准备好夹取前不要覆盖串口报文。 */
 static uint8_t raw_height_wait_prefetched(void)
 {
     while(1) {
@@ -100,8 +99,7 @@ static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchSt
     }
     set_zhuashou_kai();
     for(picked=0;picked<3;++picked) {
-        /* Reject duplicates, wrong colours and unreachable replies before
-         * changing the tray or commanding the arm. Reacquire the same mask. */
+        /* 转盘或机械臂动作前拒绝重复、错误颜色及不可达报文，并重新请求相同待取颜色集合。 */
         while(1) {
             if(!raw_height_wait_prefetched()) return 0;
             colour=Serial_RxPacket[8]-'0';
@@ -115,8 +113,7 @@ static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchSt
             hmi_show_vision_state("RAW RETRY");
             Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
         }
-        /* Camera/arm is already outside the tray. Index concurrently with
-         * the outgoing grasp and return, then wait before descending to tray. */
+        /* 摄像头和机械臂已离开转盘，可同时转盘定位；下降到转盘前必须等转盘到位。 */
         set_wukuaipingtai_weizhi(destination);
         move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
         arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
@@ -159,8 +156,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
 #if RAW_COLOR_FIRST_ENABLED
     return raw_height_collect_any(batch,plan,stats);
 #endif
-    /* Reuse navigation prefetch, already gated on completed camera yaw.
-     * Without prefetch, reach the raw view before requesting coordinates. */
+    /* 优先使用导航阶段预取坐标；未预取时先转到原料视野，再请求坐标。 */
     if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
         move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
         Serial_ClearRxPacket();
@@ -168,7 +164,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
     }
     set_zhuashou_kai();
     for(slot=0;slot<3;slot++) {
-        /* j/k/l first task triplet; m/n/o second task triplet. */
+        /* j/k/l对应第一批任务颜色，m/n/o对应第二批。 */
         set_wukuaipingtai_weizhi(slot+1);
         if(!raw_height_wait_prefetched()) return 0;
         if(raw_position_failed()) return 0;
@@ -178,7 +174,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
         v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
         if(!raw_height_solve(u,v,&push,&yaw,&lift)) { hmi_show_vision_state("RAW UNREACHABLE");return 0; }
-        /* Keep yaw at the safe ready position before moving two axes. */
+        /* 先在安全准备位转到目标角，再推进和升降。 */
         move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
         arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
@@ -194,15 +190,12 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
             move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
                      placement_tray.yaw_command_deg,13);
             move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
-            /* move_all waits for camera yaw to finish. Request a fresh target
-             * only now; otherwise the tray or return sweep can satisfy blue. */
+            /* 机械臂及摄像头转稳后才请求新坐标，避免转盘或回转途中的画面误判为蓝色。 */
             Serial_ClearRxPacket();
             Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
         }
     }
-    /* Raw-to-rough travel pose. Keep the slide at 10 mm after the driver
-     * reported protection during the old -120 mm / 1 mm sequence. The last
-     * release is already at the tray yaw; do not turn back to raw again. */
+    /* 原料离站滑台收至10mm；最后放料已在车上角度，不再额外转回原料区。 */
     move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
     set_wukuaipingtai_weizhi(1);

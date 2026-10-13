@@ -1,4 +1,4 @@
-"""Offline/live recognizers. Importing this module never opens serial or a camera."""
+"""离线与实时识别模块，导入时不打开串口或摄像头。"""
 import argparse
 import json
 import os
@@ -26,7 +26,7 @@ class RecognitionError(RuntimeError):
 
 
 class ColorCalibration:
-    """Parked, transactional HSV calibration shared by every color recognizer."""
+    """停车事务式HSV标定，各颜色识别器共用。"""
     def __init__(self, path=None):
         self.path = Path(path or os.getenv('SWUST_COLOR_CONFIG',
                          str(Path(__file__).resolve().parent / 'color_calibration.json')))
@@ -36,7 +36,7 @@ class ColorCalibration:
             try:
                 data = json.loads(self.path.read_text(encoding='utf-8'))
                 self.validate(data)
-                # Upgrade the previous unmodified material-red preset; keep custom bands.
+                # 只升级未修改过的旧默认红色阈值，保留自定义范围。
                 legacy_red=json.loads(json.dumps(COLORS['1']))
                 if data['groups']['material']['ranges']['1']==legacy_red:
                     data['groups']['material']['ranges']['1']=self.defaults()['groups']['material']['ranges']['1']
@@ -54,7 +54,7 @@ class ColorCalibration:
     def defaults():
         data=json.loads(json.dumps({'version': 1, 'groups': {
             group: {'ranges': COLORS, 'controls': {}} for group in ('material', 'ring')}}))
-        # Actual reflective red face can be magenta under the installed camera/light.
+        # 当前相机和照明下，红色反光顶面可能偏品红。
         data['groups']['material']['ranges']['1'][1][0]=[140,25,25]
         return data
 
@@ -121,7 +121,7 @@ class ColorCalibration:
         if len(points) < 100 or not np.isfinite(points).all():
             raise RecognitionError('CAL QUALITY')
         if code == '5':
-            # Reflected black caps are neutral grey; reject coloured/bright floor.
+            # 黑色反光顶面是中性灰；拒绝有色或亮地面。
             valid = (points[:, 2] <= 65) | ((points[:, 1] <= 80) & (points[:, 2] <= 110))
         else:
             valid = (points[:, 1] >= 35) & (points[:, 2] >= 35) & (points[:, 2] <= 250)
@@ -140,7 +140,7 @@ class ColorCalibration:
                 bands.append([[0, 0, 66], [180, 80, ceiling]])
             spread = hi[2]-lo[2]
         else:
-            # Hue is circular (179 and 0 are adjacent), including red across zero.
+            # 色相循环，179与0相邻，红色范围可跨零。
             hist = np.bincount(colored[:, 0].astype(int), minlength=180)
             center = int(np.argmax(hist))
             hue = (colored[:, 0]-center+90) % 180-90
@@ -194,7 +194,7 @@ class ColorCalibration:
             raise RecognitionError('CAL NO SAMPLE')
         if set(self.samples) - self.verified:
             raise RecognitionError('CAL VERIFY')
-        # Recheck earlier samples after later edits before committing all groups.
+        # 提交前用后续编辑后的阈值重新检查先前样本。
         for (group, code), points in self.samples.items():
             self.preview(group, code, points)
         self.validate(self.draft)
@@ -258,7 +258,7 @@ def apply_camera_controls(capture, group='material', draft=False):
 
 def material_top_circles(frame, expected_radius=36, allow_black=False,
                          hough_param2=25, target_color=None, fast_search=False):
-    """Require a uniform, centred top colour; reject dark cylinder/shadow bases."""
+    """要求顶面颜色均匀且居中，排除暗侧壁及阴影底部。"""
     hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
     from material_circle_fast import material_edge_candidates
     gray,circles,edge_channels=material_edge_candidates(frame,hsv,hough_param2,
@@ -269,7 +269,7 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     rows=[]
     for u,v,r,source in circles[0]:
         edge_distance=edge_channels[int(source)]
-        # Evaluate the whole perimeter, rather than a short arc on the side wall.
+        # 验证整个周边，不只检查侧壁短弧。
         xs=np.round(float(u)+float(r)*np.cos(angles)).astype(int)
         ys=np.round(float(v)+float(r)*np.sin(angles)).astype(int)
         inside=(xs>=0)&(xs<gray.shape[1])&(ys>=0)&(ys<gray.shape[0])
@@ -295,9 +295,9 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
                                               circles[0],edge_channels)
         if black_valid:
             scores['5']=max(scores.get('5',0),.9)
-            # Hue on a dark, weakly saturated black face can fall inside red
-            # or blue bands. After strong circle/black validation, count only
-            # saturated pixels as competing colour evidence on that face.
+            # 暗且低饱和黑面可能落入红蓝色相范围；强几何验证后，仅高饱和像素作为竞争颜色证据。
+
+
             neutral_dark = (local_hsv[:,:,1] <= 80) & (local_hsv[:,:,2] <= 65)
             if np.mean(neutral_dark[face > 0]) >= .85:
                 for item in scores:
@@ -307,29 +307,29 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
                         scores[item] = cv2.countNonZero(cv2.bitwise_and(competing,face))/float(area)
         ranked=sorted((code for code in scores if allow_black or code!='5'),key=scores.get,reverse=True)
         code=ranked[0];coverage=scores[code]
-        # V only supplements colours with weak grayscale/reflective edges.
-        # Red needs stronger full-edge/face evidence on V; yellow/cyan stay unchanged.
+        # 亮度通道只补充灰度边缘弱或反光的颜色。
+        # 红色在亮度通道要求更强整圆及顶面证据，黄色和浅蓝规则不变。
         if source and code not in ('3','4','5'):
             if code!='1' or support<.9 or coverage<.85:continue
-        # A black circle may be part of the claw/wheel; opt in only after calibration.
+        # 黑圆也可能是夹爪或车轮，需标定后明确允许。
         if code=='5' and not black_valid:continue
-        # Reflection/shading can leave much of a real face outside saved S/V bands.
-        # Require enough colour evidence and a dominant winner among that evidence.
+        # 反光阴影可能使大量顶面超出饱和度或亮度阈值；仍需足够颜色证据及明显主颜色。
+
         evidence=sum(scores[item] for item in ranked)
         if coverage<.35 or coverage/max(evidence,1e-6)<.8 or coverage-scores[ranked[1]]<.2:continue
         moments=cv2.moments(face if code=='5' else cv2.bitwise_and(local_masks[code],face))
         cu,cv=x0+moments['m10']/moments['m00'],y0+moments['m01']/moments['m00']
         if (cu-u)**2+(cv-v)**2>(float(r)*.5)**2:continue
-        # Compare a red face with its surroundings only when that ring is also
-        # mostly red. A white calibration board can be brighter than a valid
-        # dark-red top, so comparing against the whole ring rejects real tops.
+        # 仅当周围区域也主要为红色时比较内外亮度，避免白色标定板比暗红顶面更亮导致误拒绝。
+
+
         if code=='1':
             ring=np.zeros(face.shape,np.uint8)
             cv2.circle(ring,local_center,round(float(r)*1.16),255,-1)
             cv2.circle(ring,local_center,round(float(r)*1.02),0,-1)
             red_ring=cv2.bitwise_and(local_masks[code],ring)
             face_brightness=np.median(local_hsv[:,:,2][face>0])
-            # The darker cylinder base can otherwise form a strong full circle.
+            # 较暗的圆柱底部也可能形成完整强圆边缘。
             if face_brightness<68:continue
             if (cv2.countNonZero(red_ring)>=cv2.countNonZero(ring)*.5 and
                     face_brightness<=
@@ -339,8 +339,8 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
     rows=[row for row in rows if row['color']!='5' or not any(
         (row['u']-other['u'])**2+(row['v']-other['v'])**2 < (row['r']+other['r'])**2
         for other in coloured)]
-    # A top face and the larger base rim may have almost the same centre.
-    # Keep substantially different radii for the geometry selector below.
+    # 顶面与较大底环可能近乎同心；保留明显不同半径供几何筛选。
+
     selected=[]
     for row in sorted(rows,key=lambda row:row['quality'],reverse=True):
         if any(row['color']==other['color'] and
@@ -362,8 +362,8 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
         if target_color is None or '5' in allowed:
             from material_circle_fast import recover_black_top
             recovered=recover_black_top(frame,hsv,expected_radius,circles[0],edge_channels)
-            # Preserve the normal rule: an already validated coloured cap
-            # must not also become a black target in the recovery pass.
+            # 已验证的有色顶面不能在恢复阶段再次成为黑色目标。
+
             rows.extend(row for row in recovered if not any(
                 other['color']!='5' and (row['u']-other['u'])**2+(row['v']-other['v'])**2
                 < (row['r']+other['r'])**2 for other in rows))
@@ -371,15 +371,11 @@ def material_top_circles(frame, expected_radius=36, allow_black=False,
 
 
 def working_frame(frame, size=(640, 480)):
-    """Centre-crop before uniform resizing; never stretch 16:9 into 4:3.
-
-    Legacy position packets/ROIs use this working coordinate system. Camera
-    capture and code recognition retain the original high-resolution frame.
-    """
+    """先居中裁剪再等比例缩放，禁止将16:9拉伸为4:3；定位使用工作坐标，采集和扫码仍保留原高分辨率图。"""
     height, width = frame.shape[:2]
     out_w, out_h = size
     if (height,width)==(2464,3264):
-        # Full IMX219 sensor: preserve every edge and uniform geometry.
+        # 使用IMX219整幅传感器，保留边缘并保持均匀几何比例。
         scale=min(out_w/width,out_h/height)
         rw,rh=round(width*scale),round(height*scale)
         resized=cv2.resize(frame,(rw,rh),interpolation=cv2.INTER_AREA)
@@ -400,11 +396,11 @@ def open_camera(camera, backend=None, group='material', draft=False, size=(640, 
     if group is not None:
         camera = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), str(camera))
         camera = int(camera) if str(camera).isdigit() else camera
-    # IMX219 exposes raw Bayer over V4L2; Argus ISP must convert it to BGR.
+    # IMX219的V4L2输出是原始拜耳图，需要Argus图像处理转换为BGR。
     if isinstance(camera, str) and camera.startswith('csi:'):
         sensor = int(camera.split(':', 1)[1])
-        # Material and ring recognition share the full sensor. A standalone
-        # ungrouped 1080p request remains available for camera diagnostics.
+        # 物块与圆环共用全幅传感器；诊断仍可单独请求1080p。
+
         mode, width, height, fps = ((2, 1920, 1080, 30) if
                                     group is None and size == (1920, 1080)
                                     else (0, 3264, 2464, 21))
@@ -450,7 +446,7 @@ def task_valid(text):
 
 
 def make_frame(kind, text):
-    """Same 19-byte transport as STM32; reject oversize rather than truncate."""
+    """与主控相同的19字节帧；超长内容拒绝，不截断。"""
     data = text.encode('utf-8')
     if len(data) > 15 or b'\0' in data:
         raise RecognitionError('RESULT TOO LONG')
@@ -489,7 +485,7 @@ def result(kind, value, confidence=None):
 
 
 def barcode_views(gray):
-    """Preserve narrow bars: no erosion, blur or hard binary threshold."""
+    """保留条码细线，不腐蚀、平滑或强制二值化。"""
     views = [gray]
     scale = min(2.0, 2048.0 / max(gray.shape))
     if scale > 1:
@@ -502,7 +498,7 @@ def barcode_views(gray):
 def read_codes(frame, kind, first_valid_task=False):
     values = set()
     if first_valid_task:
-        # ZBar is much cheaper than running every OpenCV QR path on 1080p.
+        # ZBar比在1080p运行全部OpenCV二维码路径更省时。
         try:
             from pyzbar.pyzbar import decode
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -542,7 +538,7 @@ def read_codes(frame, kind, first_valid_task=False):
                     except UnicodeDecodeError:
                         continue
         if kind == 'barcode' and not values:
-            # Fall back only after the untouched gray views fail. Never erode bars.
+            # 原灰度视图都失败才启用备用路径，禁止腐蚀条码。
             enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
             _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             for view in (enhanced, binary):
@@ -558,12 +554,12 @@ def read_codes(frame, kind, first_valid_task=False):
     except (ImportError, OSError):
         if kind == 'barcode':
             raise RecognitionError('ZBAR MISSING')
-    # Multiple different codes need a tighter ROI, not an arbitrary first result.
+    # 检测到多个不同任务码应缩小选区，不能随意选第一个。
     return result(kind, next(iter(values))) if len(values) == 1 else None
 
 
 def read_moving_task_qr(frame):
-    """Decode a moving task QR with ZBar at at most 960 x 540 pixels."""
+    """运动扫码使用ZBar，解码图最大960×540。"""
     try:
         from pyzbar.pyzbar import ZBarSymbol, decode
     except (ImportError, OSError):
@@ -630,7 +626,7 @@ def read_color(frame):
         scores[code] = cv2.countNonZero(mask)/mask.size
     ranked = sorted(scores, key=scores.get, reverse=True)
     best, second = ranked[:2]
-    # The selected ROI must predominantly contain the intended material.
+    # 所选区域应主要包含目标物料。
     if scores[best] < 0.55 or scores[best]-scores[second] < 0.15:
         return None
     return result('color', best, scores[best])
@@ -643,7 +639,7 @@ def read_text(frame, kind, language='eng+chi_sim'):
         if kind == 'digits':
             config += ' -c tessedit_char_whitelist=0123456789'
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        # Avoid enlarging a full 1080p frame to 4K for every OCR subprocess.
+        # OCR前不要将整幅1080p图反复放大到4K。
         scale = min(2.0, 1280.0 / gray.shape[1], 480.0 / gray.shape[0])
         if abs(scale - 1.0) > .01:
             gray = cv2.resize(gray, None, fx=scale, fy=scale,
@@ -654,7 +650,7 @@ def read_text(frame, kind, language='eng+chi_sim'):
                                        config=config, output_type=pytesseract.Output.DICT, timeout=3)
     except RuntimeError as exc:
         if 'timeout' in str(exc).lower():
-            return None  # A slow sample must not abort the entire live test.
+            return None  # 单次慢识别不能中止整个实时测试。
         raise RecognitionError('OCR ERROR: ' + str(exc)) from exc
     except (ImportError, OSError) as exc:
         raise RecognitionError('OCR UNAVAILABLE: ' + str(exc)) from exc
@@ -673,11 +669,7 @@ def read_text(frame, kind, language='eng+chi_sim'):
 
 
 class ObjectModel:
-    """ONNX image classifier for actual 3-D material categories, not silhouettes.
-
-    Config must describe the trained model's preprocessing and ordered labels.
-    No model is bundled: predictions require a locally validated classifier.
-    """
+    """ONNX真实物料类别分类器；配置必须含预处理和有序标签，不附带模型，须使用本地验证模型。"""
     def __init__(self, config_path):
         if not config_path or not Path(config_path).is_file():
             raise RecognitionError('3D MODEL NEEDED')
@@ -747,7 +739,7 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
         raise RecognitionError('CAMERA ERROR')
     recognizer = Recognizer(model_config, language)
     recognizer.task_only = task_only
-    # Valid tasks/barcodes return immediately; OCR needs two matching samples.
+    # 有效任务码或条码立即返回，OCR需要两次一致读数。
     stable = StableResult(1 if task_only or kind == 'barcode' else (2 if kind in ('digits', 'text') else 3))
     deadline = time.monotonic()+timeout if timeout is not None else float('inf')
     try:
@@ -777,7 +769,7 @@ def scan_camera(command, camera='/dev/video1', roi=None, timeout=None,
 
 
 def archive_result(found, frame, folder):
-    """Save complete text and evidence locally before any limited-size UART reply."""
+    """本地保存完整文本及证据，再发送有限长度串口报文。"""
     import uuid
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)

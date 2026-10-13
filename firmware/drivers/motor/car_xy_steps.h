@@ -4,12 +4,11 @@
 #include <stdint.h>
 #include <math.h>
 
-/* Measured over a 1000 mm chassis translation. The first argument is the
- * forward axis used by PID_car_move_distance; the second is lateral. */
+/* 按1000mm底盘实测标定；PID距离函数第一参数前后，第二参数左右。 */
 #include "car_xy_scale.h"
 
 typedef struct {
-    int32_t wheel[4]; /* CAN addresses 2, 1, 3, 4 in this order. */
+    int32_t wheel[4]; /* 四轮CAN地址依次为2、1、3、4。 */
     uint32_t longest;
 } CarXYSteps;
 

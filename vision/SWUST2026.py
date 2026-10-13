@@ -1,7 +1,4 @@
-"""Jetson service entry: serial commands dispatch to QR, material or station vision.
-
-No cameras or serial ports open on import. Motion remains owned by the STM32.
-"""
+"""Jetson串口服务入口，分派扫码、物块和工位定位；导入不打开设备，运动仍由STM32控制。"""
 import os
 import sys
 import time
@@ -55,7 +52,7 @@ class VisionService:
         if self.task is None:
             raise RecognitionError('TASK NOT READY')
         index = ord(command) - ord('j')
-        # Task format: colors+slots+colors+slots. Batch 2 colors begin at index 8.
+        # 任务格式为颜色+槽位+颜色+槽位；第二批颜色从索引8开始。
         task_index = index if index < 3 else index + 5
         print('RAW waiting:', command, flush=True)
         run_height_grasp_target(self.cameras, self.serial.send, self.task[task_index])
@@ -173,7 +170,7 @@ class VisionService:
             self.serial.send('ready', MSG_STATUS)
             while self.running:
                 if self.paused:
-                    # Stay alive so systemd cannot reopen the maintenance UART.
+                    # 暂停后进程保持存活，防止systemd重新占用维护串口。
                     time.sleep(0.1)
                     continue
                 command = self.serial.receive()

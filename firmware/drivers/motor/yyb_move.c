@@ -1,4 +1,4 @@
-#include "stm32f4xx.h"                  // Device header
+#include "stm32f4xx.h"                  // 设备寄存器头文件。
 #include "Emm_V5.h"
 
 #include "../SYSTEM/delay/delay.h"
@@ -6,8 +6,7 @@
 #include "math.h"
 #include "car_xy_steps.h"
 
-/* Distance calibration and the four-wheel vector map are shared with
- * car_move_xy_position in car_xy_steps.h. */
+/* 距离标定和四轮向量映射共用于同步双轴位置移动。 */
 
 int  car_move_speed = 50;
 int  a1 = 70;
@@ -129,8 +128,7 @@ void car_move_distance_y(float y)
 	Emm_V5_Synchronous_motion(0x00);
 }
 
-/* Move both chassis axes using the stepper drivers' relative position mode.
- * This does not infer distance from how long a velocity command ran. */
+/* 底盘两轴使用驱动器相对位置模式，不按速度指令执行时长推算距离。 */
 void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint16_t speed)
 {
 	static const uint8_t address[4] = {2,1,3,4};
@@ -146,54 +144,27 @@ void car_move_xy_position(float forward_mm,float lateral_mm,uint16_t accel,uint1
         int32_t value=steps.wheel[i];
         uint8_t direction=value<0 ? 1-positive_direction[i]:positive_direction[i];
         uint32_t pulses=value<0 ? (uint32_t)(-value):(uint32_t)value;
-        /* Match cruise times and clear pending commands on zero-distance wheels. */
+        /* 按各轮行程匹配到达时间，零行程轮也发送指令清掉旧暂存目标。 */
         uint16_t wheel_speed=(uint16_t)fmaxf(1,roundf((float)speed*pulses/steps.longest));
         Emm_V5_Pos_Control(address[i],direction,wheel_speed,accel,pulses,false,true);
         delay_ms(5);
     }
 	Emm_V5_Synchronous_motion(0x00);
-	/* Wait for the longest wheel's trapezoidal move, then camera settling.
-	 * The following visual read verifies the real chassis position. */
+	/* 等待最长车轮的梯形运动时间；下一次视觉读数验证底盘实际位置。 */
 	car_move_delay((float)steps.longest/CAR_Y_PULSES_PER_MM,accel,speed,1);
-	/* A fresh camera reply confirms stability. */
-}
-
-//当y>0时左移
-void car_move1(float x,float y,int a_in,int car_speed)
-{
-	delay_ms1(10);
-	change_SNA1(a_in,car_speed);
-	car_move_distance_y(-y);
-	car_move_delay(y,a_in,car_speed,1);
-}
-
-//当x>0时左移
-void car_move2(float x,float y,int a_in,int car_speed)
-{
-	delay_ms1(10);
-	change_SNA1(a_in,car_speed);
-	car_move_distance_x(-x);
-	car_move_delay(x,a_in,car_speed,0);
-}
-
-//当y>0时左移//仅执行任务，不计时
-void car_move3(float x,float y,int a_in,int car_speed)
-{
-	delay_ms1(10);
-	change_SNA1(a_in,car_speed);
-	car_move_distance_y(-y);
-}
-
-//当x>0时左移//仅执行任务，不计时
-void car_move4(float x,float y,int a_in,int car_speed)
-{
-	delay_ms1(10);
-	change_SNA1(a_in,car_speed);
-	car_move_distance_x(-x);
+	/* 新鲜视觉回复确认画面稳定。 */
 }
 
 
-/* Command positions, not measured encoder positions. */
+
+
+
+
+
+
+
+
+/* 软件指令位置，不是实测编码器位置。 */
 float arm_push_command_position(void) { return current_pos; }
 float arm_lift_command_position(void) { return current_pos1; }
 
@@ -260,10 +231,7 @@ double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
 	return shengjiang_move_delay(1.0f*pulses, accel, speed);
 }
 
-void pingtui_reset(void)
-{
-	pingtui_control(0.0f,1000,200);
-}
+
 
 /*
 	//0代表x轴
@@ -313,7 +281,7 @@ double shengjiang_move_delay(float quanshu,uint16_t a,uint16_t speed)
 	}
 	time = time * 0.5f;
 	if(ABS(time) <= 200){time = 200;}//最少也要等待200ms
-//	delay_ms1((int)time);
+
 	return time;
 }
 

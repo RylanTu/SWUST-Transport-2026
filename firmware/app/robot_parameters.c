@@ -1,5 +1,4 @@
-/* Fixed firmware values. Edit here, rebuild and flash STM32.
- * Web threshold/placement storage is intentionally independent. */
+/* 固件固定参数：修改后重新编译烧录；网页阈值和放置数据另行保存。 */
 #include "navigation_config.h"
 #include "placement_config.h"
 #include "raw_height_config.h"
@@ -7,7 +6,7 @@
 #include "start_projection_config.h"
 #include "gripper_config.h"
 
-/* navigation_config.h */
+/* 导航参数，对应navigation_config.h。 */
 const float NAV_DISTANCE_TEST_DISTANCE_MM = 1000.0f;
 const float NAV_PARK_FORWARD_EXTRA_MM = 20.0f;
 const float NAV_PARK_LEFT_EXTRA_MM = 10.0f;
@@ -96,7 +95,7 @@ const float NAV_RAW_APPROACH_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f);
 const float NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(30.0f);
 const float NAV_TEMP_TO_RAW_SHORTEN_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(30.0f);
 
-/* placement_config.h */
+/* 放置参数，对应placement_config.h。 */
 const float ARM_RETRACT_PUSH_MM = 10.0f;
 const float STATION_DETECT_PUSH_MM = 1.0f;
 const int ARM_PUSH_SPEED_RPM = 1600;
@@ -141,7 +140,7 @@ const PlacementPose placement_temp_stack[3] = {
 };
 /* END_PLACEMENT_POSES */
 
-/* raw_height_config.h */
+/* 原料区几何映射参数，对应raw_height_config.h。 */
 const float RH_CAMERA_X_MM = 0.0f;
 const float RH_CAMERA_Y_MM = 200.0f;
 const float RH_CAMERA_HEIGHT_MM = 330.0f;
@@ -161,7 +160,7 @@ const float raw_ground_h[9] = {-0.7115465981f,-0.001980786428f,244.797033f,-0.00
 const float raw_corner_uv[8] = {2.0f,0.0f,637.0f,0.0f,637.0f,479.0f,2.0f,479.0f};
 const float raw_sampled_hull_uv[16] = {562.0f,106.0f,554.0f,425.0f,452.0f,428.0f,344.0f,428.0f,183.0f,424.0f,126.0f,422.0f,122.0f,106.0f,343.0f,105.0f};
 
-/* Boot, servo and parked placement settings. */
+/* 上电、舵机及停车放置调试参数。 */
 const float RAW_IMAGE_CENTER_U = 340.0f;
 const float RAW_IMAGE_CENTER_V = 140.0f;
 const int RAW_DEBUG_READY_PUSH_MM = 40;

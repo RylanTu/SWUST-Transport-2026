@@ -1,10 +1,7 @@
 #ifndef ARM_MOTION_BOUNDARY_H
 #define ARM_MOTION_BOUNDARY_H
 
-/* The caller has already set arm yaw and is at start_push with lift zero.
- * Every diagonal segment remains outside the slide <=20 / lift <=30 corner,
- * regardless of which stepper arrives first. A 1 mm margin keeps commanded
- * waypoints beyond the boundary despite integer lift coordinates. */
+/* 调用前机械臂已转到目标角，滑台在起始位、升降为0；并行路径始终避开滑台≤20mm且升降≤30mm的区域，路点预留1mm余量。 */
 static void arm_approach_pose(float start_push, float push, int lift,
                               float yaw, uint16_t push_speed,
                               uint16_t lift_speed)
@@ -29,8 +26,7 @@ static void arm_approach_pose(float start_push, float push, int lift,
     }
 }
 
-/* Return to the 10 mm fold position with lift zero. The diagonal portion
- * ends outside the forbidden corner; the remaining axes move separately. */
+/* 升降回到0、滑台回到10mm；并行段在禁止区域外结束，最后一段分别运动。 */
 static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
                                     float folded_yaw, uint16_t push_speed,
                                     uint16_t lift_speed)
@@ -47,8 +43,7 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
         if (waypoint_lift > ARM_YAW_START_LIFT_MM)
             move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,
                      ARM_YAW_START_LIFT_MM,lift_speed,200,yaw,13);
-        /* The slide stays at its clearance waypoint while yaw and the last
-         * 24 mm of lift travel run together; only then fold the slide. */
+        /* 滑台停在让位路点，机械臂旋转与升降最后24mm同时进行，然后再收滑台。 */
         move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
                  lift_speed,200,folded_yaw,13);
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
@@ -65,8 +60,7 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
     }
     else
     {
-        /* A short reach is still too close to the fixture to yaw at an
-         * arbitrary slide position. Fold to 10 mm first. */
+        /* 短行程也可能靠近夹具，不能在任意滑台位置转臂；先收至10mm。 */
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,lift,
                  lift_speed,200,yaw,13);
         if (lift > ARM_YAW_START_LIFT_MM)
@@ -78,8 +72,7 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
 #endif
 }
 
-/* First-layer blocks occupy the approach corridor. Extend with the lift
- * fully raised, then lower vertically onto the matching lower block. */
+/* 下层物块占据进入路径：先在升降最高位伸出，再竖直下降到对应物块上方。 */
 static void arm_stack_approach_pose(float push, int lift, float yaw,
                                     uint16_t push_speed, uint16_t lift_speed)
 {
@@ -87,7 +80,7 @@ static void arm_stack_approach_pose(float push, int lift, float yaw,
     move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
 }
 
-/* After release, lift the open claw above the stack before moving inward. */
+/* 松爪后先抬到码垛上方，再向内收回。 */
 static void arm_stack_retract_pose(float push, float yaw, float next_yaw,
                                    uint16_t push_speed, uint16_t lift_speed)
 {

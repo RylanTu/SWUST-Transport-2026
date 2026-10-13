@@ -1,4 +1,4 @@
-"""One owner for camera handles. Material and rings normally share one camera."""
+"""统一管理摄像头所有权，物块与圆环通常共用一台摄像头。"""
 import os
 import cv2
 from recognition import open_camera, RecognitionError
@@ -69,7 +69,7 @@ class Cameras:
         return self.task_capture
 
     def take_task(self):
-        # Ownership transfers to the scanner thread, which releases it.
+        # 摄像头所有权交给扫码线程，由该线程释放。
         capture, self.task_capture = self.task_capture, None
         return capture
 

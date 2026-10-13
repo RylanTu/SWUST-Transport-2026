@@ -1,4 +1,4 @@
-"""Confirmed top-circle observations and conservative per-colour centre correction."""
+"""确认顶面圆心观测及保守的分颜色圆心补偿。"""
 import math
 import statistics
 import numpy as np
@@ -6,11 +6,7 @@ import cv2
 
 
 def match_center(candidates, u, v, color=None, radius_px=35):
-    """Match a manual top centre to a detection from the same frozen frame.
-
-    With no requested colour, use the nearest circle and report its colour.
-    An explicit colour keeps the older colour-checked matching behaviour.
-    """
+    """用同一冻结图匹配手动顶面点；未指定颜色时选择最近圆并报告颜色，指定颜色时仍校验颜色。"""
     nearby=sorted(((math.hypot(row['u']-u,row['v']-v),row) for row in candidates),
                   key=lambda item:item[0])
     nearby=[(distance,row) for distance,row in nearby if distance<=radius_px]
@@ -31,13 +27,13 @@ def match_center(candidates, u, v, color=None, radius_px=35):
 
 
 def center_bias(config, color, u, v):
-    """Use only nearby confirmed hits; sparse, inconsistent or large bias stays off."""
+    """仅使用附近已确认样本，稀疏、不一致或过大的偏差不启用。"""
     rows=[row for row in config.get('material_center_samples',[])
           if row.get('status')=='matched' and str(row.get('color'))==str(color)
           and all(isinstance(row.get(key),(int,float)) and math.isfinite(row[key])
                   for key in ('auto_u','auto_v','manual_u','manual_v'))]
-    # A base-rim match is a detection mistake, not a top-centre bias. Exclude
-    # such individual labels before choosing the nearest seven neighbours.
+    # 误选底环属于识别错误，不是顶面圆心偏差；选最近7个邻点前排除这类样本。
+
     rows=[row for row in rows if math.hypot(row['manual_u']-row['auto_u'],
                                            row['manual_v']-row['auto_v'])<=8]
     nearby=sorted(((math.hypot(row['auto_u']-u,row['auto_v']-v),row) for row in rows),
@@ -55,13 +51,7 @@ def center_bias(config, color, u, v):
 
 
 def select_top_candidate(rows, config):
-    """Choose the top cap when Hough also finds the cylinder's ground rim.
-
-    A point at positive height projects farther from the camera's ground
-    projection than the corresponding point at ground height.  Only compare
-    nearby, similarly sized circles of one colour so another object cannot
-    displace the best-supported detection.
-    """
+    """同色近邻顶面与底环竞争时选顶面；高处目标沿地面射线投影更远，不允许其他物块替换最佳候选。"""
     seed=max(rows,key=lambda row:row['quality'])
     required=('ground_h','camera_x_mm','camera_y_mm')
     if any(key not in config for key in required):
@@ -76,40 +66,40 @@ def select_top_candidate(rows, config):
     camera_u,camera_v=projected[:2]/projected[2]
     radial=np.asarray([seed['u']-camera_u,seed['v']-camera_v],dtype=float)
     radial/=max(float(np.linalg.norm(radial)),1e-9)
-    # Arc scores may be negative. Multiplying a negative seed by .65
-    # raises the cutoff above the best candidate and excludes every row.
+    # 圆弧得分可能为负，负分乘0.65会抬高阈值并排除全部候选。
+
     quality_floor=seed['quality']-.35*abs(seed['quality'])
     nearby=[row for row in rows if str(row['color'])==str(seed['color']) and
             row['r']>=seed['r']*.7 and row['quality']>=quality_floor and
             math.hypot(row['u']-seed['u'],row['v']-seed['v'])<=seed['r']*2 and
             abs((row['u']-seed['u'])*radial[1]-
                 (row['v']-seed['v'])*radial[0])<=seed['r']*.4]
-    # Captured trials show the stronger ground rim can be 60--80 pixels from
-    # the cap. The old quality term (4*r) dominated that displacement. Keep
-    # only radially aligned candidates and let cap displacement dominate.
+    # 实拍底环可能距顶面60～80像素；仅保留径向合理候选，并以顶面位移优先筛选。
+
+
     return max(nearby,default=seed,key=lambda row:
                (math.hypot(row['u']-camera_u,row['v']-camera_v)+
                 .5*seed['r']*row['quality'],row['quality']))
 
 
 def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
-    """Refuse a rim when its same-colour cylinder runs out of the frame."""
+    """同色圆柱延伸出画面时拒绝该底环候选。"""
     u,v=round(row['u']),round(row['v'])
     if not (0<=u<frame.shape[1] and 0<=v<frame.shape[0]):
         return False
     if row.get('partial'):
-        # The inferred centre itself may lie under the claw. Require the
-        # validated exposed arc and an in-frame cap, not centre-pixel colour.
+        # 圆心可能被夹爪遮住；验证露出圆弧和画面内完整顶面，不强制圆心像素有颜色。
+
         clearance=min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)
         return (clearance>1.2*float(row['r']) and
                 row.get('arc_fit_error',float('inf'))<=1 and
                 row.get('support',0)>=(10 if str(color)=='5' else 6)/24.)
     if str(color)=='5' and row.get('black_geometry'):
-        # Geometry already validates a full neutral disc and its circular
-        # brightness boundary, even when reflection lies outside the HSV band.
+        # 几何验证已确认中性圆面及亮度边界，允许反光像素超出HSV阈值。
+
         return min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)>1.6*float(row['r'])
-    # A caller-owned cache lasts one captured frame, never across motion.
-    # Multiple circles of one colour share the expensive full-frame labelling.
+    # 缓存只属于本次图像，不能跨运动复用。
+    # 同色多个圆共用一次昂贵的全幅连通域分析。
     if cache is None:
         cache={}
     if 'hsv' not in cache:
@@ -124,17 +114,17 @@ def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
     labels,stats=components[code]
     component=labels[v,u]
     if not component:
-        # Only an actual bright, desaturated reflection may lack colour at
-        # the centre. Otherwise a board arc next to a red wall looks circular.
+        # 仅亮且低饱和的反光允许圆心缺少目标颜色，避免将背景旁圆弧误作物块。
+
         return int(hsv[v,u,2])>=200 and int(hsv[v,u,1])<=60
     x,y,w,h,area=stats[component]
     if area<math.pi*(row['r']*.5)**2:
         return True
     if x>0 and y>0 and x+w<frame.shape[1] and y+h<frame.shape[0]:
         return True
-    # A broad HSV band can connect a complete top to the coloured background.
-    # Accept that case only well inside the frame; a genuinely clipped top
-    # remains unsafe even when its Hough circle happens to fit in the image.
+    # 宽阈值可能将完整顶面与背景连通，仅允许画面内部这种情况；真实裁切顶面仍拒绝。
+
+
     clearance=min(u,v,frame.shape[1]-1-u,frame.shape[0]-1-v)
     if area<=8*math.pi*row['r']**2 or clearance<=2.5*row['r']:
         return False
@@ -148,10 +138,10 @@ def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
     face=distance2<(.7*radius)**2
     surround=(distance2>(1.05*radius)**2)&(distance2<(1.4*radius)**2)
     face_saturation=float(np.median(patch[face]))
-    # The broad red band can also cover beige floor/board arcs. Captures of a
-    # clipped cap produced false circles with S~65 in that connected backdrop.
-    # This extra requirement applies only to the backdrop exception for red;
-    # isolated objects and pale cyan retain their saved threshold behaviour.
+    # 红色背景例外额外检查饱和度，避免米色地面或标定板圆弧；独立物块和浅蓝保持原阈值。
+
+
+
     if str(color)=='1' and (face_saturation<80 or row.get('coverage',1)<.8):return False
     return face_saturation-float(np.median(patch[surround]))>=10
 
@@ -159,7 +149,7 @@ def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
 _raw_observation_writer=None
 
 def queue_raw_observation(frame,metadata,directory):
-    """Bounded background capture for diagnosing false grasp targets."""
+    """限量后台保存，用于排查错误抓取目标。"""
     global _raw_observation_writer
     if _raw_observation_writer is None:
         from station_failure_writer import StationFailureWriter

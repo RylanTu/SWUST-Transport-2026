@@ -1,7 +1,4 @@
-"""Jetson monitor test bench: live capture, intermediate views, manual tests.
-
-Does not import SWUST2026 (which opens UART on import) or send motion commands.
-"""
+"""Jetson本地视觉诊断台，可看实时及中间结果；不启动正式串口服务，不发送运动命令。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -22,7 +19,7 @@ TILE_W, TILE_H = 640, 360
 
 def camera_source(device, camera_type, size, sensor_id=0, fps=30, flip=0,
                   usb_backend='v4l2'):
-    """USB is a V4L2 node; CSI Bayer cameras need Argus ISP conversion."""
+    """USB使用V4L2节点，CSI原始拜耳图须经Argus转换。"""
     if camera_type == 'csi':
         pipeline = (
             'nvarguscamerasrc sensor-id=%d ! '
@@ -35,7 +32,7 @@ def camera_source(device, camera_type, size, sensor_id=0, fps=30, flip=0,
         return pipeline, cv2.CAP_GSTREAMER
     if usb_backend == 'gstreamer':
         node = '/dev/video'+device if device.isdigit() else device
-        # Negotiate native format; decode MJPEG if necessary, then deliver BGR.
+        # 协商原生格式，必要时解码MJPEG后输出BGR。
         pipeline = ('v4l2src device=%s ! decodebin ! videoconvert ! '
                     'video/x-raw,format=(string)BGR ! '
                     'appsink max-buffers=2 drop=true sync=false') % json.dumps(node)
@@ -50,7 +47,7 @@ def color_mask(image, code):
 
 
 def inspect_frame(frame, roi, mode, recognizer, color):
-    """One sampled frame; all returned evidence belongs to that same frame."""
+    """所有返回证据均来自同一采样帧。"""
     image = crop_roi(frame, roi).copy()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -65,7 +62,7 @@ def inspect_frame(frame, roi, mode, recognizer, color):
     if mode == 'material_center':
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         contours = [c for c in contours if cv2.contourArea(c) >= max(100, mask.size * .01)]
-        # Refuse an ambiguous target instead of picking an arbitrary block.
+        # 目标有歧义时拒绝，不随意选物块。
         if len(contours) == 1:
             moments = cv2.moments(contours[0])
             if moments['m00']:
@@ -79,7 +76,7 @@ def inspect_frame(frame, roi, mode, recognizer, color):
         packet_type = 'P'
     elif mode.startswith('station_'):
         fine = mode == 'station_fine'
-        # Same calibration/resolution and circle parameters as run_station_center.
+        # 与正式三圆定位使用同一标定、分辨率和圆参数。
         expected_size = (1920, 1080) if fine else (640, 480)
         if (frame.shape[1], frame.shape[0]) != expected_size:
             raise RecognitionError('STATION SIZE: use %dx%d' % expected_size)
@@ -87,7 +84,7 @@ def inspect_frame(frame, roi, mode, recognizer, color):
             raise RecognitionError('STATION: clear ROI with R')
         target = np.array((955., 519.) if fine else (316., 238.))
         blurred = cv2.GaussianBlur(gray, (9, 9), 2)
-        mask = cv2.Canny(blurred, 45, 90)  # Diagnostic only; Hough uses blurred gray.
+        mask = cv2.Canny(blurred, 45, 90)  # 仅诊断使用；圆检测仍用平滑灰度。
         circles = cv2.HoughCircles(blurred, cv2.HOUGH_GRADIENT, dp=1.4,
                                   minDist=35 if fine else 18, param1=90, param2=28,
                                   minRadius=45 if fine else 14, maxRadius=210 if fine else 75)
@@ -111,7 +108,7 @@ def inspect_frame(frame, roi, mode, recognizer, color):
         cv2.drawMarker(overlay, tuple(target.astype(int)), (255, 0, 255))
         packet_type = 'P'
     elif mode == 'task':
-        # Match production: one valid QR or barcode is enough; invalid codes retry.
+        # 与正式程序一致：一个有效任务码或条码即可，无效则重试。
         for kind in ('qr', 'barcode'):
             candidate = recognizer.recognize(image, kind)
             if candidate and task_valid(candidate['value']):
@@ -159,7 +156,7 @@ class TestState:
             if center is None or self.anchor is None or np.linalg.norm(np.array(center)-self.anchor) >= 5:
                 self.stable = StableResult(self.stable.required)
                 self.anchor = np.array(center) if center else None
-            # Coordinate jitter within 5px counts as the same target.
+            # 5像素以内圆心抖动视为同一目标。
             value = str(sample['color']) if center and sample['mode'] == 'material_center' else ('center' if center else None)
         confirmed = self.stable.update(value)
         self.status = 'TESTING %d/%d' % (min(self.stable.count, self.stable.required), self.stable.required)
@@ -173,7 +170,7 @@ class TestState:
 
 
 def tile(canvas, image, x, y, title):
-    """Letterbox images; return the displayed-to-source mapping for mouse ROI."""
+    """等比例留边显示，返回鼠标选区从显示图到原图的映射。"""
     scale = min(TILE_W/image.shape[1], (TILE_H-28)/image.shape[0])
     width, height = max(1, round(image.shape[1]*scale)), max(1, round(image.shape[0]*scale))
     left, top = x+(TILE_W-width)//2, y+28+(TILE_H-28-height)//2
@@ -342,9 +339,9 @@ def main():
                 except RecognitionError:
                     pass
             key = cv2.waitKey(1) & 255
-            # Old Jetson GTK HighGUI builds may return -1/0 for unsupported
-            # WND_PROP_VISIBLE even while the window is open. Do not use that
-            # property as an exit signal; it can close the preview immediately.
+            # 旧Jetson窗口可见性属性可能返回−1或0，不能作为退出信号，否则预览会立即关闭。
+
+
             if key in (27, ord('q')):
                 break
             if key in (ord('n'), ord('p'), ord('r'), ord('c'), ord('h'), ord('x')) or ord('0') <= key <= ord('9'):

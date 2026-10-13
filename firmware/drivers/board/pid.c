@@ -1,4 +1,4 @@
-#include "stm32f4xx.h"                  // Device header
+#include "stm32f4xx.h"                  // 设备寄存器头文件。
 #include "yyb_move.h"
 #include "OLED.h"
 #include "delay.h"
@@ -36,11 +36,11 @@ volatile uint32_t delay_time = 0;
 volatile uint32_t real_time = 0;
 volatile uint8_t dianji_move_flag = 0;
 volatile uint8_t PID_control_flag = 0;
-/* Only fast route translation uses the longer software acceleration ramp. */
+/* 只有高速道路平移使用较长的软件加速段。 */
 static volatile uint16_t route_ramp_ms = 0;
 static volatile uint16_t route_brake_ms = 0;
 static volatile uint32_t motion_tick_ms = 50;
-/* Only one blocking route move runs at a time; TIM4 reads this profile. */
+/* 一次只执行一个阻塞道路动作，TIM4读取其速度曲线。 */
 static volatile uint8_t route_curve_active = 0;
 static unsigned scan_vertex=0;
 void PID_set_scan_vertex(unsigned vertex) { scan_vertex=vertex; }
@@ -59,7 +59,7 @@ static volatile float curve_first_x, curve_first_y, curve_second_x, curve_second
 static volatile float curve_speed, curve_total_mm;
 static volatile uint32_t curve_total_ms, curve_ramp_ms;
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-/* Planned displacement after the current tick, clipped to the route end. */
+/* 预览当前周期之后的计划位移，并截断到路线终点。 */
 static void navigation_preview(float *forward,float *lateral)
 {
     float a=fminf(real_time+motion_tick_ms,delay_time);
@@ -92,8 +92,7 @@ static void navigation_preview(float *forward,float *lateral)
     }
 }
 #endif
-/* Translation uses one command type at a time; pure turns always retain
- * the original velocity PID. */
+/* 平移只使用一种指令类型；纯原地转向保留原速度PID。 */
 static volatile unsigned motion_error;
 static void navigation_wheel_output(int lateral,int forward,float yaw)
 {
@@ -104,7 +103,7 @@ static void navigation_wheel_output(int lateral,int forward,float yaw)
         chassis_stream_output(lateral,forward,yaw,real_time,delay_time,pf,pl);
         return;
     }
-    /* Never issue velocity translation when its position stream is absent. */
+    /* 位置流未启动时禁止下发速度平移指令。 */
     if(lateral != 0 || forward != 0) {
         motion_error=MOTION_POSITION_FEEDBACK;
         return;
@@ -123,8 +122,8 @@ typedef struct
     float integral, maxIntegral; //积分、积分限幅
     float output, maxOutput; //输出、输出限幅
 }PID;
-PID mypid = {0}; // Rotation PID; main.c seeds its intended turn direction.
-static PID heading_pid = {0}; // Translation state never overwrites rotation state.
+PID mypid = {0}; // 旋转PID，转向前由导航模块指定旋转方向。
+static PID heading_pid = {0}; // 平移状态不覆盖旋转状态。
 static PID * volatile motion_pid = &mypid;
 
 void Time_Init();
@@ -182,7 +181,7 @@ void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target)
 {
     motion_tick_ms=(motion_pid==&heading_pid && (v_x!=0 || v_y!=0))
         ? NAV_HEADING_CONTROL_PERIOD_MS:50;
-    /* TIM4 uses a 100 kHz clock (PSC=839). PID callers stop it first. */
+    /* TIM4时钟100kHz，调用者修改前必须停止定时器。 */
     TIM_SetAutoreload(TIM4,motion_tick_ms*100U-1U);
 	vx = v_x;
 	vy = v_y;
@@ -236,8 +235,7 @@ static int navigation_finish_heading(void)
         heading_pid_sequence=translation_imu_sequence;
     }
     if(fabsf(heading_pid.error)<=NAV_ROAD_HEADING_TOLERANCE_DEG) return 1;
-    /* Keep the final translation coordinates, adding measured yaw only.
-     * This runs in the foreground after TIM4 stops, within the old timeout. */
+    /* 保持最终平移坐标，只叠加实测航向修正；TIM4停后在前台执行，仍有等待上限。 */
     chassis_stream_output(0,0,heading_pid.output,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0);
     return 0;
 }
@@ -246,7 +244,7 @@ static int navigation_finish_heading(void)
 uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose)
 {
     PID *pid;
-	/* Stop the interrupt before changing any state used by its PID tick. */
+	/* 修改PID中断共享状态前先停止中断。 */
 	TIM_Cmd(TIM4, DISABLE);
     motion_error=MOTION_OK;
     heading_pid_sequence=0;
@@ -309,13 +307,13 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
     }
     if(v_x==0 && v_y==0) stream_active=0;
 #endif
-	/* Seed derivative from the current heading, not the previous segment. */
+	/* 根据当前航向初始化微分，不继承上一段误差。 */
     if(pid_choose==1) {
         imu_yaw_sample(&fAngle[2],&translation_imu_sequence,&translation_imu_stamp);
         pid->error=pid->lastError=isfinite(fAngle[2]) ?
             pid_angle_error(target,fAngle[2],0):0;
         pid->integral=0;
-        pid->output=0; /* No preceding segment's correction before this tick. */
+        pid->output=0; /* 本周期前不沿用上一段的修正输出。 */
         heading_pd_reset(&translation_pd,pid->error);
         heading_pid_sequence=translation_imu_sequence;
         heading_sample_elapsed_ms=0;
@@ -332,7 +330,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
                       (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6 || pid_choose==7));
     turn_finish_tolerance=fabsf(target)<0.5f ? NAV_ROAD_HEADING_TOLERANCE_DEG:
                                              NAV_TURN_TOLERANCE_DEG;
-    /* Mode 7 is the station gyro trim: never finish at the road turn tolerance. */
+    /* 模式7为工位陀螺仪精修正，不能按普通道路转向容差提前结束。 */
     if(pid_choose==7) turn_finish_tolerance=NAV_STATION_HEADING_TOLERANCE_DEG;
     turn_settle.sequence=imu_angle_sequence();
     turn_settle.valid=turn_settle.samples=0;
@@ -351,7 +349,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
            delay_time-real_time<=pid_arrival_lead_ms) {
             void (*work)(void)=pid_arrival_work;
             pid_arrival_work=0;
-            work(); /* Foreground only: never send serial/servo work in TIM4. */
+            work(); /* 回调只在前台执行，禁止在TIM4中发送串口或舵机动作。 */
         }
     }
 	TIM_Cmd(TIM4, DISABLE);
@@ -361,8 +359,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
         motion_error=MOTION_POSITION_TIMEOUT;
 #if NAV_POSITION_TIMEOUT_CONTINUE_ENABLED
         if(stream_finish_feedback_mask==0x0f && stream_finish_heading_ready) {
-            /* The planned segment has ended. Record residual error without
-             * replaying the segment or halting the remaining mission. */
+            /* 道路段结束后只记录剩余误差，不重走该段，也不停止后续任务。 */
             PID_motion_diagnostics();
             Serial_SendString("~WARN:NAV POS TIMEOUT CONTINUE\n");
             motion_error=MOTION_OK;
@@ -374,33 +371,12 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	flag = 0;
 	turn_early_finish=0;
 	if(pid!=&heading_pid) pid->maxOutput = 230;
-    /* Keep IMU reception alive between moves. Timer disable is synchronous;
-     * clearing UIF replaces the old fixed 100 ms pause. */
+    /* 动作间保持IMU接收；同步关闭定时器并清除更新标志，代替固定100ms停顿。 */
 	pid_arrival_work=0;
 	return motion_error==MOTION_OK;
 }
 
-void PID_move1(int v_x,int v_y,int w,uint32_t time,int target,int pid_choose)
-{
-	TIM_Cmd(TIM4, DISABLE);
-    rotation_pd_active=0;
-    motion_pid=&mypid;
-	flag = 0; //运动标志位归零
-	if(pid_choose == 0){
-		mypid.kp = 1.5;
-		mypid.ki = 0.1;
-		mypid.kd = 2;
-	}else{
-		mypid.kp = 1.5;
-		mypid.ki = 0.001;
-		mypid.kd = 2.5;
-	}
-	PID_DIL(v_x,v_y,w,time,target);
-	TIM_SetCounter(TIM4, 0);
-	TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
-	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
-	TIM_Cmd(TIM4, ENABLE); // 参数和完成标志就绪后再开始本次动作
-}
+
 
 //定时读取陀螺仪角度数据进行PID计算
 void TIM4_IRQHandler(void)
@@ -412,10 +388,9 @@ void TIM4_IRQHandler(void)
             uint32_t angle_sequence=imu_angle_sequence();
 			imu_scan(fAcc, fGyro, fAngle);
 			feedbackValue = fAngle[2]; //反馈值
-            /* Reject invalid/stale translation feedback before it can poison
-             * PID state (NaN times even a zero integral gain remains NaN). */
+            /* 拒绝无效或陈旧的航向，避免NaN污染PID；NaN即使乘0也仍是NaN。 */
             if((vx!=0 || vy!=0) && !translation_heading_valid()) {
-                /* Never advance the distance plan without usable heading. */
+                /* 没有有效航向时不能继续推进距离计划。 */
                 motion_error=MOTION_IMU_STALE;
                 car_move(0,0,0);
 #if NAV_TRANSLATION_CONTROL_MODE == 1
@@ -433,8 +408,7 @@ void TIM4_IRQHandler(void)
                 angle_sequence=translation_imu_sequence;
                 feedbackValue=fAngle[2];
             }
-            /* Both turn phases use fresh coherent yaw samples; switching phases
-             * resets D rather than carrying the previous braking history. */
+            /* 两阶段旋转都用新鲜完整IMU角度；阶段切换重置微分，不继承前段制动历史。 */
             if((vx==0 && vy==0 && !rotation_pd_active) || heading_pid_sequence!=angle_sequence) {
                 PID_Calc(pid, targetValue, feedbackValue);
                 if(pid==&heading_pid)
@@ -463,8 +437,7 @@ void TIM4_IRQHandler(void)
                                              NAV_CURVE_TRACK_OFFSET_MM,&x0,&y0);
                 route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,(float)real_time+motion_tick_ms),
                                              NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
-                /* Integrate each tick rather than sampling an early tangent.
-                 * Carry fractional RPM to avoid systematic short travel. */
+                /* 对每周期积分，不只取起点切线；累计小数转速，避免系统性少走。 */
                 x_command=(x1-x0)*200.0f/(float)motion_tick_ms*NAV_FORWARD_DISTANCE_SCALE/2.5f+path_x_round_error;
                 y_command=(y1-y0)*200.0f/(float)motion_tick_ms*NAV_LATERAL_DISTANCE_SCALE/2.5f+path_y_round_error;
                 x_rpm=(int)roundf(x_command); y_rpm=(int)roundf(y_command);
@@ -482,15 +455,12 @@ void TIM4_IRQHandler(void)
                 route_curve_tangent(s,curve_first_mm,curve_second_mm,
                     curve_radius_mm,curve_first_x,curve_first_y,
                     curve_second_x,curve_second_y,&tx,&ty);
-                /* Match the shared single-axis distance scales.
-                 * car_move's first axis is lateral, second is forward. */
+                /* 两轴共用单轴距离比例；car_move第一参数横向、第二参数前后。 */
                 navigation_wheel_output((int)(ty * curve_speed  * NAV_LATERAL_DISTANCE_SCALE / 2.5f * scale),
                          (int)(tx * curve_speed * NAV_FORWARD_DISTANCE_SCALE / 2.5f * scale),
                          pid->output);
             } else if (route_ramp_ms != 0) {
-                /* Average the integrated ramp over this control tick, including
-                 * the partial final tick. Carry rounding instead of losing
-                 * fractional RPM on every update. */
+                /* 计算本周期包括末尾不足一周期的平均速度；保留舍入余量，避免每次损失小数转速。 */
                 float before=route_stop_progress_ms((float)real_time,(float)delay_time,(float)route_ramp_ms,(float)route_brake_ms);
                 float after=route_stop_progress_ms((float)real_time+motion_tick_ms,(float)delay_time,(float)route_ramp_ms,(float)route_brake_ms);
                 float scale=(after-before)/(float)motion_tick_ms;
@@ -517,7 +487,7 @@ void TIM4_IRQHandler(void)
 			car_move(0,0,0);
 			flag =1;
 		}
-		real_time+=motion_tick_ms; // Match elapsed time to the actual timer period.
+		real_time+=motion_tick_ms; // 累计时间须匹配实际定时器周期。
 		circle++;
 		TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
 	}
@@ -590,12 +560,12 @@ void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
     double calibrated_x=x*NAV_FORWARD_DISTANCE_SCALE, calibrated_y=y*NAV_LATERAL_DISTANCE_SCALE;
     double distance=sqrt(calibrated_x*calibrated_x+calibrated_y*calibrated_y);
     if (distance<0.01f || speed<=0.0f) return;
-    /* Keep single-axis calibration while correcting both axes together. */
+    /* 保留单轴标定倍率，同时协调两轴修正。 */
     change_A(0);
     {
         uint32_t base_ms = (uint32_t)(distance * 80.0 / speed);
         uint32_t total_ms = base_ms;
-        /* Add the mean startup/braking duration to preserve distance. */
+        /* 增加平均缓启动与缓停时间，保持总行程。 */
         if (speed >= 70.0f && base_ms >= 200) {
             route_ramp_ms = base_ms / 2 < NAV_ROUTE_RAMP_MS ? base_ms / 2 : NAV_ROUTE_RAMP_MS;
             route_brake_ms = base_ms / 2 < NAV_ROUTE_BRAKE_MS ? base_ms / 2 : NAV_ROUTE_BRAKE_MS;
@@ -630,16 +600,15 @@ uint8_t PID_car_move_curve_with_work(float first_x, float first_y,
         first_mm < radius_mm * 2.0f || second_mm < radius_mm * 2.0f ||
         fabsf(first_x*second_x + first_y*second_y) > 0.01f * first_mm * second_mm)
         return 0;
-    /* A single junction uses the same displacement integration as an entire
-     * road leg. Retain the legacy fallback for non-orthogonal callers. */
+    /* 单拐角与整段道路共用位移积分，非正交调用保留原回退路径。 */
     points[0].x=points[0].y=0;
     points[1].x=first_x; points[1].y=first_y;
     points[2].x=first_x+second_x; points[2].y=first_y+second_y;
     if(PID_car_move_path_with_work(points,3,radius_mm,angle,speed,work,pid_arrival_work))
         return 1;
-    if(motion_error!=MOTION_OK) return 0; /* A partial move cannot be replayed. */
+    if(motion_error!=MOTION_OK) return 0; /* 已部分移动的路径不能重播。 */
     total_mm = route_curve_length(first_mm,second_mm,radius_mm);
-    /* The average 2.5 scale is between the two measured axis scales. */
+    /* 平均2.5比例位于两轴实测比例之间。 */
     base_ms = total_mm * 2.5f * 80.0f / speed;
     if (base_ms > 30000.0f) return 0;
     curve_first_mm = first_mm;
@@ -655,8 +624,7 @@ uint8_t PID_car_move_curve_with_work(float first_x, float first_y,
     curve_total_ms = (uint32_t)base_ms + curve_ramp_ms;
     route_ramp_ms = 0;
     route_curve_active = 1;
-    /* Nonzero placeholders keep PID_move in its translation acceleration mode.
-     * TIM4 replaces these constants with the continuously changing tangent. */
+    /* 非零占位保持平移加速模式，TIM4随后使用连续变化的路径切线。 */
     pid_overlap_work = work;
     result = PID_move(1,1,0,curve_total_ms,angle,1);
     route_curve_active = 0;

@@ -1,20 +1,20 @@
-"""Fixed-camera ray/parallel-plane mapping and polar slide inverse kinematics."""
+"""固定相机的射线与平行高度平面映射，以及旋转滑台逆解。"""
 import math
 from decimal import Decimal
 from functools import lru_cache
 import cv2
 import numpy as np
 
-# Absolute slide position in mm, shared by vision and calibration commands.
+# 滑台绝对位置单位mm，视觉与标定指令共用。
 PUSH_MAX_MM = 190
 
 
 class GraspDistanceError(ValueError):
-    """A valid observation whose slide distance is outside the usable range."""
+    """图像有效但解算推出距离超出可用范围。"""
 
 
 def polar_inverse(x_mm, y_mm, geometry):
-    """Inverse geometry of a rotating arm with a radial linear slide."""
+    """根据物块相对旋转中心的位置，逆解旋转角和径向滑台距离。"""
     dx=float(x_mm)-geometry['pivot_x_mm']
     dy=float(y_mm)-geometry['pivot_y_mm']
     if dy<=0: raise ValueError('目标不在旋转轴前方的抓取区域')
@@ -27,12 +27,7 @@ def polar_inverse(x_mm, y_mm, geometry):
 
 
 def target_height_mm(config, color=None, height=None):
-    """Choose the top height for this visual observation.
-
-    A caller-supplied height wins; otherwise a saved per-color height (if any)
-    wins over the raw-zone height, then over the reference calibration height.
-    The gripper's configured motor descent is separate from this geometry.
-    """
+    """视觉顶面高度优先使用调用者传入值，其次按颜色保存值、原料区默认值和参考标定高度；夹爪下降量单独设置。"""
     by_color=config.get('target_height_by_color_mm', {})
     if not isinstance(by_color, dict):
         raise ValueError('各颜色目标高度配置无效')
@@ -48,14 +43,7 @@ def target_height_mm(config, color=None, height=None):
 
 
 def pixel_at_reference_height(config, u, v, actual_height_mm):
-    """Encode a top-center ray as a pixel for the existing STM32 mapping.
-
-    ``u,v`` are *undistorted* pixels. The MCU still projects them onto its
-    compiled ``target_height_mm`` plane. We therefore move the outgoing pixel
-    along the calibrated ground-plane ray so that this unchanged MCU mapping
-    reaches the XY belonging to ``actual_height_mm``. No motor command or
-    gripper descent is changed by this visual-only conversion.
-    """
+    """输入校正后的圆心像素及实际顶面高度，转换为主控参考高度平面上的等效像素；只改视觉XY换算，不改电机下降量。"""
     if not all(math.isfinite(float(x)) for x in (u,v,actual_height_mm)):
         raise ValueError('视觉坐标或目标高度无效')
     camera_height=float(config['camera_height_mm'])
@@ -70,7 +58,7 @@ def pixel_at_reference_height(config, u, v, actual_height_mm):
         raise ValueError('地面映射无效')
     ground=point[:2]/point[2]
     center=np.asarray([config['camera_x_mm'],config['camera_y_mm']],dtype=float)
-    # Same target XY at different heights: (G'-C)*(H-z_ref)=(G-C)*(H-z_actual).
+    # 同一XY不同高度满足：(G′−C)(H−参考高度)=(G−C)(H−实际高度)。
     equivalent_ground=center+(ground-center)*(camera_height-actual_height_mm)/(camera_height-reference_height)
     inverse=np.linalg.inv(ground_h)
     encoded=inverse @ [equivalent_ground[0],equivalent_ground[1],1]
@@ -89,29 +77,19 @@ def arm_xy_at_pose(config, push_mm, yaw_deg):
 
 @lru_cache(maxsize=16)
 def _fine_affine(rows):
-    """Fit position residuals only; tuple key refits automatically on edits.
-
-    No lift values or colour-centre offsets enter this fit. A first-order
-    model avoids the edge overshoot seen with quadratic fits on real trials.
-    Sparse or nearly collinear samples retain the original local correction.
-    """
+    """只拟合位置残差，样本变化自动重拟合；升降及颜色圆心偏差不参与。一阶模型避免边缘过冲，稀疏或近共线数据保留局部修正。"""
     if len(rows)<12: return None
     values=np.asarray(rows,dtype=float)
     design=np.column_stack((np.ones(len(rows)),values[:,:2]/200.0))
     if np.linalg.matrix_rank(design)<3 or np.linalg.cond(design)>30: return None
-    # Jetson's bundled NumPy rejects None in this LAPACK call. The explicit
-    # cutoff matches modern NumPy's default and also works on the old runtime.
+    # 旧Jetson的NumPy不接受None；显式截断值兼容新旧最小二乘接口。
+
     cutoff=np.finfo(design.dtype).eps*max(design.shape)
     return np.linalg.lstsq(design,values[:,2:],rcond=cutoff)[0]
 
 
 def fine_offset(config, x_mm, y_mm, height_mm):
-    """Blend global position trend with local trials; keep exact taught points.
-
-    Only trials within 5 mm of the observation plane inform the global fit.
-    The 50/50 affine/local blend was checked by leaving out individual points
-    and entire image columns. Existing geometric motor limits still apply.
-    """
+    """全局位置趋势与局部试夹各占一半，保留已教点；全局拟合只用高度差5mm以内样本，机械限位仍有效。"""
     local=np.asarray(_local_fine_offset(config,x_mm,y_mm,height_mm))
     same_height=[r for r in config.get('fine_grasp_samples',[])
                  if abs(height_mm-r['height_mm'])<=5]
@@ -124,8 +102,8 @@ def fine_offset(config, x_mm, y_mm, height_mm):
     model=_fine_affine(rows)
     if model is None: return tuple(local)
     trend=np.asarray([1,x_mm/200.0,y_mm/200.0])@model
-    # Do not trust a divergent affine extrapolation more than the original
-    # measured residual envelope. This bounds compensation, not image access.
+    # 外推补偿不超过原实测残差范围；限制补偿幅度，不限制图像可选位置。
+
     bound=max(math.hypot(row[2],row[3]) for row in rows)
     norm=np.linalg.norm(trend)
     if norm>bound: trend*=bound/norm
@@ -187,7 +165,7 @@ def pixel_for_body_xy_at_reference(config, x_mm, y_mm):
 
 
 def fine_grid_plan(config, height_mm, input_undistorted=False):
-    """5×8 full-frame grid; each reachable point can be recorded by test grasp."""
+    """整幅画面5×8网格，可达点可通过试夹记录。"""
     height_mm=target_height_mm(config,height=height_mm)
     samples=[r for r in config.get('fine_grasp_samples',[])
              if abs(r['height_mm']-height_mm)<=5]
@@ -207,7 +185,7 @@ def fine_grid_plan(config, height_mm, input_undistorted=False):
     pending=[r for r in available if not r['sampled']]
     if pending:
         if samples:
-            # Prioritize the largest unmeasured image gap, not simply row order.
+            # 优先选择未测区域中最大的空隙，不仅按行顺序取点。
             suggested=max(pending,key=lambda r:min((r['u']-s['u'])**2+
                                                       (r['v']-s['v'])**2 for s in samples))
         else:
@@ -220,7 +198,7 @@ def fine_grid_plan(config, height_mm, input_undistorted=False):
 
 
 def calibrate(data):
-    """Corners TL,TR,BR,BL in body coordinates; z=0 ground, mm."""
+    """按左上、右上、右下、左下输入四角车身坐标；地面z=0，单位mm。"""
     c = dict(data)
     corners = np.asarray(c['corners_xy_mm'], dtype=float)
     pixels = np.asarray(c.get('corners_uv', [[2,0],[637,0],[637,479],[2,479]]), dtype=float)
@@ -325,7 +303,7 @@ def solve(c, u, v, height=None, input_undistorted=False):
 
 
 def _c_float_literal(value):
-    # Keep the former 10 significant digits, but export ordinary decimal numbers.
+    # 保留原10位有效数字，导出普通小数而非科学计数法。
     text = format(Decimal('%.9e' % float(value)), 'f')
     if '.' in text:
         text = text.rstrip('0').rstrip('.')

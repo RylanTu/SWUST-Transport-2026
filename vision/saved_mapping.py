@@ -1,4 +1,4 @@
-"""Read-only camera correction from existing calibration. No refitting UI."""
+"""只读已保存的相机校正数据，不提供重新拟合入口。"""
 import copy
 import json
 from pathlib import Path

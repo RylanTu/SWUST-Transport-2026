@@ -1,8 +1,4 @@
-"""Colour-guided search and conservative subpixel circle refinement.
-
-All coordinates refer to the caller's undistorted working image. Neither
-search cropping nor refinement changes its origin or height mapping.
-"""
+"""按颜色引导搜索并保守细化亚像素圆心；裁剪与拟合都不改变校正工作图的坐标原点和高度映射。"""
 import cv2
 import numpy as np
 
@@ -11,15 +7,7 @@ _maps = None
 
 
 def material_color_mask(hsv, code, bands):
-    """Allow bounded shading/desaturation without crossing saved hue bands.
-
-    Peripheral shading and reflections reduce V/S. Only lower those bounds;
-    do not expand hue or the black preset. The legacy yellow upper
-    S/V caps are corrected; user-defined custom upper bounds are retained. This mask is
-    shared by colour-guided search and top validation, with geometry and
-    colour dominance still required before any coordinate is sent.
-    Saved calibration samples and ring thresholds remain unchanged.
-    """
+    """只适度放宽阴影和低饱和反光的亮度、饱和度下限，不扩大色相或黑色范围；与顶面验证共用掩膜，保存的样本和圆环阈值不变。"""
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for low, high in bands:
         lower = np.array(low, dtype=np.uint8)
@@ -28,11 +16,11 @@ def material_color_mask(hsv, code, bands):
             lower[2] = max(min(int(low[2]), 25), round(int(low[2]) * .65))
         upper = np.array(high, dtype=np.uint8)
         if str(code) == '5':
-            # Hue is undefined near grey/black; a saved hue floor must not
-            # discard neutral pixels. Retain the user's S/V limits.
+            # 灰黑像素色相无意义，不能被色相下限排除；保留用户饱和度和亮度限制。
+
             lower[0], upper[0] = 0, 180
-        # The legacy yellow preset clipped bright/saturated real yellow tops.
-        # Correct that exact preset only; custom bands and hue remain intact.
+        # 只修正旧的默认黄色阈值，自定义范围与色相不变。
+
         if str(code) == '2' and tuple(low) == (20, 90, 90) and tuple(high) == (30, 150, 175):
             upper[1:] = 255
         mask |= cv2.inRange(hsv, lower, upper)
@@ -40,16 +28,11 @@ def material_color_mask(hsv, code, bands):
 
 
 def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
-    """Search intensity and HSV value without changing colour or coordinates.
-
-    Blue carries little grayscale weight. Its cap/body boundary is visible
-    in V even when grayscale misses it. Every seed still passes the same
-    colour, radius, full perimeter and top-face checks in the caller.
-    """
+    """同时从灰度和HSV亮度搜索，蓝色弱灰度边缘用亮度补充；种子仍须通过颜色、半径、周边及顶面验证。"""
     gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(9,9),2)
     value=cv2.GaussianBlur(hsv[:,:,2],(9,9),2)
-    # Fast proposals use the same radius interval as final validation. The
-    # caller retains the old broad search as a fallback for weaker outlines.
+    # 快速候选与最终验证共用半径范围，弱边缘仍保留原全幅搜索兜底。
+
     minimum,maximum=18,65
     if expected_radius:
         minimum=max(18,int(np.ceil(expected_radius*.8)))
@@ -67,14 +50,7 @@ def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
 
 def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_black,
                          target_color=None):
-    """Recover missing colours from a measured arc, never a colour centroid.
-
-    A hidden cap can bias the visible colour centroid towards its exposed side.
-    Fit only edges with cap colour on the inside and a brightness boundary.
-    Distributed arc samples and a bounded radius are required;
-    black needs 150 degrees because its colour alone is less distinctive.
-    Completely hidden caps have no measurement and produce no coordinate.
-    """
+    """遮挡时从露出的实测圆弧求圆心，不用偏向可见侧的颜色质心；要求分散圆弧和受限半径，黑色需至少150°，完全遮住不输出坐标。"""
     if not expected_radius:
         return []
     missing=set(masks)-{row['color'] for row in existing}
@@ -117,13 +93,13 @@ def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_bla
         if code=='5':
             exposed=hsv[top:bottom,left:right][face]
             occluder=exposed[exposed[:,2]>65]
-            # A black cap behind the light claw has a distinct bright
-            # occluder. Slightly brighter floor/body shading is not one.
+            # 黑色顶面后的浅色夹爪是明确亮遮挡；稍亮地面或阴影不算遮挡。
+
             if (len(occluder)<40 or np.median(occluder[:,2])<100 or
                     np.median(occluder[:,1])>65):
                 continue
-        # Restrict the fit to the seed neighbourhood; a distant side wall
-        # must not move the centre onto another circle.
+        # 拟合限定在种子邻域，远处侧壁不能把圆心拉到另一个圆。
+
         x,y=edge_x,edge_y
         distance=np.hypot(x-u,y-v)
         chosen=np.abs(distance-r)<3.5
@@ -168,9 +144,9 @@ def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_bla
                 continue
             if support<7/24. and (error>.65 or np.hypot(fu-u,fv-v)>2 or abs(fr-r)>2):
                 continue
-            # Interleaved edge subsets must independently reproduce the centre.
-            # Short/ambiguous arcs can otherwise have a small residual but
-            # an unstable centre far beyond their visible segment.
+            # 交错边缘子集须分别得到一致圆心，避免短圆弧虽残差小却外推出远处圆心。
+
+
             stable=True
             for offset in (0,1):
                 sx,sy=x[offset::2]-u,y[offset::2]-v
@@ -180,8 +156,8 @@ def occluded_top_circles(frame, hsv, masks, expected_radius, existing, allow_bla
                     stable=False
             if not stable:
                 continue
-            # A neutral dark patch alone is insufficient for black: require
-            # dark, low-saturation exposed face rather than ground lettering.
+            # 黑色必须有低饱和暗顶面，不接受单纯暗斑或地面文字。
+
             if code=='5' and (np.median(hsv[iy[visible],ix[visible],1])>65 or
                              np.median(hsv[iy[visible],ix[visible],2])>65):
                 continue
@@ -210,7 +186,7 @@ def undistort_maps(matrix, distortion):
 
 
 def refine_centers(frame, rows):
-    """Fit a full, nearby edge circle; retain Hough on ambiguous/partial edges."""
+    """拟合完整近邻圆边缘；歧义或残缺边缘保留原圆检测结果。"""
     output = []
     height, width = frame.shape[:2]
     for original in rows:
@@ -228,7 +204,7 @@ def refine_centers(frame, rows):
         if len(x) < 40:
             output.append(row)
             continue
-        # Twelve occupied angular sectors avoid fitting a short side-wall arc.
+        # 要求覆盖12个角向扇区，避免只拟合短侧壁圆弧。
         sectors = np.floor((np.arctan2(y, x)+np.pi)*16/(2*np.pi)).astype(int)%16
         if len(np.unique(sectors)) < 12:
             output.append(row)
@@ -254,7 +230,7 @@ def refine_centers(frame, rows):
                     np.hypot(fit[0], fit[1]) <= 2 and
                     abs(fitted_radius-radius) <= 2.5 and
                     np.sqrt(np.mean((np.hypot(x-fit[0], y-fit[1])-fitted_radius)**2)) <= 1):
-                # Keep the validated Hough radius; refine only the centre.
+                # 保持已验证半径，只细化圆心。
                 row['u'], row['v'] = u+float(fit[0]), v+float(fit[1])
                 row['refined'] = True
         output.append(row)
@@ -263,11 +239,7 @@ def refine_centers(frame, rows):
 
 def target_circles(frame, color, detector, mask_fn, expected_radius=None,
                    previous=None, force_full=False):
-    """Search colour components first; periodically retry the original full view.
-
-    ``detector`` still checks colour dominance, perimeter support and top-face
-    geometry. A crop result is translated back before any confirmation/map.
-    """
+    """先搜索颜色连通域，定期恢复全图；局部坐标先转回全幅再确认与映射，验证规则不变。"""
     height, width = frame.shape[:2]
     boxes = []
     if force_full:
@@ -285,7 +257,7 @@ def target_circles(frame, color, detector, mask_fn, expected_radius=None,
                 continue
             x, y, w, h = cv2.boundingRect(contour)
             box = (max(0, x-70), max(0, y-70), min(width, x+w+70), min(height, y+h+70))
-            # Merge overlapping padded regions to avoid duplicate Hough work.
+            # 合并相交的扩展区域，避免重复圆检测。
             index = 0
             while index < len(boxes):
                 other = boxes[index]
@@ -310,7 +282,7 @@ def target_circles(frame, color, detector, mask_fn, expected_radius=None,
 
 
 def recover_black_top(frame, hsv, expected_radius, circles, edge_channels):
-    # Preserve the established centre when ordinary channel recovery works.
+    # 普通通道恢复成功时保持原圆心。
     rows=_recover_black_channels(frame,hsv,expected_radius,circles,edge_channels,False)
     if rows:
         return rows
@@ -318,12 +290,7 @@ def recover_black_top(frame, hsv, expected_radius, circles, edge_channels):
 
 
 def _recover_black_channels(frame, hsv, expected_radius, circles, edge_channels, enhance):
-    """Recover a faint cap only inside a verified larger black body.
-
-    Blue and green channels must independently locate the same full circle.
-    This runs only after normal black detection fails; a shadow alone supplies
-    neither the verified enclosing body nor two agreeing cap measurements.
-    """
+    """正常黑色失败后才在已验证暗物块内部恢复弱顶面；蓝绿通道须独立得到同一完整圆，单纯阴影不足以通过。"""
     if not expected_radius:
         return []
     theta=np.arange(72)*2*np.pi/72
@@ -347,8 +314,8 @@ def _recover_black_channels(frame, hsv, expected_radius, circles, edge_channels,
         measured=[]
         for channel in (0,1):
             plane=cv2.GaussianBlur(frame[top:bottom,left:right,channel],(5,5),1)
-            # Boost weak local gradients only; colour/brightness checks below
-            # still use the original image. A flat channel remains flat.
+            # 仅增强局部弱梯度；颜色和亮度验证仍用原图，平坦通道不会变出边缘。
+
             if enhance:
                 plane=np.clip((plane.astype(np.float32)-float(np.median(plane)))*2+100,0,255).astype(np.uint8)
             seeds=cv2.HoughCircles(plane,cv2.HOUGH_GRADIENT,1,1 if enhance else 8,
@@ -391,11 +358,7 @@ def _recover_black_channels(frame, hsv, expected_radius, circles, edge_channels,
 
 
 def black_weak_top_is_valid(hsv, u, v, radius, support, circles, edge_channels):
-    """Recover a dim top only when a larger, validated dark body surrounds it.
-
-    Reuse Hough seeds from this image. The body is supporting evidence only;
-    its centre is never returned as the grasp coordinate.
-    """
+    """只在较大已验证暗物块包围下恢复暗顶面；边沿仅作证据，绝不把边沿圆心作为抓取坐标。"""
     if support < .72:
         return False
     span=int(np.ceil(.72*radius))+1
@@ -417,8 +380,8 @@ def black_weak_top_is_valid(hsv, u, v, radius, support, circles, edge_channels):
         levels.append(cv2.remap(hsv[:,:,2],x[None,:].astype(np.float32),
             y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
     contrast=levels[0]-levels[1]
-    # Darker exposure scales the boundary contrast too. Keep a floor and
-    # require the same angular coverage and verified enclosing body.
+    # 低曝光也降低边界对比，阈值保留下限并继续验证角向覆盖及物块外沿。
+
     contrast_min=float(np.clip(np.median(pixels[:,2])*.15,6,8))
     if (np.mean(contrast>=contrast_min)<.30 or np.mean(contrast<=-contrast_min)<.30 or
             np.mean(np.abs(contrast)>=contrast_min)<.78):
@@ -439,12 +402,7 @@ def black_weak_top_is_valid(hsv, u, v, radius, support, circles, edge_channels):
 
 
 def black_top_is_valid(hsv, u, v, radius, support):
-    """A neutral, uniform disc with a circular brightness boundary.
-
-    Reflected black tops may be brighter than the black HSV band. Both a
-    dark disc on bright floor and a grey top surrounded by its dark body
-    are supported; printed text and ground-ring interiors fail the boundary.
-    """
+    """验证中性均匀圆面和亮度边界；允许反光灰顶面，但文字及地面圆环内部不能通过。"""
     if support < .72:
         return False
     span=int(np.ceil(radius*1.6))
@@ -466,24 +424,24 @@ def black_top_is_valid(hsv, u, v, radius, support):
         levels.append(cv2.remap(hsv[:,:,2],x[None,:].astype(np.float32),
             y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
     contrast=levels[0]-levels[1]
-    # A reflected grey cap must retain a dark body rim. A grey floor
-    # patch enclosed by bright paint (hexagons/digits) is not a black block.
-    # A textured reflected cap may have mixed bright/dark edge polarity.
-    # Only this high-support, neutral, bounded-reflection case uses |contrast|.
+    # 灰反光顶面须保留暗物块边沿；亮涂层包围的灰地面不是黑色物块。
+
+    # 反光纹理可有两种边缘极性，只对高覆盖、中性且反光受限的候选使用绝对对比度。
+
     if spread>20:
         brightness=float(np.median(pixels[:,2]))
-        # Venue lights can raise a textured black cap above V=70. Keep the
-        # neutral face and strong circular edge; brighter caps must also
-        # expose a darker body rim, rather than a grey patch in bright paint.
+        # 场馆照明可能使黑色亮度超过70；亮顶面仍须有暗物块边沿，不能只是亮涂层中的灰斑。
+
+
         return (spread<=50 and support>=.85 and
                 25<=brightness<=110 and
                 np.median(pixels[:,1])<=40 and
                 (brightness<=70 or np.mean(contrast>=8)>=.45) and
                 np.mean(np.abs(contrast)>=8)>=.78)
-    # A uniform dark cap can face bright floor on one side and its darker
-    # cylinder body on the other. Require strong full-circle support, a
-    # neutral face and both edge polarities, rather than treating it as a
-    # single shadow boundary. Leave brighter/textured-cap checks unchanged.
+    # 暗顶面两侧可能分别邻接亮地面和暗侧壁；要求整圆支持、中性顶面和两种极性，拒绝单条阴影边界。
+
+
+
     if (support >= .85 and 25 <= np.median(pixels[:,2]) <= 65
             and np.median(pixels[:,1]) <= 60 and spread <= 12
             and np.mean(contrast >= 8) >= .45

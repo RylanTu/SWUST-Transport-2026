@@ -27,12 +27,11 @@ void robot_run(void)
     memset(&match_stats, 0, sizeof(match_stats));
 
 #if NAV_DISTANCE_TEST_MODE
-    nav_distance_test_run(); /* Screen start only; no vision or arm workflow. */
+    nav_distance_test_run(); /* 仅通过屏幕发车执行距离测试，不运行视觉和机械臂流程。 */
 #endif
 
 #if PLACEMENT_CALIBRATION_MODE
-    /* Dedicated calibration images enter the G-protocol loop immediately.
-     * Do not wait for route configuration, launch, QR scan or a raw-area stop. */
+    /* 独立放置标定直接进入G协议，不等待路线、发车、扫码或原料区到站。 */
     placement_calibration_run();
 #endif
 
@@ -50,7 +49,7 @@ void robot_run(void)
 
     if (!navigate_start_to_qr(&route_config))
     {
-        /* A reversal or an ineligible corner keeps the QR waypoint stop. */
+        /* 反向或不符合连续过弯条件时保留扫码路点停车。 */
         Serial_ClearRxPacket();
         Serial_SendByte('1');
         qr_request_inflight = 1;
@@ -67,7 +66,7 @@ void robot_run(void)
     }
     hmi_show_vision_state("QR OK");
     hmi_show_task(&task_plan);
-    raw_request_first(0); /* Preserve a position reply already being prefetched. */
+    raw_request_first(0); /* 保留已在路途中预取的坐标报文。 */
     raw_prefetch_first(0);
     if (collect_batch(0, &task_plan, &match_stats) == 0)
     {
@@ -101,7 +100,7 @@ void robot_run(void)
     }
 
     navigate_temp_to_start(&route_config);
-    hmi_command("click b36,1"); /* Show the end-of-run task and counters. */
+    hmi_command("click b36,1"); /* 任务结束后显示任务码和统计信息。 */
     safe_stop(&match_stats, "FINISHED");
 
     return;

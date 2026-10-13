@@ -1,4 +1,4 @@
-"""Bounded background evidence writer; never blocks the next vision request."""
+"""限量后台保存失败证据，不阻塞下一视觉请求。"""
 from queue import Queue, Full
 from threading import Thread
 

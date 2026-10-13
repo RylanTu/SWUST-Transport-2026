@@ -2,7 +2,7 @@
 #define RAW_COLOR_FIRST_H
 #include <stdint.h>
 
-/* Colour c uses bit c-1. Tray positions follow the task, not pickup order. */
+/* 颜色c使用第c−1位；车上槽位跟随任务码，不跟随夹取先后。 */
 typedef struct {
     uint8_t wanted[3];
     uint8_t loaded[3];
@@ -30,7 +30,7 @@ static uint8_t raw_tray_destination(const RawTrayInventory *tray,uint8_t colour)
     return 0;
 }
 
-/* Commit only after the block has been released onto the vehicle. */
+/* 物块已松开放到车上后才提交槽位记录。 */
 static uint8_t raw_tray_commit(RawTrayInventory *tray,uint8_t colour)
 {
     uint8_t slot=raw_tray_destination(tray,colour);
@@ -40,8 +40,7 @@ static uint8_t raw_tray_commit(RawTrayInventory *tray,uint8_t colour)
     return 1;
 }
 
-/* Stateless request: &HH\n contains the complete pending-colour mask.
- * A Jetson restart does not need to reconstruct earlier pickup replies. */
+/* 无状态请求：&HH换行携带全部待取颜色位图；Jetson重启后无需恢复先前取料记录。 */
 static void raw_pending_request(uint8_t mask)
 {
     static const char hex[]="0123456789ABCDEF";

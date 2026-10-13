@@ -9,7 +9,7 @@
 typedef struct { float x,y; } RoutePathPoint;
 typedef struct {
     float length, ax,ay,bx,by,radius;
-    unsigned edge; /* Input edge owning this line and following arc. */
+    unsigned edge; /* 当前输入边对应的直线和后续圆弧。 */
 } RoutePathPart;
 typedef struct {
     RoutePathPart parts[ROUTE_PATH_MAX_PARTS];
@@ -17,9 +17,7 @@ typedef struct {
     float length;
 } RoutePathProfile;
 
-/* Compile the whole road polyline. Every corner reserves radius mm from
- * both adjacent lines; two neighbouring corners share the middle line.
- * Collinear nodes remain transparent. U-turns require a stationary turn. */
+/* 整条道路折线编译为连续路径；每个弯占用两侧半径长度，相邻弯共用中间直线，同向节点直接通过，掉头需原地转向。 */
 static int route_path_build(RoutePathProfile *path,const RoutePathPoint *p,
                             unsigned count,float radius)
 {

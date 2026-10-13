@@ -1,7 +1,6 @@
 #ifndef START_HEADING_PREPARE_H
 #define START_HEADING_PREPARE_H
-/* Establish road yaw after route calculation, before accepting start. No gyro-bias calibration,
- * flash save or motion is performed. Wait for the route-confirm touch disturbance to settle before defining road yaw. */
+/* 路线计算后、接受发车前建立道路航向零位；先等按屏幕造成的扰动消失，不重新校准零偏或写闪存。 */
 static const char *start_heading_failure="IMU ZERO FAILED";
 static uint8_t start_heading_prepare(void)
 {

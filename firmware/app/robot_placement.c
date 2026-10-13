@@ -41,9 +41,7 @@ static void calibration_reply(const uint8_t *request, const char *status)
     Serial_SendPacket();
 }
 
-/* Mechanical-arm rotation is the yuantai servo on TIM2 CCR4.  Read the same
- * PWM compare register that Servo_SetAngle4_yuntai() writes, instead of
- * maintaining a second angle only in the calibration protocol. */
+/* 机械臂旋转轴为TIM2的CCR4；直接读取输出PWM寄存器，不在标定协议中另存一套角度。 */
 static int calibration_arm_yaw_from_pwm(void)
 {
     int compare=(int)TIM2->CCR4;
@@ -53,7 +51,7 @@ static int calibration_arm_yaw_from_pwm(void)
     return angle;
 }
 
-/* PWM compare has about 0.18 degree resolution; expose its actual tenths. */
+/* PWM角度分辨率约0.18°，回报其实际值并保留一位小数。 */
 static int calibration_arm_yaw_tenths_from_pwm(void)
 {
     int compare=(int)TIM2->CCR4;
@@ -91,7 +89,7 @@ static const char *calibration_arm_precise_status(int push_offset_tenths)
     return text;
 }
 
-/* Round the absolute pulse position, avoiding drift from repeated 0.1-mm jogs. */
+/* 先取整绝对目标脉冲，避免反复0.1mm点动产生累计舍入误差。 */
 static void calibration_push_to_tenths_profile(int *offset_tenths, int target_tenths,
                                                uint16_t speed,uint8_t accel,uint16_t settle)
 {
@@ -209,8 +207,7 @@ void placement_calibration_run(void)
             else
             {
                 uint8_t attempt,aligned=0;
-                /* Keep the manually parked heading as the IMU reference;
-                 * ring-line correction then updates it to be parallel. */
+                /* 以手动停车时的IMU航向为基准，随后按三圆连线调整到平行。 */
                 imu_scan(fAcc,fGyro,fAngle);
                 if(fAngle[2]!=fAngle[2] || fabsf(fAngle[2])>360.0f)
                 { calibration_reply(request,"IMU INVALID");
@@ -220,8 +217,7 @@ void placement_calibration_run(void)
                 for(attempt=0;attempt<2 && !aligned;++attempt)
                     aligned=align_station_once(value==1?'7':'9',value==1?'8':'0');
                 car_move(0,0,0);
-                /* Calibration must distinguish real success from the formal
-                 * run's user-selected "skip and continue" policy. */
+                /* 标定必须区分真正对齐与正式运行中的跳过继续，不能把失败当成功。 */
                 status=aligned?"ALIGN OK":"ALIGN FAILED";
             }
         }
@@ -229,7 +225,7 @@ void placement_calibration_run(void)
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
-            /* U remains whole-mm; f is the 0.1-mm calibration jog. */
+            /* U命令按整数mm，f命令按0.1mm点动。 */
             int target=(value-RAW_DEBUG_READY_PUSH_MM)*10;
             while (push_offset_tenths!=target)
             {
@@ -353,7 +349,7 @@ void placement_calibration_run(void)
                  lift_mm==0 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths<=ARM_RETRACT_PUSH_MM*10)
         {
-            /* Index the vehicle tray only when the arm is raised and folded. */
+            /* 机械臂抬起并收回后才允许转盘定位。 */
             uint16_t waited=0;
             set_wukuaipingtai_weizhi(value);
             while (!wukuaipingtai_motion_done() && waited<650)

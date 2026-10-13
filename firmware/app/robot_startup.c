@@ -29,7 +29,7 @@ static void hmi_calibration_reply(const CalibrationBridge *s);
 static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
 {
     if(s->started) return 255;
-    if(p->kind==4) return 255; /* handled only by the parked calibration bridge */
+    if(p->kind==4) return 255; /* 仅停车标定桥处理。 */
     if(p->kind<=1)
     {
         if(p->token!=0) return 255;
@@ -42,8 +42,7 @@ static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
         s->reply=!s->valid?2:(s->confirmed?1:0);
         return s->reply;
     }
-    /* Screen start request: validate the confirmed snapshot first, then ask the
-     * HMI to freeze and resend it as kind 2. Repeated requests are harmless. */
+    /* 屏幕发车先验证已确认路线，再请求冻结重发；重复请求不会重复发车。 */
     if(p->kind==3 && s->confirmed && s->valid && nav_mission.valid &&
        nav_mission.sequence==p->sequence && nav_mission.zone==p->start_zone &&
        nav_mission.mask==p->obstacle_mask &&
@@ -75,8 +74,7 @@ static uint8_t prestart_tick(PrestartState *s,uint8_t pressed)
     s->button_up=0;
     if(s->waiting) return 255;
     if(!s->confirmed || !s->valid) {s->reply=s->valid?6:2;return s->reply;}
-    /* The PC9 button issues the same request as the screen Start button.
-     * Use the confirmed route and the same snapshot/nonce validation. */
+    /* PC9实体按钮与屏幕按钮共用路线快照及令牌校验。 */
     {
         HMI_RoutePacket request=s->current;
         request.kind=3;
@@ -108,12 +106,12 @@ static void hmi_prestart_reply(const PrestartState *s)
     snapshot[4]=nav_mission.valid?nav_mission.preview:0;
     snapshot[5]=s->reply;
     for(i=0;i<6;i++) if(snapshot[i]!=hmi_route_reply_snapshot[i]) changed=1;
-    /* State 3 must repeat the start handshake if its response was lost. */
+    /* 状态3重复回复发车握手，防止回复丢失后无法继续。 */
     if(!changed && s->reply!=3) return;
     for(i=0;i<6;i++) hmi_route_reply_snapshot[i]=snapshot[i];
     hmi_route_reply_valid=1;
-    /* Reply on the current page: forcing page 0 reloads and flashes the map. */
-    /* Callback compares sequence AND full selection; stale replies do not overwrite edits. */
+    /* 在当前页回复，不强制重载地图页，避免闪屏。 */
+    /* 同时比较序号和完整选择，旧回复不能覆盖新编辑。 */
     hmi_number("ackseq",s->current.sequence);
     hmi_number("ackzone",s->current.start_zone);
     hmi_number("ackmask",s->current.obstacle_mask);
@@ -122,7 +120,7 @@ static void hmi_prestart_reply(const PrestartState *s)
     hmi_number("ackstate",s->reply);
     hmi_command("click b25,1");
 }
-/* CAL_BRIDGE_TEST_BEGIN: no camera, screen, serial or motor I/O. */
+/* CAL_BRIDGE_TEST_BEGIN：纯状态机，无摄像头、屏幕、串口或电机I/O。 */
 
 static uint8_t cal_request(CalibrationBridge *s,const HMI_RoutePacket *p)
 {
@@ -130,7 +128,7 @@ static uint8_t cal_request(CalibrationBridge *s,const HMI_RoutePacket *p)
        p->start_zone>2 || p->obstacle_mask>6 || s->pending) return 0;
     if(s->request.kind==4 && s->state && p->sequence==s->request.sequence &&
        p->token==s->request.token && p->start_zone==s->request.start_zone &&
-       p->obstacle_mask==s->request.obstacle_mask) return 3; /* replay completed reply */
+       p->obstacle_mask==s->request.obstacle_mask) return 3; /* 重复请求返回已完成结果。 */
     s->request=*p;s->ticks=0;s->error=s->quality=s->coverage=s->result=0;
     if(!s->active && p->token!=1 && p->token!=5)
     {s->state=10;s->error=3;return 2;}
@@ -287,7 +285,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 #endif
         if(HMI_TakeRoutePacket(&packet))
         {
-            /* A fresh request may come from a restarted screen: always acknowledge it. */
+            /* 屏幕重启后可能重新发送请求，仍需正常确认。 */
             hmi_route_reply_valid=0;
             if (screen_imu_handle(&packet)) continue;
 
@@ -321,14 +319,14 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             }
             else if(!calibration.active && !screen_imu_hold)
             {
-                calibration.request.kind=0; /* route edit acknowledges leaving calibration */
+                calibration.request.kind=0; /* 编辑路线表示退出标定模式。 */
                 if((packet.kind==2 || packet.kind==3) && !BASIC_MOTION_ONLY && !vision_online) {
                     hmi_set_text("t2","CAM WAIT");
                     continue;
                 }
                 reply=prestart_receive(&state,&packet);
                 if(reply!=255) {
-                    /* Calculate route first, then settle/zero before publishing READY. */
+                    /* 路线计算完成后先等待停稳并清航向零位，再发布就绪状态。 */
                     uint8_t imu_failed=0;
                     if(packet.kind==1 && state.confirmed && !start_heading_prepare()) {
                         state.confirmed=state.valid=nav_mission.valid=0;
@@ -385,11 +383,10 @@ void start_projection_prepare(void)
 void start_projection_restore(void)
 {
     if (!start_projection_pending) return;
-    /* Retract at the folded angle before swinging back to the legacy home.
-     * Lift stays at zero throughout; do not redefine either axis zero. */
+    /* 保持收拢角先收滑台，再转回原位；升降始终为0，不重新定义轴零点。 */
     move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
              START_PROJECTION_YAW_DEG, 13);
-    /* Slide is retracted: restore the tray alongside the arm rotation. */
+    /* 滑台已收回，转盘与机械臂同时恢复原位。 */
     set_wukuaipingtai_Angle(TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
     move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
              ARM_LEGACY_BOOT_YAW_DEG, 13);

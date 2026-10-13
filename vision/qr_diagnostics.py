@@ -1,4 +1,4 @@
-"""Bounded QR evidence; disk writes never run on the capture/decode thread."""
+"""限量保存扫码证据，磁盘写入不在采集或解码线程执行。"""
 import json
 import os
 from pathlib import Path
@@ -26,7 +26,7 @@ class QRFrameRecorder:
         if not self.enabled or self.accepted >= self.limit or self.done.is_set():
             return
         now = self.clock()
-        # Capture only the approach window, not hours of an unsuccessful wait.
+        # 只记录接近扫码窗口，不能在长时间等待时无限采图。
         if now < self.next_sample or now-self.start > self.interval*self.limit:
             return
         self.next_sample = now + self.interval
@@ -63,7 +63,7 @@ class QRFrameRecorder:
                 (self.folder/(stem+'.json')).write_text(json.dumps(metadata), encoding='utf-8')
                 self.written += 1
         except Exception as exc:
-            # Diagnostics must never turn an otherwise valid scan into an error.
+            # 诊断失败不能使有效扫码失败。
             self.enabled = False
             print('QR_DEBUG error=%s' % exc, flush=True)
 

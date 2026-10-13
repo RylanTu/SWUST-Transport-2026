@@ -4,10 +4,7 @@
 #include <math.h>
 #include "../motor/can.h"
 
-/* Experimental moving absolute target. A lookahead keeps drivers from
- * reaching every control-period waypoint; firmware blending still needs a road test.
- * Absolute origins are read, never reset, and angular PID is part of the
- * wheel target instead of a competing velocity command. */
+/* 连续更新四轮绝对目标并预览未来路径；原点只读取不重置，航向PID合入位置目标，不再竞争速度指令。 */
 static const uint8_t stream_address[4]={2,1,3,4};
 static const int stream_sign[4]={1,-1,1,-1};
 static double stream_origin[4],stream_travel[4];
@@ -24,8 +21,7 @@ static unsigned stream_finish_feedback_mask,stream_finish_ready_mask;
 static int stream_finish_heading_ready;
 static double stream_finish_error[4];
 
-/* Compare feedback with the plan at request time, not a future lookahead.
- * Otherwise a normal 150 ms preview looks like a permanent wheel lag. */
+/* 反馈与请求时刻的计划位置比较，不与未来预览位置比较，避免把正常预览误当永久落后。 */
 static void stream_update_feedback(uint32_t elapsed)
 {
     unsigned i;
@@ -81,8 +77,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
                                  float preview_forward_mm,float preview_lateral_mm)
 {
     double dt=elapsed<total ? fmin((double)NAV_HEADING_CONTROL_PERIOD_MS,(double)(total-elapsed)):0;
-    /* The route profile already contains scale/reference. Integrate using
-     * the baseline pulse conversion so the coefficient is applied once. */
+    /* 路线已应用轴倍率，只按基准脉冲比例积分，避免重复乘系数。 */
     double forward=forward_rpm*dt/200.0*CAR_Y_PULSES_PER_MM;
     double lateral=lateral_rpm*dt/200.0*CAR_X_PULSES_PER_MM;
     double rotation=yaw_rpm*NAV_POSITION_PULSES_PER_REV*dt/60000.0;
@@ -93,9 +88,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
     double preview[4]={pf+pl,pf-pl,pf-pl,pf+pl};
     unsigned i;
     stream_update_feedback(elapsed);
-    /* Preview is the actual future path displacement, supplied by the route
-     * profile. Do not extrapolate the current speed through braking/bends,
-     * or predict future yaw corrections that have not been measured. */
+    /* 预览取实际未来路径位移，不用当前速度外推制动或弯道，也不预测未测得的航向修正。 */
     for(i=0;i<4;i++) {
         double target;
         int32_t value;
@@ -103,7 +96,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
         stream_travel[i]+=step[i];
         target=stream_origin[i]+stream_sign[i]*(stream_travel[i]+preview[i]);
         value=(int32_t)round(target);
-        /* RPM is derived from pulse demand, not the time-calibration factor. */
+        /* 转速根据脉冲需求计算，不使用时间标定倍率。 */
         speed=(uint16_t)fmin(1000.0,fmax(1.0,ceil(fabs(step[i])*60000.0/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV)));
         if(fabs(step[i])>.001) stream_speed[i]=speed;
         else speed=stream_speed[i];
@@ -112,7 +105,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
             double lag=direction>=0 ? stream_follow_error[i]:-stream_follow_error[i];
             double extra=fmax(0.0,lag-NAV_POSITION_TOLERANCE_PULSES)*60000.0 /
                          (NAV_POSITION_PULSES_PER_REV*NAV_POSITION_CATCHUP_MS);
-            /* Speed only: never add lag to the absolute distance target. */
+            /* 只调整速度，落后量不能叠加到绝对距离目标。 */
             if(NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED && fabs(direction)>.001)
                 speed=(uint16_t)fmin(1000.0,speed+fmin(extra,
                     fmin(NAV_POSITION_CATCHUP_MAX_RPM,speed*0.3)));
@@ -123,8 +116,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
         delay_ms(1);
     }
     Emm_V5_Synchronous_motion(0);
-    /* One query per tick lets CAN RX drain after TIM4 returns. All four
-     * wheels are sampled every four control ticks without a blocking read in the ISR. */
+    /* 每周期查询一个车轮，四周期覆盖四轮；中断中不阻塞等待反馈。 */
     i=stream_poll_wheel;
     stream_requested_position[i]=stream_origin[i]+stream_sign[i]*(stream_travel[i]-step[i]);
     Emm_V5_Read_Sys_Params(stream_address[i],S_CPOS);
@@ -156,8 +148,7 @@ static int chassis_stream_finish(void)
         for(i=0;i<4;i++) {
             uint32_t sequence=chassis_position_snapshot(stream_address[i],&position);
             double actual=(double)position*NAV_POSITION_PULSES_PER_REV/65536.0;
-            /* Replies can span polling rounds. Do not discard a late reply
-             * by taking a new baseline before every request. */
+            /* 回复可能跨查询周期到达，每次请求前不能重置基准而丢弃迟到回复。 */
             if(sequence!=observed[i]) {
                 observed[i]=sequence;
                 last_seen[i]=wait;

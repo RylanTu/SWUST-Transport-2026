@@ -1,4 +1,4 @@
-"""Saved physical arm poses for the placement calibration panel."""
+"""放置标定面板的实测机械姿态保存。"""
 import copy
 import json
 import math
@@ -6,7 +6,7 @@ from pathlib import Path
 from height_grasp import PUSH_MAX_MM
 
 GROUPS = ('rough_flat', 'rough_pickup', 'temp_flat', 'temp_stack')
-BLOCK_STACK_HEIGHT_MM = 60  # Measured block height; lift coordinates increase downward.
+BLOCK_STACK_HEIGHT_MM = 60  # 实测物块高度；升降软件坐标向下增大。
 _CURRENT = {
     'rough_flat': ((111.5,128,227.8),(46.2,128,180.0),(114.0,128,133.8)),
     'rough_pickup': ((111.5,128,227.5),(46.5,128,180.0),(114.0,128,134.0)),
@@ -104,7 +104,7 @@ class PlacementCalibration:
 
 
 def header(data):
-    """C definitions replacing the marked placement block in robot_parameters.c."""
+    """导出C定义，替换robot_parameters.c的放置姿态标记段。"""
     data = validate(data)
     tray = data['tray']
     rows = ['/* BEGIN_PLACEMENT_POSES */',

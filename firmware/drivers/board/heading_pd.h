@@ -3,8 +3,7 @@
 #include <math.h>
 #include <stdint.h>
 #include "../../app/navigation_config.h"
-/* Kd retains its original units: degrees changed per reference 50 ms.
- * Only translation uses this filter; stationary turns have separate state. */
+/* 微分增益保持每50ms角度变化的原单位；只对平移滤波，原地旋转使用独立状态。 */
 typedef struct { float previous_error,derivative; } HeadingPD;
 static __inline void heading_pd_reset(HeadingPD *s,float error)
 { s->previous_error=error;s->derivative=0; }
@@ -16,11 +15,10 @@ static __inline float heading_pd_output_timed(HeadingPD *s,float error,float kp,
     if(delta>180) delta-=360;
     else if(delta< -180) delta+=360;
     if(elapsed_ms>250) {
-        heading_pd_reset(s,error); /* No derivative across a stale interval. */
+        heading_pd_reset(s,error); /* 反馈陈旧期间不计算跨间隔微分。 */
     } else if(elapsed_ms) {
         rate=delta*50.0f/(float)elapsed_ms;
-        /* Preserve alpha at 50 ms, with the same filter time constant at
-         * other sample intervals: tau=50*(1-alpha)/alpha. */
+        /* 按实际采样间隔保持滤波时间常数；50ms时保留原平滑系数。 */
         alpha=(float)elapsed_ms/((float)elapsed_ms+
             50.0f*(1.0f-NAV_HEADING_D_FILTER_ALPHA)/NAV_HEADING_D_FILTER_ALPHA);
         s->previous_error=error;
@@ -29,7 +27,7 @@ static __inline float heading_pd_output_timed(HeadingPD *s,float error,float kp,
     output=kp*error+kd*s->derivative;
     return fmaxf(-limit,fminf(limit,output));
 }
-/* Legacy 50 ms test/caller compatibility. Production uses actual frame time. */
+/* 保留50ms调用兼容入口，正式控制使用实际帧间隔。 */
 static __inline float heading_pd_output(HeadingPD *s,float error,float kp,float kd,float limit)
 { return heading_pd_output_timed(s,error,kp,kd,limit,50); }
 #endif

@@ -1,8 +1,4 @@
-"""Serve the MCU's existing station packets from fresh shared camera frames.
-
-This module only reports vision; the MCU uses the unchanged competition
-alignment motion speeds and IMU logic. No second serial/camera owner exists.
-"""
+"""共用实时摄像头回复主控现有工位协议；动作速度和IMU逻辑仍由主控负责，不另占串口或摄像头。"""
 import time
 import numpy as np
 from recognition import make_frame, working_frame
@@ -19,14 +15,14 @@ def respond_station(port, command, get_frame, config, target, cancel, timeout=3)
             time.sleep(.02);continue
         frame,sequence,captured_at=item
         last_sequence=sequence
-        if captured_at<start:continue  # Never send a pre-move/frozen observation.
+        if captured_at<start:continue  # 禁止发送移动前或冻结的旧坐标。
         if config and config.get('pixel_input')=='undistorted':
             frame=station_undistort(frame,config['camera_matrix'],config['distortion'])
         if fine:
             frame=fine_station_crop(frame,target)
         else:
-            # Match formal detection: small Hough seeds, native ground-edge
-            # refinement. Only unsupported capture shapes need normalization.
+            # 与正式识别一致：小图取种子、原图拟合地面边缘；仅不支持的分辨率需要转换。
+
             if frame.shape[:2] not in ((2464,3264),(480,640)):
                 frame=working_frame(frame)
         diagnostics={}

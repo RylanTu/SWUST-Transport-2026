@@ -1,4 +1,4 @@
-"""Current material and station positioning. Coordinates stay on the saved map."""
+"""物块与工位定位，坐标始终使用保存的映射。"""
 import os
 import json
 import time
@@ -33,7 +33,7 @@ def read_raw_frame(capture):
     return frame
 
 def load_height_vision_config():
-    """Use the saved, verified ground map for every raw-zone request."""
+    """每次原料请求读取已保存并验证的地面映射。"""
     path = Path(os.getenv('SWUST_GEOMETRY_CONFIG',
                 str(Path(__file__).resolve().parent/'calibration_workflow.json')))
     try:
@@ -48,14 +48,9 @@ def load_height_vision_config():
 
 def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors=None,
                             detector=material_top_circles, mask_fn=color_mask):
-    """Locate a top circle on the undistorted frame and map its height.
-
-    ``height_mm`` is the optional top height above ground. The STM32 packet and
-    its configured gripper descent stays unchanged; only outgoing U/V move to
-    the equivalent pixel on the MCU's compiled reference-height plane.
-    """
+    """在校正图识别顶面圆心；可传入顶面离地高度，只转换输出UV到主控参考平面，不改变报文结构和夹爪下降量。"""
     from raw_color_first import RAW_CENTER_FALLBACK_ENABLED, RAW_CENTER_FALLBACK_SECONDS
-    started=time.monotonic()  # New request after the preceding raw/tray action.
+    started=time.monotonic()  # 上一原料或车上动作后的新请求。
     config=load_height_vision_config()
     capture=cameras.material()
     if allowed_colors:
@@ -63,12 +58,12 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
         allowed_colors=tuple(str(c) for c in allowed_colors)
         color=allowed_colors[0]
     tracked_colour=None
-    search_state={}  # No search policy is carried into the next grasp request.
+    search_state={}  # 搜索策略不跨抓取请求继承。
     target_height=resolve_height_grasp(config,color,height_mm)
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
-    # Identical to cv2.undistort for this fixed 640x480 calibration, but the
-    # Cache across requests; a changed saved calibration invalidates the map.
+    # 固定640×480标定下与原校正等价。
+    # 跨请求缓存校正表，保存的标定变化后自动失效。
     map_x,map_y=undistort_maps(matrix,distortion)
     capture_seconds=detect_seconds=0.0
     frame_count=empty_count=unstable_count=0
@@ -77,16 +72,16 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
     previous=None
     centers=[]
     missed=0
-    # Prefer a fresh stable circle. After 20 seconds use the corrected frame
-    # centre, without claiming that its presence or colour was verified.
+    # 优先新鲜稳定圆心，20秒后可使用校正画面中心，但不声称已验证物块存在或颜色。
+
     while True:
         tick=time.monotonic()
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
-        region_cache={}  # Rebuilt for every fresh image, including recovery.
-        # All colours use the measured top-face size. Small red marks or a
-        # large coloured ground rim must not become a grasp target.
+        region_cache={}  # 每张新图包括恢复图都重新生成状态。
+        # 所有颜色共用实测顶面尺寸，小红标记或大地面彩环不能作抓取目标。
+
         expected_radius=36
         tick=time.monotonic()
         fallback=bool(RAW_CENTER_FALLBACK_ENABLED) and time.monotonic()-started>=RAW_CENTER_FALLBACK_SECONDS
@@ -116,7 +111,7 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
                     solve_height_grasp(config,round(pu),round(pv))
                 except GraspDistanceError:
                     outside_count+=1
-                    continue  # Other pending colours may already be reachable.
+                    continue  # 其他待取颜色可能已在机械臂可达范围内。
                 viable.append(candidate)
             rows=viable
         else:
@@ -162,8 +157,8 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
             unstable_count+=1
             centers=[uv]
         previous=uv
-        # Colour, full top face and circle geometry are already checked above.
-        # Two adjacent stable centres avoid waiting through most of a turn.
+        # 颜色、完整顶面及圆几何已在上面验证。
+        # 两个相邻稳定圆心即可确认，避免等待物块转过大半圈。
         if fallback or len(centers)>=2:
             averaged=np.mean(centers,axis=0)
             detected_u,detected_v=float(averaged[0]),float(averaged[1])
@@ -178,8 +173,8 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
                     output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
                 packet_u,packet_v=round(output_u),round(output_v)
                 if not 0<=packet_u<=639 or not 0<=packet_v<=479:
-                    # A visible edge target can map outside the MCU's pixel domain.
-                    # Wait for an encodable observation; never clip the XY mapping.
+                    # 边缘目标可能超出主控像素编码范围，应等待可编码观察，不能截断XY映射。
+
                     outside_count+=1
                     now=time.monotonic()
                     if now-last_outside_log>=1:
@@ -188,11 +183,11 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
                         last_outside_log=now
                     previous=None; centers=[]
                     continue
-                # Check what the unchanged MCU formula will calculate after pixel rounding.
+                # 按像素取整后再检查主控原公式实际算出的机械位置。
                 encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
             except GraspDistanceError as exc:
-                # Wait for this colour to rotate into reach. Discard the old
-                # seed so a different reachable position can be acquired.
+                # 等待目标颜色转入可达范围，丢弃旧种子以重新获得其他可达位置。
+
                 outside_count+=1
                 now=time.monotonic()
                 if now-last_outside_log>=1:
@@ -222,15 +217,15 @@ def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors
                     str(Path(__file__).resolve().parent/'raw_target_captures'))
             except Exception as exc:
                 print('RAW archive skipped:',exc,flush=True)
-            # F identifies a response to a pending-colour request. Legacy
-            # single-colour replies retain 0, so mixed program versions cannot
-            # mistake a station/tray detection for this mode's raw grasp.
+            # F表示待取颜色请求的回复；旧单色请求保留0，避免把工位或车上识别当成原料抓取。
+
+
             send('%04d%04d%s%s'%(packet_u,packet_v,color,'F' if allowed_colors else '0'),MSG_POSITION)
             return
 
 
 def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
-    """Correct native capture pixels before cropping or ring refinement."""
+    """裁剪和圆心拟合前先校正原始像素。"""
     if calibration is None:
         calibration=load_height_vision_config()
     try:
@@ -246,7 +241,7 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
                 return fine_station_crop(frame, target)
             except ValueError:
                 raise RecognitionError('STATION TARGET')
-        return frame  # Coarse Hough is small; edge fitting uses these native pixels.
+        return frame  # 小图圆检测生成种子，原图边缘细拟合。
     elif frame.shape[:2] != (1080, 1920):
         raise RecognitionError('STATION SIZE')
     return frame if fine else working_frame(frame,(640,480))
@@ -305,8 +300,8 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
         tick=time.monotonic()
         try:
             full_view=station_view(frame,False,target,calibration) if fine else None
-            # Correct the full capture once; the fine ROI is a view of those
-            # same native pixels, avoiding a second lens remap.
+            # 每帧全幅校正只做一次，精定位选区复用同一原始像素，避免重复映射。
+
             frame=(fine_station_crop(full_view,target) if fine and full_view.shape[:2]==(2464,3264)
                    else station_view(frame,fine,target,calibration))
         except RecognitionError as exc:
@@ -346,9 +341,9 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
         sample_kind = identity
         center = (float(result['u']), float(result['v']))
 
-        # Several concentric edges can move the Hough centre by a few pixels.
-        # Confirm the same physical ring across frames and use its median.
-        # XY confirmation remains; visual line angle does not gate IMU alignment.
+        # 同心边缘可使检测圆心浮动数像素；跨帧确认同一个圆并取中位数。
+
+        # 保留XY稳定确认；视觉连线角度不作为IMU对齐的门槛。
         if center_samples and (
                 np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)):
             center_samples = []
@@ -362,7 +357,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
             search_samples.append(float(result['search_mm']))
             search_samples = search_samples[-stable_required:]
         if len(center_samples) >= stable_required:
-            # Preserve subpixel medians until the packet's origin shift is applied.
+            # 先保留亚像素中位数，应用协议原点偏移后再取整。
             center = tuple(float(value) for value in np.median(center_samples, axis=0))
             try:
                 if kind == 'search':
@@ -392,7 +387,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
     print('STATION %s middle ring unavailable' % precision)
     send("000000004N" if no_ground_rings else "000000004", MSG_POSITION)
     if trace is not None: trace.finish('unavailable')
-    # Archive independently: replying first alone still blocked the next request.
+    # 存图独立后台执行；只先回复但同步存盘仍会阻塞下一请求。
     global _station_failure_writer
     if _station_failure_writer is None:
         _station_failure_writer = StationFailureWriter(save_station_failure)

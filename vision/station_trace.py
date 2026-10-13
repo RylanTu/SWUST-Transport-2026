@@ -1,4 +1,4 @@
-"""Bounded, asynchronous evidence for each stacking alignment request."""
+"""每次暂存定位限量异步保存证据。"""
 import json
 import time
 import uuid
@@ -56,11 +56,7 @@ class StationTraceWriter:
 
 
 class StationTrace:
-    """Keep first/last images and every frame's result, without writing in detection.
-
-    Native full views preserve outer rings that disappear from the fine crop.
-    Array copies own the pixels after the camera buffer is reused.
-    """
+    """缓存首末画面及每帧结果，检测中不写盘；保留可能被精裁剪隐藏的外环，拷贝像素避免摄像头缓冲复用。"""
     def __init__(self, writer, precision, target):
         self.writer = writer
         self.metadata = dict(precision=precision, target=list(target),

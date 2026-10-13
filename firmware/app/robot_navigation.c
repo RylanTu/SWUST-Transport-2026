@@ -5,7 +5,7 @@ static uint8_t station_acquire_position(uint8_t coarse_command,uint8_t *position
 
 static char tjcstr[100];
 
-/* Decode the current coarse/fine vision packet into local offsets. */
+/* 将当前粗定位或精定位报文解码为局部偏移。 */
 static void station_decode_offset(uint8_t fine, float *x, float *y)
 {
     int u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
@@ -70,18 +70,17 @@ static void nav_go_path(const RouteConfig *config, Station target,
 static void nav_go(const RouteConfig *config, Station target, uint8_t target_node);
 static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined);
 
-/* Nine-node map and shortest-route planning.
- * Planner scratch is private to this module. */
+/* 九节点地图及最短路规划；规划临时数据由本模块保存。 */
 
 static const NavPoint nav_points[9] = NAV_POINT_INITIALIZER;
-/* Bits 0..8: junctions. Bits 9..20: these road midpoints. */
+/* 障碍位0～8为路口，9～20为道路中点。 */
 static const uint8_t nav_edges[12][2] = {
     {0,1},{1,2},{3,4},{4,5},{6,7},{7,8},
     {0,3},{1,4},{2,5},{3,6},{4,7},{5,8}
 };
 
 NavMission nav_mission;
-/* Static scratch avoids using the small embedded stack. */
+/* 临时数组使用静态内存，避免占用嵌入式小栈。 */
 static uint16_t nav_dist[9][9];
 static uint8_t nav_next[9][9];
 
@@ -177,18 +176,11 @@ static const NavLeg *nav_cached_leg(uint8_t zone,uint32_t mask,uint8_t from,uint
 }
 /* ROUTE_GRAPH_TEST_END */
 
-/* PRESTART_TEST_BEGIN: pure state machine, no motion or screen I/O.
- * Replies: 0 edited, 1 ready, 2 no route, 3 freeze request,
- * 4 start committed, 5 timeout/unfreeze, 6 confirm required; 255 no reply.
- */
+/* PRESTART_TEST_BEGIN：纯发车状态机，无运动或屏幕I/O；回报码0已编辑、1就绪、2无路线、3冻结请求、4发车确认、5超时、6需确认、255无回复。 */
 
-/* Chassis navigation, turns and station arrivals.
- * Planner scratch is private to this module. */
-/* REAL-CAR CALIBRATION GATE. Leave 0 until signs, yaw, start offsets,
- * docking, camera correction recovery and swept footprint are field-tested.
- * A graph route is NOT proof that the physical vehicle can safely execute it.
- */
-/* NAV_FIELD_CALIBRATED is selected in robot_build_config.h. */
+/* 底盘导航、旋转和工位到站；规划临时数据由本模块保存。 */
+/* 实车标定开关：地图路径可算出不代表实车已验证；需确认方向、航向、起点偏移、对位及车身扫过范围。 */
+/* 地图标定开关在robot_build_config.h设置。 */
 static const NavPoint nav_node_trims[9] = NAV_TRIM_INITIALIZER;
 static const NavPoint nav_start_points[2] = NAV_START_INITIALIZER;
 static const float nav_station_yaw[5] = NAV_STATION_YAW_INITIALIZER;
@@ -196,10 +188,9 @@ static const float nav_dock_mm[5] = NAV_DOCK_INITIALIZER;
 static uint8_t nav_current_node = 2;
 static float nav_camera_x = 0, nav_camera_y = 0;
 static float nav_heading_target = 0; /* 平移时保持最近一次nav_turn的目标角度。 */
-/* Road vectors stay in map coordinates; only chassis commands are reversed. */
+/* 道路向量始终用地图坐标，只在底盘输出时反向。 */
 static uint8_t nav_road_reversed = 0;
-/* Convert map X/Y to chassis forward/lateral exactly once at the boundary.
- * Temp departure uses the same roads with the chassis facing 180 degrees. */
+/* 地图X/Y只在输出边界转换一次；暂存反向离站仍沿相同道路。 */
 
 static float nav_trim_x = 0, nav_trim_y = 0;
 
@@ -218,17 +209,17 @@ static uint8_t nav_raw_longitudinal_leg(const NavLeg *leg,Station from,Station t
     uint8_t index;
     if(NAV_POINT_CALIBRATION_MODE) return 0;
     if(from==ST_RAW && to==ST_ROUGH) {
-        /* Apply the shortening on the final longitudinal edge into rough. */
+        /* 缩短只作用于进入粗加工的最后纵向道路段。 */
         for(index=leg->count-1;index>0;--index)
             if(nav_points[leg->nodes[index]].y!=nav_points[leg->nodes[index-1]].y)
                 return index;
         return 0;
     }
     if(to!=ST_RAW) return 0;
-    /* N5 -> N2: apply to this approach regardless of the earlier route. */
+    /* N5→N2段始终应用首次到原料区补偿，不依赖之前走哪条路线。 */
     for(index=1;index<leg->count;++index)
         if(leg->nodes[index-1]==4 && leg->nodes[index]==1) return index;
-    /* Change only one longitudinal segment even on obstacle detours. */
+    /* 绕障时也只修正一段纵向距离。 */
     for(index=leg->count-1;index>0;--index)
         if(nav_points[leg->nodes[index]].y!=nav_points[leg->nodes[index-1]].y)
             return index;
@@ -251,8 +242,7 @@ static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
     *dx=nav_points[leg->nodes[index]].x-nav_points[leg->nodes[index-1]].x;
     *dy=nav_points[leg->nodes[index]].y-nav_points[leg->nodes[index-1]].y;
     if(index==shorten && *dy!=0.0f) {
-        /* Positive extra always points from the junction toward raw,
-         * rather than following an arbitrary detour edge's travel sign. */
+        /* 正补偿固定指向从路口到原料区，不跟随绕行道路的任意方向。 */
         float toward_raw=nav_points[1].y-nav_points[4].y;
         float corrected=*dy+(toward_raw<0.0f ? -extra:extra);
         if(corrected * *dy<=0.0f) safe_stop(&match_stats,"NAV DIST ERR");
@@ -278,8 +268,7 @@ static void nav_world_translate(float x,float y,int speed)
 
 static void nav_start_diagonal(float x,float y)
 {
-    /* One coordinated two-axis move between the start centre and road node.
-     * Heading PID remains active; software startup/braking ramps preserve travel distance. */
+    /* 发车中心与道路节点间用一次双轴同步移动；航向PID持续工作，缓启停通过积分保留行程。 */
     if(x!=0 || y!=0)
         PID_car_move_distance(-nav_road_direction()*NAV_WORLD_Y_SIGN*y,-nav_road_direction()*NAV_WORLD_X_SIGN*x,
                               nav_heading_target,NAV_START_SPEED);
@@ -290,8 +279,7 @@ static void nav_compensate_raw_arrival(Station target,float *dx,float *dy)
 {
     float length=sqrtf(*dx * *dx + *dy * *dy);
     if(NAV_POINT_CALIBRATION_MODE || !NAV_RAW_ROUTE_COMP_ENABLED || target!=ST_RAW || length<0.01f) return;
-    /* Keep the incoming direction even when an obstacle changes the route.
-     * This is a terminal distance correction, not a new stop or chassis yaw. */
+    /* 障碍改变路线也保留最后接近方向；这是距离补偿，不新增停车或车身转向。 */
     *dx+=NAV_RAW_APPROACH_EXTRA_MM * *dx / length;
     *dy+=NAV_RAW_APPROACH_EXTRA_MM * *dy / length;
 }
@@ -319,8 +307,7 @@ static uint8_t nav_turn_checked(float yaw)
     if (turn_delta > 180.0f) turn_delta -= 360.0f;
     else if (turn_delta < -180.0f) turn_delta += 360.0f;
     nav_heading_target = yaw;
-    /* Repeating the target does not prove the chassis stayed at that angle.
-     * Check measured yaw before skipping a road departure correction. */
+    /* 目标角重复不代表实测航向仍正确；跳过离站修正前须检查IMU。 */
     imu_scan(fAcc, fGyro, fAngle);
     if (fAngle[2] != fAngle[2] || fabsf(fAngle[2])>360.0f)
     { hmi_show_vision_state("IMU INVALID"); return 0; }
@@ -329,9 +316,8 @@ static uint8_t nav_turn_checked(float yaw)
         if(fabsf(error)<=tolerance) return 1;
         turn_delta=error;
     }
-    /* Visual heading trim can make a nominal half-turn 168..180 degrees.
-     * Keep the damped turn profile in that whole range on both visits. */
-    /* Framed diagnostic: Jetson logs it without treating it as a command. */
+    /* 168°～180°的近半圈转向统一使用半圈控制参数，两次到站均适用。 */
+    /* 带帧诊断仅供Jetson日志记录，不当作动作指令。 */
     snprintf(diagnostic,sizeof(diagnostic),"~TURN:%d:%d\n",
              (int)yaw,(int)fAngle[2]);
     Serial_SendString(diagnostic);
@@ -339,8 +325,7 @@ static uint8_t nav_turn_checked(float yaw)
     mypid.integral = 0;
     if (long_turn)
     {
-        /* Seed the half-turn's intended sign before the first IMU sample.
-         * At +/-180 the IMU may report either side of the wrap boundary. */
+        /* 首个IMU采样前指定半圈旋转方向，避免±180°跨界符号不确定。 */
         mypid.error = turn_delta >= 0.0f ?
             (turn_delta < 170.0f ? 170.0f : turn_delta) :
             (turn_delta > -170.0f ? -170.0f : turn_delta);
@@ -349,14 +334,12 @@ static uint8_t nav_turn_checked(float yaw)
     }
     else
     {
-        /* Seed the new heading error before the first derivative calculation.
-         * Carrying the preceding translation's error produces a target-step
-         * kick when the chassis switches from travelling to turning. */
+        /* 旋转开始前用新航向误差初始化微分，避免继承平移误差造成输出突跳。 */
         mypid.error = error;
         mypid.lastError = error;
         PID_move(0, 0, 0, 2000, yaw, 0);
     }
-    /* Retry only when the measured heading still exceeds the station tolerance. */
+    /* 实测航向仍超过工位容差时才重试修正。 */
     USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
     delay_ms1(50);
     imu_scan(fAcc, fGyro, fAngle);
@@ -371,8 +354,7 @@ static void nav_turn(float yaw)
     if(!nav_turn_checked(yaw)) safe_stop(&match_stats,"TURN NOT READY");
 }
 
-/* Returning to the start zone keeps the road heading and body-frame sign.
- * The final diagonal connector must use that same frame. */
+/* 回停车区保持道路航向及车身坐标符号，最后斜线连接也使用同一坐标系。 */
 static void nav_face_arrival(Station target)
 {
     if(target==ST_START) return;
@@ -486,8 +468,7 @@ static void nav_prepare_arrival(void)
                                    YAW_PROCESS_CENTER_ANGLE_DEG;
     set_yuantai_Angle(yaw,900.0f);
     if(nav_arrival_target==ST_RAW) {
-        /* Preparation needs no colour/task reply. Keep the lift at zero
-         * and extend the slide while the camera/arm turns toward raw. */
+        /* 准备动作无需等待颜色或任务回复；升降保持0，摄像头转向原料时滑台同步伸出。 */
         move_all1(40.0f,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
     }
     if(nav_arrival_target==ST_ROUGH || nav_arrival_target==ST_TEMP)
@@ -499,13 +480,11 @@ static void nav_prepare_arrival(void)
 #endif
 }
 
-/* Called only after the last workpiece is released and the arm has
- * retracted to slide 10 mm / lift 0. Retreat from the fixture first;
- * the arm's home yaw can finish while the chassis departs. */
+/* 最后物块松开且机械臂已收至滑台10mm、升降0后调用；先退出夹具附近，底盘离站时机械臂可继续回原位。 */
 void nav_depart_after_last_piece(void)
 {
     uint16_t waited = 0;
-    if (tray_clearance_pending) return; /* Departure starts in nav_go_path. */
+    if (tray_clearance_pending) return; /* 底盘离站动作由nav_go_path开始。 */
     set_yuantai_Angle(YAW_HOME_ANGLE_DEG, 900.0f);
     nav_leave_station();
     while (!yuantai_motion_done() && waited < 1500)
@@ -514,15 +493,12 @@ void nav_depart_after_last_piece(void)
     nav_departed_early = 1;
 }
 
-/* The final grasp must clear the workpieces before yawing toward the tray.
- * In particular, the old all-axis command could start yaw at full extension. */
+/* 最后取料先抬离物块再转向车上；禁止机械臂完全伸出时提前旋转。 */
 
-/* This callback runs inside the first timed route leg. The arm is already
- * folded before departure; the final tray destination remains selected. */
+/* 该回调在首段道路定时器启动后执行；离站前机械臂已收回，仍保持最终转盘槽位。 */
 
 /* NAV_LATERAL_ROUTE_BEGIN */
-/* Offset the last lateral road leg so the following approach stays straight.
- * A route with no lateral leg carries the offset in its final two-axis move. */
+/* 将左右补偿合入最后横向道路段，保证之后纵向接近仍为直线；无横向段时合入最后双轴动作。 */
 static uint8_t nav_raw_lateral_leg(const NavLeg *leg,float extra)
 {
     uint8_t index;
@@ -538,8 +514,7 @@ static void nav_travel_delta(const NavLeg *leg,uint8_t index,uint8_t longitudina
 {
     nav_road_delta(leg,index,longitudinal_leg,longitudinal_extra,dx,dy);
     if(index==lateral_leg) *dx+=lateral_extra;
-    /* Shorten only the incoming edge of an actual right-angle turn at N5.
-     * The following edge retains its configured vector; do not add it back. */
+    /* 只有实际在N5直角转弯才缩短前一段；后一段向量不变，也不补回缩短距离。 */
     if(index+1<leg->count && leg->nodes[index]==4) {
         float ax=nav_points[leg->nodes[index]].x-nav_points[leg->nodes[index-1]].x;
         float ay=nav_points[leg->nodes[index]].y-nav_points[leg->nodes[index-1]].y;
@@ -602,9 +577,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                                     k+1==leg->count ? "\n":",");
         Serial_SendString(diagnostic);
     }
-    /* QR is already docked at road yaw 0 without visual/dock translations.
-     * Two redundant nav_turn(0) calls otherwise hold still for about 8 seconds.
-     * Translation PID still maintains yaw; other departures keep alignment. */
+    /* 扫码位已保持道路0°，跳过重复回0°以减少等待；平移PID仍保持航向，其他离站照常检查。 */
     if (!(current_station == ST_QR && nav_heading_target == 0 &&
           nav_camera_x == 0 && nav_camera_y == 0 && nav_dock_mm[ST_QR] == 0))
     {
@@ -631,8 +604,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             } else {
                 float dx,dy;
                 nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
-                /* Accumulate vectors so shortening Y cannot tilt the next
-                 * lateral segment or change its commanded X distance. */
+                /* 按向量累加路线，缩短纵向段不能改变下一横向段方向或距离。 */
                 points[k].x=points[k-1].x-nav_road_direction()*NAV_WORLD_Y_SIGN*dy;
                 points[k].y=points[k-1].y-nav_road_direction()*NAV_WORLD_X_SIGN*dx;
             }
@@ -646,8 +618,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             points[leg->count-1].x=points[leg->count-2].x+dx;
             points[leg->count-1].y=points[leg->count-2].y+dy;
         }
-        /* Oct 3 road geometry and integrated startup/braking ramps.
-         * Reversals use the original fallback. */
+        /* 沿用道路几何与积分缓启停；掉头使用原有回退路径。 */
         if(eligible) PID_set_scan_vertex(qr_vertex);
         if(eligible && PID_car_move_path_with_corner(points,leg->count,
                   NAV_CURVE_RADIUS_MM,nav_heading_target,NAV_ROUTE_SPEED,center_corner,
@@ -669,7 +640,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
         float dx,dy;
         unsigned segment_scan=0;
         float segment_speed=NAV_ROUTE_SPEED;
-        /* Incoming QR edge ends at local vertex 1; departing QR starts at 0. */
+        /* 进入扫码点的边终止于局部顶点1，离开扫码点从顶点0开始。 */
         if(qr_vertex && i==qr_vertex) segment_scan=1;
         else if(qr_vertex && ((qr_vertex==NAV_QR_AT_START_VERTEX && i==1) ||
                               i==qr_vertex+1)) segment_scan=NAV_QR_AT_START_VERTEX;
@@ -696,8 +667,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             else break;
         }
 #if NAV_CURVE_ENABLED && !NAV_POINT_CALIBRATION_MODE
-        /* Join only orthogonal, untrimmed road legs. The node remains inside
-         * the union of both 400 mm lanes throughout the 80 mm radius bend. */
+        /* 只连接互相垂直且无节点微调的道路段；连续过弯仍需满足道路与车身包络条件。 */
         if (j + 1 < leg->count &&
             !(qr_vertex && (j==qr_vertex || j+1==qr_vertex)) &&
             nav_node_trims[leg->nodes[j]].x == 0 &&
@@ -726,8 +696,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                     }
                     else break;
                 }
-                /* Reserve an interior QR corner for the next curve rather
-                 * than using its incoming leg to finish the previous curve. */
+                /* 内部扫码拐角保留给下一弯，避免被前一个弯提前占用。 */
                 if (!(joined && end + 1 < leg->count && leg->nodes[end] == 5) &&
                     sqrtf(dx*dx + dy*dy) >= 2.0f * NAV_CURVE_RADIUS_MM &&
                     sqrtf(curve_dx*curve_dx + curve_dy*curve_dy) >=
@@ -809,17 +778,13 @@ static void nav_go_path(const RouteConfig *config, Station target,
 #if !BASIC_MOTION_ONLY
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
     {
-        /* Every preceding station leaves slide 10/lift 0/home yaw; the first
-         * QR-to-raw trip starts at slide/lift 0 and home yaw. Start the folded
-         * arm's station yaw before the chassis' final IMU-controlled turn. */
-        /* Open/settle the shared camera while the chassis finishes docking.
-         * Position requests still wait until both chassis and yaw are still. */
+        /* 到站转臂先于底盘最后的IMU转向；前一工位已留下滑台10mm、升降0的收回姿态。 */
+        /* 底盘到站期间预热共用摄像头；坐标请求仍须等待底盘和机械臂停稳。 */
         nav_prepare_arrival();
     }
 #endif
 #if !BASIC_MOTION_ONLY
-    /* A purely lateral approach has no longitudinal edge to extend.
-     * Apply its raw offset once here, in the same fixed map direction. */
+    /* 纯横向接近没有纵向道路段，此处按固定地图方向追加一次原料区纵向补偿。 */
     if(target==ST_RAW && shorten==0 && longitudinal_extra!=0.0f)
         nav_world_translate(0,nav_points[1].y<nav_points[4].y ?
                                -longitudinal_extra:longitudinal_extra,NAV_TRIM_SPEED);
@@ -831,28 +796,25 @@ static void nav_go_path(const RouteConfig *config, Station target,
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
     {
         uint16_t waited = 0;
-        /* The camera must finish turning before a raw-area coordinate
-         * request; a frame taken during yaw would be geometrically stale. */
+        /* 原料坐标请求必须等摄像头转稳；转动中的画面不符合已标定几何关系。 */
         while (!yuantai_motion_done() && waited < 1500)
         {
             delay_ms1(20);
             waited += 20;
         }
         if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
-        /* Docking and camera yaw are both complete: request the first image
-         * immediately, before the next station routine runs. */
+        /* 底盘和摄像头已到位，立即请求第一张定位图，不等下一工位函数。 */
         if (target == ST_RAW)
         {
             uint8_t batch = raw_visit_count++;
-            /* Camera is stable: request now, while slide preparation finishes.
-             * A completed QR reply is parsed before a position can replace it. */
+            /* 摄像头稳定后可在滑台准备动作尚未结束时请求；先解析扫码报文，避免被坐标覆盖。 */
             raw_request_first(batch);
             arm_wait_push();
         }
         else if (target == ST_TEMP)
         {
             uint8_t command;
-            arm_wait_push(); /* New frames require the camera/slide to be still. */
+            arm_wait_push(); /* 新定位图需在摄像头及滑台停止后采集。 */
             command = temp_visit_count++ == 0 ? '7' : '9';
             Serial_ClearRxPacket();
             Serial_SendByte(command);
@@ -869,8 +831,7 @@ static void nav_go(const RouteConfig *config, Station target, uint8_t target_nod
     nav_go_path(config,target,target_node,0,1);
 }
 
-/* Join approved legs for a straight QR crossing or an enabled 90-degree
- * curve. A reversal still needs a stop. Preserve the planned graph edges. */
+/* 满足条件时连续直行穿过扫码点或走90°圆角；掉头仍停车，图路线边保持不变。 */
 static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined)
 {
     const NavLeg *approach;
@@ -920,12 +881,12 @@ static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined)
 uint8_t navigate_start_to_qr(const RouteConfig *config)
 {
     NavLeg joined;
-    /* Nominal start centre (2250,150)/(2250,2250); field calibration required. */
+    /* 发车中心为(2250,150)或(2250,2250)，须实车确认。 */
     hmi_show_stats(&match_stats,"TO QR");
     nav_current_node = config->start_zone == 1 ? 2 : 8;
     if (!NAV_FIELD_CALIBRATED) safe_stop(&match_stats, "CAL NEEDED");
     nav_turn(0);
-    /* PID starts chassis control before running this foreground arm work. */
+    /* PID先启动底盘控制，再执行前台机械臂准备回调。 */
     PID_set_overlap_work(start_projection_restore);
     nav_start_diagonal(nav_points[nav_current_node].x-nav_start_points[config->start_zone-1].x,
                        nav_points[nav_current_node].y-nav_start_points[config->start_zone-1].y);
@@ -933,14 +894,13 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
     nav_apply_node_trim(nav_current_node);
     nav_point_calibration_pause(nav_current_node);
 #endif
-    /* Scan video throughout the approach to the QR waypoint. */
+    /* 靠近扫码路点的全过程持续采集。 */
 #if !BASIC_MOTION_ONLY
     Serial_SendByte('q');
 #if !NAV_POINT_CALIBRATION_MODE
     if (nav_join_qr_route(config,&joined))
     {
-        /* Jetson can decode the video window as the vehicle crosses QR.
-         * Request the first valid task before passing the board. */
+        /* 经过扫码点时Jetson仍解码采样窗口，离开任务板前请求首个有效任务。 */
         Serial_ClearRxPacket();
         Serial_SendByte('1');
         qr_request_inflight = 1;
@@ -955,9 +915,8 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
 }
 void raw_prefetch_first(uint8_t batch)
 {
-    /* Navigation already started the 40 mm approach independently of QR.
-     * Finish any pending approach without restarting either moving axis. */
-    /* The first visit requests colour after QR is parsed; later visits prefetch. */
+    /* 导航已独立启动40mm准备动作，后续只等待剩余动作，不重发两轴目标。 */
+    /* 首次到原料区解析任务码后请求颜色；后续到站可提前请求。 */
     if (raw_prefetched_batch != batch) safe_stop(&match_stats, "RAW PREFETCH");
     move_all(40.0f, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
              YAW_RAW_CENTER_ANGLE_DEG, 13);
@@ -991,17 +950,15 @@ void navigate_temp_to_start(const RouteConfig *config)
     nav_undo_node_trim();
     dx=nav_start_points[config->start_zone-1].x-nav_points[nav_current_node].x;
     dy=nav_start_points[config->start_zone-1].y-nav_points[nav_current_node].y;
-    /* Convert the nominal entry first, then add body-relative corrections.
-     * The extra forward/left distances must not flip on reverse departures. */
+    /* 先换算默认停车路径，再加车头方向的前进和左移补偿；反向离站不能翻转停车补偿。 */
     forward=-nav_road_direction()*NAV_WORLD_Y_SIGN*dy+NAV_PARK_FORWARD_EXTRA_MM;
     lateral=-nav_road_direction()*NAV_WORLD_X_SIGN*dx-NAV_PARK_LEFT_EXTRA_MM;
     PID_car_move_distance(forward,lateral,nav_heading_target,NAV_START_SPEED);
     nav_require_motion();
-    nav_road_reversed=0; /* Clear only after entering the start zone. */
+    nav_road_reversed=0; /* 进入启停区后才清除任务状态。 */
 }
 
-/* Station line, coarse and fine positioning retries.
- * Planner scratch is private to this module. */
+/* 工位粗定位和精定位重试；临时状态由本模块保存。 */
 uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
 {
     float coarse_x, coarse_y, coarse_move_x, coarse_move_y;
@@ -1012,7 +969,7 @@ uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
     float coarse_heading, coarse_camera_x, coarse_camera_y;
     uint8_t coarse_corrections;
     if (!station_acquire_position(coarse_command,&coarse_ready)) return 0;
-    /* The Jetson validates two consecutive ring centres per response. */
+    /* 每次Jetson回复已确认两个连续圆心读数。 */
     if (!coarse_ready && !wait_serial_message(coarse_command, SERIAL_MSG_POSITION, VISION_TIMEOUT_MS)) return 0;
     if (Serial_RxPacket[8] == '4') { hmi_show_vision_state("COARSE FAIL"); return 0; }
     hmi_show_vision_point("C");
@@ -1027,8 +984,7 @@ uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
     coarse_heading=nav_heading_target;
     coarse_camera_x=nav_camera_x; coarse_camera_y=nav_camera_y;
     coarse_corrections=station_heading_corrections;
-    /* Fine positioning uses a fresh native centre after coarse movement.
-     * Visual line angles never change the IMU heading target. */
+    /* 粗移后精定位读取新的原分辨率圆心；视觉连线角度不改变正式运行的IMU目标。 */
     gain_x=gain_y=STATION_INITIAL_MOTION_GAIN;
     while(1) {
         uint8_t corrections;
@@ -1043,7 +999,7 @@ uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
             if(!station_heading_ready()) return 0;
             if(station_heading_corrections==corrections) return 1;
             if(fine_retry>=STATION_FINE_RETRY_MAX) return 0;
-            ++fine_retry;continue; /* Gyro trim also requires a fresh fine frame. */
+            ++fine_retry;continue; /* 陀螺仪纠偏后也须重新采集精定位画面。 */
         }
         if(fine_retry>=STATION_FINE_RETRY_MAX) {hmi_show_vision_state("FINE LIMIT");return 0;}
         if(fine_retry==0 && fabsf(nav_heading_target-coarse_heading)<=0.01f &&
@@ -1072,15 +1028,12 @@ uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
     uint8_t attempt;
     move_all(STATION_DETECT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
              YAW_PROCESS_CENTER_ANGLE_DEG,13);
-    /* One initial round plus one complete retry. Each round reacquires the
-     * ring line, coarse centre and fine centre at the car's current pose.
-     * Do not restore the old pose or reuse the preceding round's gain. */
+    /* 首次尝试加一次完整重试；每轮在当前姿态重新识别，不回旧位置，也不复用上轮增益。 */
     for(attempt=0;attempt<2;++attempt) {
         if(attempt) hmi_show_vision_state("ALIGN RETRY");
         if(align_station_once(coarse_command,fine_command)) return 1;
     }
-    /* User-selected continuation: this is a skipped alignment, not proof
-     * of alignment success. Caller proceeds with its configured grab/place. */
+    /* 达到重试上限后按用户设置继续，这是跳过对齐，不代表已经对齐成功。 */
     hmi_show_vision_state("ALIGN SKIP GO");
     return 1;
 }
@@ -1103,7 +1056,7 @@ static uint8_t station_acquire_position(uint8_t coarse_command,uint8_t *position
                 retreated=1;
                 hmi_show_vision_state("NO RING RETREAT");
                 if(!nav_camera_adjust(0,-NAV_STATION_NO_RING_RETREAT_MM,NAV_COARSE_ALIGN_SPEED)) return 0;
-                continue; /* Fresh observation after movement, never stale alignment. */
+                continue; /* 运动后重新观察，不能使用旧的对齐结果。 */
             }
             hmi_show_vision_state("LINE NOT FOUND"); return 0;
         }
@@ -1120,12 +1073,11 @@ static uint8_t station_acquire_position(uint8_t coarse_command,uint8_t *position
             hmi_show_vision_state(vertical ? "SEARCH VERTICAL":
                                   (search>0 ? "SEARCH RIGHT":"SEARCH LEFT"));
             if(!nav_camera_adjust(vertical?0:search,vertical?search:0,NAV_COARSE_ALIGN_SPEED)) return 0;
-            continue; /* Re-detect three rings before line/coarse alignment. */
+            continue; /* 开始粗定位前重新检测三圆。 */
         }
         if (Serial_RxPacket[9] != 'A')
         { hmi_show_vision_state("LINE VIS VERSION"); return 0; }
-        /* Three-ring geometry supplies XY only. Keep the nominal IMU
-         * heading even when the camera is installed at an angle. */
+        /* 三圆几何仅提供XY坐标，正式航向保持IMU目标，避免相机安装偏角影响车身角度。 */
         *position_ready=1;
         return 1;
     }
@@ -1137,9 +1089,7 @@ static uint8_t nav_camera_adjust(float x, float y, int speed)
 {
     if (x == 0.0f && y == 0.0f) return 1;
     if (!station_heading_ready()) return 0;
-    /* Restore the stable station move: stage four relative step targets,
-     * then start them together. Do not overlay road velocity PID on this move.
-     * Heading is checked at both ends; the next image measures residual XY. */
+    /* 四轮相对位置指令先暂存再同步启动；工位平移不叠加道路速度PID，两端检查航向，下一帧测残余XY偏差。 */
     car_move_xy_position(x,y,70,(uint16_t)speed);
     nav_camera_x += x;
     nav_camera_y += y;
@@ -1147,15 +1097,14 @@ static uint8_t nav_camera_adjust(float x, float y, int speed)
 }
 static void nav_leave_station(void)
 {
-    /* Local camera corrections end at this station. The next graph leg uses
-     * its configured distance unchanged, without reversing the correction. */
+    /* 视觉微调在本工位结束；下一道路段按配置距离走，不反向撤销微调量。 */
     nav_camera_x = nav_camera_y = 0;
     nav_road_reversed=NAV_TEMP_REVERSE_DEPARTURE_ENABLED && current_station==ST_TEMP;
 #if !NAV_POINT_CALIBRATION_MODE
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, NAV_DOCK_SPEED);
     nav_require_motion();
 #endif
-    /* Keep the nominal half-turn frame; only correct small visual yaw trim. */
+    /* 保持默认半圈航向，仅修正小量视觉角度偏移。 */
     nav_turn(nav_road_reversed ? nav_station_yaw[ST_TEMP]:0);
     nav_undo_node_trim();
 }

@@ -1,4 +1,4 @@
-"""Two-page placement and HSV panel; motors stay idle until requested."""
+"""放置和HSV两页调参面板，未请求动作时电机保持静止。"""
 import argparse
 import copy
 import json
@@ -15,7 +15,7 @@ from saved_mapping import SavedMapping
 from height_grasp import PUSH_MAX_MM
 from placement_calibration import PlacementCalibration, header as placement_header
 
-# Only settings needed by placement/preview remain. Legacy JSON keys are ignored.
+# 只保留放置和预览所需设置，忽略旧JSON键。
 SPECS = {
     'center_u': (340, 0, 639, False),
     'center_v': (140, 0, 479, False),
@@ -201,8 +201,8 @@ def main():
     server=Server((args.host,args.http_port),Handler)
     server.panel=Panel(args.settings,args.serial_port)
     def stop_server(signum, frame):
-        # shutdown() must run outside the serve_forever thread. Cancel only
-        # future steps; let the currently issued command finish its reply.
+        # 停止服务须在服务线程外执行；取消后续步骤，但等待已发指令完成回复。
+
         server.panel.cancel.set()
         threading.Thread(target=server.shutdown,daemon=True).start()
     signal.signal(signal.SIGTERM,stop_server)

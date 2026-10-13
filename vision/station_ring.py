@@ -1,9 +1,4 @@
-"""Find the middle printed ring used for station chassis alignment.
-
-Candidates are located in a 640-pixel view, while concentric edge fits use
-native capture pixels. The 640x480 coarse packet and 1920x1080 fine packet
-retain the MCU's existing origins after lens correction.
-"""
+"""寻找地面中间印刷圆；小图生成候选，原分辨率拟合同心边缘，校正后保持主控粗精定位坐标原点。"""
 
 import json
 import math
@@ -23,7 +18,7 @@ _undistort_maps = None
 
 
 def save_station_failure(frame, details, folder):
-    """Keep at most twelve failed station views, in their detection coordinates."""
+    """最多保留12组失败画面与元数据，坐标使用实际检测视图。"""
     if frame is None:
         return None
     directory = Path(folder)
@@ -46,13 +41,7 @@ def save_station_failure(frame, details, folder):
 
 
 def station_undistort(frame, matrix, distortion, roi=None):
-    """Correct native pixels using intrinsics calibrated in the 640x480 view.
-
-    Scale the intrinsics, including the working view's padding/crop offset.
-    Keep the original capture resolution so refinement never uses enlarged
-    working pixels. Camera intrinsics are reusable across arm yaw positions;
-    a ground homography for another yaw is deliberately not reused here.
-    """
+    """用640×480标定内参校正原始像素，计入留边和裁剪；保留原采集分辨率，不放大工作像素后拟合，也不复用不同转角的地面单应映射。"""
     global _undistort_key, _undistort_maps
     height, width = frame.shape[:2]
     matrix = np.asarray(matrix, dtype=np.float64)
@@ -66,7 +55,7 @@ def station_undistort(frame, matrix, distortion, roi=None):
         transform = np.array([[sx, 0, (sx-1)/2-2*sx],
                               [0, sy, (sy-1)/2], [0, 0, 1]])
     elif (height, width) == (1080, 1920):
-        # working_frame crops 240 pixels from each side, then scales by 1/2.25.
+        # 工作视图两侧各裁240像素后按1/2.25缩放。
         transform = np.array([[2.25, 0, 240+(2.25-1)/2],
                               [0, 2.25, (2.25-1)/2], [0, 0, 1]])
     elif (height, width) == (480, 640):
@@ -86,14 +75,14 @@ def station_undistort(frame, matrix, distortion, roi=None):
         if not (0 <= left <= width-output_width and 0 <= top <= height-output_height
                 and output_width > 0 and output_height > 0):
             raise ValueError('station correction ROI')
-        # Slice the output maps, not the source image: interpolation still
-        # reads native source pixels across the crop boundary.
+        # 裁剪的是输出映射表而非源图，插值仍能读取裁剪边界外原始像素。
+
         maps = tuple(mapping[top:top+output_height, left:left+output_width] for mapping in maps)
     return cv2.remap(frame, *maps, cv2.INTER_LINEAR)
 
 
 def _normalize_ring_lighting(gray, radius):
-    """Estimate slow lighting variation cheaply; retain native edge pixels."""
+    """低成本估计缓慢光照变化，保留原图边缘像素。"""
     scale=min(1.0,64.0/max(gray.shape))
     size=(max(1,round(gray.shape[1]*scale)),max(1,round(gray.shape[0]*scale)))
     background=cv2.resize(gray,size,interpolation=cv2.INTER_AREA)
@@ -103,13 +92,13 @@ def _normalize_ring_lighting(gray, radius):
 
 
 def refine_ring_center(frame, circle):
-    """Keep clean native edges; retry laminate and uneven light only on failure."""
+    """清晰原图直接拟合，仅失败时重试地面纹理或不均匀光照处理。"""
     fitted,accepted=_refine_ring_center(frame,circle)
     if accepted or circle[2]<=90:
         return fitted,accepted
     inner=(circle[0],circle[1],circle[2]*.8)
-    # Preserve the clean-frame fast path. Every retry must pass the same
-    # concentric edge, coverage, residual and shared-centre validation.
+    # 清晰画面保留快速路径；重试仍须通过同心边缘、覆盖、残差和共圆心验证。
+
     retries=((circle,True,False),(circle,False,True),(circle,True,True),
              (inner,False,False),(inner,True,False),
              (inner,False,True),(inner,True,True))
@@ -122,17 +111,13 @@ def refine_ring_center(frame, circle):
 
 
 def _printed_edge_support(gray, center, axes, angle, clipped):
-    """Printed dark lines have bright pixels on BOTH sides of their edge.
-
-    A shadow boundary has only one bright side. Test angular coverage rather
-    than global brightness, so local shading and partial occlusion are allowed.
-    """
+    """印刷暗线两侧有亮像素，阴影边界通常只有一侧；检查角向覆盖，允许局部阴影及部分遮挡。"""
     theta=np.arange(64,dtype=np.float32)*(2*np.pi/64)
     rotation=math.radians(angle)
     a,b=axes[0]/2,axes[1]/2
     offset=max(3.0,math.sqrt(a*b)*.035)
-    # Sample all five concentric traces in one remap. This keeps the same
-    # two-sided dark-line test while avoiding five native calls per ellipse.
+    # 一次映射采样五条同心轨迹，保持双侧暗线判断并减少原图调用。
+
     delta = np.array((-2*offset, -offset, 0, offset, 2*offset))[:, None]
     x = (a+delta)*np.cos(theta)
     y = (b+delta)*np.sin(theta)
@@ -148,7 +133,7 @@ def _printed_edge_support(gray, center, axes, angle, clipped):
 
 
 def _occluded_ring_contours(edges, center, radius):
-    """Split broken arcs by radius only after intact printed edges fail."""
+    """完整印刷边缘失败后才按半径分离破碎圆弧。"""
     ey, ex = np.nonzero(edges)
     distances = np.hypot(ex-center[0], ey-center[1])
     valid = (distances >= radius*0.45) & (distances <= radius*1.6)
@@ -170,11 +155,7 @@ def _occluded_ring_contours(edges, center, radius):
 
 
 def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=False):
-    """Fit exposed concentric ground edges in a native-resolution ROI.
-    A single disc outline is insufficient evidence of a printed ground ring.
-    Ellipses accommodate moderate obliquity and partial occlusion.
-    This estimates the image centre; it does not replace a ground-plane map.
-    """
+    """在原分辨率选区拟合露出的同心地面边缘；单圆面不足以证明地面圆环，椭圆容纳适度倾斜及遮挡；结果仍需地面映射。"""
     u, v, radius = circle
     height, width = frame.shape[:2]
     margin = int(math.ceil(radius * 1.65 + 8))
@@ -183,17 +164,17 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
     gray = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2GRAY)
     if normalize_lighting:
         gray=_normalize_ring_lighting(gray,radius)
-    # Native captures show the laminate's fine weave, which splits printed
-    # rings into many short contours. A fixed three-pixel blur suppressed it
-    # only in the 640 view. Scale smoothing with ring size without resizing
-    # the pixels used for the ellipse fit; retain the low-resolution path.
+    # 原分辨率地面纹理会把印刷圆环拆成短轮廓；平滑尺度随半径调整，椭圆拟合仍用原像素。
+
+
+
     sigma=max(.7,radius/60*.5) if smooth_texture else .7
     kernel=max(3,int(math.ceil(6*sigma))|1) if smooth_texture else 3
     low,high=(10,35) if normalize_lighting else (20,70)
     edges = cv2.Canny(cv2.GaussianBlur(gray, (kernel, kernel), sigma), low, high)
     if not smooth_texture and radius>90 and np.count_nonzero(edges)>edges.size*.04:
-        # Dense laminate texture is identifiable before constructing thousands
-        # of short contours. Suppress it early to keep serial replies timely.
+        # 密集地面纹理先抑制再建轮廓，避免大量短轮廓拖慢串口回复。
+
         sigma=max(.7,radius/60)
         kernel=max(3,int(math.ceil(6*sigma))|1)
         edges=cv2.Canny(cv2.GaussianBlur(gray,(kernel,kernel),sigma),10,35)
@@ -202,9 +183,9 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
 
     def observed_contours():
         yield from contours
-        # Digits and raised block tops are filtered below. When two intact,
-        # separated concentric edges survive, keep the existing ellipse result
-        # and avoid scanning every native edge pixel for an occlusion fallback.
+        # 若已有两个完整且分离的同心边缘，直接保留椭圆结果，不再扫描全部原图边缘作遮挡兜底。
+
+
         if any(math.hypot(a[0]-b[0], a[1]-b[1]) <= max(2, radius*0.025)
                and abs(a[3]-b[3]) >= max(4, radius*0.12)
                for a, b in combinations(fits, 2)):
@@ -216,9 +197,9 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
             continue
         clipped = u-radius < 0 or u+radius >= width or v-radius < 0 or v+radius >= height
         if clipped:
-            # A short edge arc makes an unconstrained ellipse unstable.
-            # Fit the observed pixels to a circle, still validating multiple
-            # separated concentric edges below. Never accept the seed itself.
+            # 短弧的自由椭圆不稳定，改为用实测像素拟合圆；仍验证多个分离同心边缘，不能直接接受种子。
+
+
             points = contour[:,0,:].astype(float)
             design = np.column_stack((2*points, np.ones(len(points))))
             fit = np.linalg.lstsq(design, np.sum(points*points,axis=1),rcond=-1.0)[0]
@@ -243,9 +224,9 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
         y = (-points[:, 0] * math.sin(theta) + points[:, 1] * math.cos(theta)) / (eh / 2)
         sectors = (np.floor((np.arctan2(y, x) + np.pi) * 16 / (2 * np.pi)).astype(int) % 16)
         residual = float(np.sqrt(np.mean((np.hypot(x, y) - 1) ** 2)) * fitted_radius)
-        # Frame-edge clipping is distinct from occlusion inside the image.
-        # Accept a shorter observed arc only there; concentric radii, shared
-        # centre, seed proximity and fit residual remain mandatory.
+        # 边界裁切与图内遮挡分开处理；仅裁切允许更短圆弧，仍须验证半径、共圆心、种子距离和残差。
+
+
         clipped = u-radius < 0 or u+radius >= width or v-radius < 0 or v+radius >= height
         required_sectors = 6 if clipped else 10
         if len(np.unique(sectors)) < required_sectors or residual > max(1.5, radius * 0.012):
@@ -258,23 +239,23 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
     fits = np.asarray(fits)
     tolerance = max(2, radius * 0.025)
     clusters = [np.hypot(fits[:, 0] - x, fits[:, 1] - y) <= tolerance for x, y in fits[:, :2]]
-    # Canny produces two contours even around a single material top. Require
-    # separated concentric radii, not just two contours of the same outline.
+    # 单物块的Canny也会产生双轮廓；要求不同同心半径，而不是同一边界的两个轮廓。
+
     clusters = [mask for mask in clusters if np.count_nonzero(mask) >= 2
                 and np.ptp(fits[mask, 3]) >= max(4, radius * 0.12)]
     if not clusters:
         return circle, False
     chosen = max(clusters, key=lambda mask: (float(fits[mask, 3].max()),
                                            float(fits[mask, 2].sum())))
-    # Inner outlines may belong to a raised block. Use the exposed outer
-    # edges for the actual centre, after validating the concentric family.
+    # 内边缘可能来自高处物块；同心组验证后用露出的地面外边缘求圆心。
+
     outer = chosen & (fits[:, 3] >= fits[chosen, 3].max() * 0.85)
     center = np.average(fits[outer, :2], axis=0, weights=fits[outer, 2])
     return (float(center[0]), float(center[1]), radius), True
 
 
 def load_station_target(path=None):
-    """Use the same saved 640x480 target as the raw-material calibration page."""
+    """使用原料标定页面保存的同一640×480目标点。"""
     location = Path(path or Path(__file__).with_name('raw_calibration_settings.json'))
     if not location.exists():
         return DEFAULT_TARGET
@@ -286,7 +267,7 @@ def load_station_target(path=None):
 
 
 def fine_station_roi(shape, target=DEFAULT_TARGET):
-    """Native output rectangle with the shared target at the fine packet origin."""
+    """原图裁剪矩形，使共用目标落在精定位协议原点。"""
     if shape[:2] != (2464, 3264):
         raise ValueError('station sensor size')
     resized_width = round(3264 * 480 / 2464)
@@ -301,15 +282,15 @@ def fine_station_roi(shape, target=DEFAULT_TARGET):
 
 
 def fine_station_crop(frame, target=DEFAULT_TARGET):
-    """Place the shared working-view target at the MCU's fine packet origin."""
+    """将共用工作目标放到主控精定位报文原点。"""
     left, top, width, height = fine_station_roi(frame.shape, target)
     return frame[top:top+height, left:left+width]
 
 
 def coarse_packet_center(center, target=DEFAULT_TARGET):
-    """Encode an actual circle centre for the unchanged STM32 coarse origin."""
-    # Older Jetson NumPy returns numpy.float64 from round(np.float64).
-    # Explicit integer conversion keeps each protocol field exactly 4 digits.
+    """将实测圆心编码到原主控粗定位原点。"""
+    # 旧NumPy的round可能返回浮点，显式转整数以保证协议坐标字段为4位。
+
     u = int(round(float(center[0]) + LEGACY_COARSE_TARGET[0] - target[0]))
     v = int(round(float(center[1]) + LEGACY_COARSE_TARGET[1] - target[1]))
     if not (0 <= u <= 9999 and 0 <= v <= 9999):
@@ -318,9 +299,7 @@ def coarse_packet_center(center, target=DEFAULT_TARGET):
 
 
 def clipped_ring_search(circles):
-    """Bring an out-of-frame third centre into view; never declare alignment.
-    No test that the visible pair lies to one side of the image midline.
-    """
+    """用两个实测圆把出框第三圆带回画面，不判定对齐；不要求两圆同在画面左侧或右侧。"""
     if len(circles)!=2:
         return None
     left,right=sorted(circles,key=lambda row:row[0])
@@ -345,7 +324,7 @@ def clipped_ring_search(circles):
 
 
 def _station_triples(circles, target):
-    """Rank measured triples using the existing spacing and parallel checks."""
+    """按现有间距与平行检查给实测三圆组合排序。"""
     triples=[]
     for left,middle,right in combinations(sorted(circles,key=lambda row:row[0]),3):
         first=math.hypot(middle[0]-left[0],middle[1]-left[1])
@@ -370,12 +349,7 @@ def _station_triples(circles, target):
 
 
 def _station_seed_order(circles, target):
-    """Search the likely ring row first; every seed still needs real edge fits.
-
-    Digits and text can produce many Hough seeds. Group nearby outlines,
-    propose a three-ring row, then retain original outline order within each
-    group. If that proposal fails verification, the remaining search stays.
-    """
+    """优先搜索可能的圆环连线，各种子仍需原边缘拟合；文字数字种子先分组，候选连线失败后仍搜索其余种子。"""
     groups=[]
     for index,circle in enumerate(circles):
         group=next((g for g in groups if math.hypot(circle[0]-g[0][0],circle[1]-g[0][1])<20),None)
@@ -390,11 +364,7 @@ def _station_seed_order(circles, target):
 
 
 def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None, diagnostics=None, native_refine=True, local_only=False, prefilter=True, seed_rows=None, retry_lighting=True):
-    """Locate in a small view, then fit edges at the capture's native resolution.
-
-    Fine packets remain in the 1920x1080 crop coordinates. Coarse packets
-    remain in the shared 640x480 view, even when refined on 3264x2464 pixels.
-    """
+    """小图搜索后用采集原像素拟合；精坐标保留1920×1080裁剪体系，粗坐标保持640×480体系。"""
     shape = frame.shape[:2]
     if diagnostics is not None:
         diagnostics['ground_rings']=0
@@ -420,8 +390,8 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gray = cv2.GaussianBlur(gray, (9, 9), 2)
     if not retry_lighting:
-        # Retry only after missing actual ground-ring evidence. Normalize slow
-        # glare/shading, then retain all concentric-edge and triple checks.
+        # 缺少真实地面环证据时才重试光照归一化；同心边缘和三圆验证保持不变。
+
         gray=_normalize_ring_lighting(gray,60)
     def lighting_fallback():
         if not retry_lighting or fine:
@@ -431,8 +401,8 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
                                    retry_lighting=False)
     def detect(image, offset=(0, 0)):
         candidates = []
-        # Search large outer rings separately: a strong material top must not
-        # suppress the ground ring through Hough's minimum-centre distance.
+        # 大地面外环单独搜索，避免强物块顶面通过最小圆心距离抑制外环。
+
         for minimum, maximum in ((45, 80), (28, 68)):
             found = cv2.HoughCircles(image, cv2.HOUGH_GRADIENT, dp=1.4,
                                      minDist=100, param1=90, param2=34 if retry_lighting else 28,
@@ -442,14 +412,14 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
                                   for x, y, r in found[0][:16])
         return candidates
     circles = list(seed_rows) if seed_rows is not None else []
-    # Short clipped arcs are sensitive to seed changes. Re-search those frames;
-    # track only a fully in-frame, already validated triple.
+    # 短裁切圆弧对种子敏感，应重新全搜；只跟踪完整入框且已验证的三圆。
+
     coarse_tracking = (not fine and previous is not None and len(previous)==3 and
                        all(r<x<640-r and r<y<480-r for x,y,r in previous))
     if fine and previous is not None:
         x, y = (previous[0]+0.5)/sx-0.5, (previous[1]+0.5)/sy-0.5
-        # dp=1.4: align ROI origins to its seven-pixel lattice. This keeps
-        # the Hough grid consistent with a full-frame search.
+        # dp=1.4时选区起点对齐7像素网格，与全幅圆检测网格一致。
+
         left, top = max(0, (int(x)-110)//7*7), max(0, (int(y)-110)//7*7)
         right, bottom = min(gray.shape[1], int(x)+111), min(gray.shape[0], int(y)+111)
         if right > left and bottom > top:
@@ -460,8 +430,8 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
         circles = detect(gray)
     if (prefilter and native_refine and not fine and shape==(2464,3264)
             and len(circles)>6 and not coarse_tracking):
-        # Only noisy searches need this screening pass. Reuse the Hough seeds
-        # instead of searching twice; clean triples retain their fast path.
+        # 只有噪声搜索增加筛选；复用已有种子，清晰三圆不重复检测。
+
         guide=find_station_center(frame,target=target,native_refine=False,seed_rows=circles)
         if (guide is not None and guide.get('kind','center')=='center' and
                 all(r<x<640-r and r<y<480-r for x,y,r in guide['circles'])):
@@ -469,7 +439,7 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
                 diagnostics=diagnostics,native_refine=True,prefilter=False)
     if fine:
         anchor = ((previous[0]+.5)/sx-.5,(previous[1]+.5)/sy-.5) if previous is not None else target
-        # Reject distant candidates before any native edge fitting.
+        # 原分辨率拟合前先拒绝距离过远的候选。
         circles=[row for row in circles if abs(row[0]-target[0])<=104 and abs(row[1]-target[1])<=104]
         circles.sort(key=lambda row:(row[0]-anchor[0])**2+(row[1]-anchor[1])**2)
     if not circles:
@@ -480,16 +450,16 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
     refined_count = 0
     refined = []
     for x, y, r in circles:
-        # Do not fit the same accepted concentric family twice after the two
-        # Hough radius passes. Rejected seeds still allow another outline.
+        # 两次半径搜索不能重复拟合同一已接受同心组；失败种子仍允许尝试其他边缘。
+
         if any(math.hypot(x-row[0],y-row[1])<20 for row in refined):
             continue
         if (not fine and len(refined)==2 and
                 clipped_ring_search(refined) is not None):
-            # Two verified ground rings already define the row. Only when
-            # their neighbour is outside the frame, skip distant text/claw
-            # seeds. Keep a generous band for seed error and clipped arcs;
-            # an along-row seed still needs the full physical edge checks.
+            # 两个实测地面圆已定义连线；邻圆出框时跳过远处文字和夹爪种子，沿线候选仍须通过实际边缘验证。
+
+
+
             a,b=refined
             dx,dy=b[0]-a[0],b[1]-a[1]
             spacing=math.hypot(dx,dy)
@@ -499,14 +469,14 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
                     diagnostics['two_ring_skipped']=diagnostics.get('two_ring_skipped',0)+1
                 continue
         native = ((x-pad+0.5)*sx-0.5, (y+0.5)*sy-0.5, r*(sx+sy)/2)
-        # Direction can be validated on the corrected small view. Fine
-        # positioning refines only the selected middle on native pixels below.
+        # 校正小图验证连线；精定位只在原始像素上细化选中的中间圆。
+
         fitted, accepted = refine_ring_center(frame if native_refine else view,
                                               native if native_refine else (x,y,r))
         if not accepted:
             continue
-        # The two searches can find the same concentric family. Keep its
-        # outer-radius candidate without manufacturing a three-ring line.
+        # 两轮搜索可能命中同一个同心组；保留外半径候选，不能凑出虚假的三圆。
+
         point = (((fitted[0]+0.5)/sx-0.5+pad, (fitted[1]+0.5)/sy-0.5, r)
                  if native_refine else (fitted[0],fitted[1],r))
         duplicate = next((i for i, row in enumerate(refined)
@@ -520,19 +490,19 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
         if (guide is not None and len(refined)==3 and
                 all(any(math.hypot(row[0]-seed[0],row[1]-seed[1])<20 for row in refined)
                     for seed in guide) and _station_triples(refined,target)):
-            # All three proposed ground rings were measured in this frame.
-            # No need to fit digits, text or another outline of the same ring.
+            # 三圆已在当前帧实测确认，不再拟合数字、文字或同环其他边缘。
+
             break
         if fine and abs(point[0]-target[0])<=100 and abs(point[1]-target[1])<=100:
-            break  # Nearest validated native ring; no unrelated ROI fits.
+            break  # 只拟合最近的已验证原图圆，不拟合无关选区。
     if coarse_tracking and len(refined)!=3:
-        # Tracking is confined to this request and verified on current pixels.
-        # A moved/missing circle falls back to a full search immediately.
+        # 跟踪限定在本次请求并用当前像素验证，圆移走或消失立即恢复全幅搜索。
+
         return find_station_center(frame,fine=False,target=target,diagnostics=diagnostics,
                                    native_refine=native_refine,prefilter=False)
-    # Two measured rings may provide a seed for the clipped third ring.
-    # The seed is only a search location: actual concentric arc pixels must
-    # pass the native fit before a third centre enters the line calculation.
+    # 两个实测圆可给出第三个裁切圆的搜索位置，但实际同心圆弧拟合通过后才加入连线。
+
+
     if not fine and len(refined)==2:
         first,second=sorted(refined,key=lambda row:row[0])
         spacing=math.hypot(second[0]-first[0],second[1]-first[1])
@@ -574,8 +544,8 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
         _, selected, angle = min(triples, key=lambda row: row[0])
         circles = list(selected)
         center = selected[1]
-    # Full sensor coarse detections are converted back into working coordinates;
-    # fine detections are encoded in native crop pixels without a resize fit.
+    # 全幅粗定位换回工作坐标，精定位直接编码原图裁剪坐标，不缩放后拟合。
+
     scale = 3.0 if fine else 1.0
     result = dict(u=(center[0]+0.5)*scale-0.5, v=(center[1]+0.5)*scale-0.5, r=center[2]*scale,
                   refined_candidates=refined_count,
@@ -586,7 +556,7 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
 
 
 def station_coarse_packet(center, target=DEFAULT_TARGET):
-    """Nine legacy position digits plus a signed, tenth-degree ring-line angle."""
+    """原9位定位数据后追加带符号的一位小数连线角。"""
     if center.get('kind') == 'search':
         distance = float(center['search_mm'])
         if not math.isfinite(distance) or abs(distance) > 999.9:
@@ -595,7 +565,7 @@ def station_coarse_packet(center, target=DEFAULT_TARGET):
         if axis not in ('x','y'):
             raise ValueError('station search axis')
         code = 'V' if axis=='y' else 'S'
-        # Type 3 is seeking, never an aligned middle-ring position.
+        # 类型3表示寻找圆环，不能视为中间圆已对齐。
         return f"000000003{code}{'+' if distance >= 0 else '-'}{int(round(abs(distance)*10)):04d}"
     u, v = coarse_packet_center((center['u'], center['v']), target)
     angle = float(center['line_angle_deg'])
@@ -608,7 +578,7 @@ def station_coarse_packet(center, target=DEFAULT_TARGET):
 
 
 def station_fine_packet(center):
-    """Native fine centre and its same-frame three-ring angle in 15 bytes."""
+    """15字节精定位数据，含原图圆心及同帧三圆角度。"""
     u,v=int(round(float(center['u']))),int(round(float(center['v'])))
     angle=float(center['line_angle_deg'])
     if not (0<=u<=9999 and 0<=v<=9999 and math.isfinite(angle)):
@@ -620,11 +590,7 @@ def station_fine_packet(center):
 
 def station_joint_center(full_frame,fine_frame,target=DEFAULT_TARGET,
                          previous=None,line_previous=None,diagnostics=None):
-    """Same-capture direction on a small view, native fit of its middle only.
-
-    Every outside ring still passes concentric-edge and shadow validation on
-    current pixels. History is only a search seed, never a cached observation.
-    """
+    """同帧小图确认方向，原图只精拟合中间圆；每个外环仍须验证当前像素，历史数据仅为种子。"""
     line_diagnostics={}
     line=find_station_center(full_frame,fine=False,target=target,
                              previous=line_previous,diagnostics=line_diagnostics,
@@ -642,20 +608,20 @@ def station_joint_center(full_frame,fine_frame,target=DEFAULT_TARGET,
         u=LEGACY_FINE_TARGET[0]+(line['u']-target[0])*sx
         v=LEGACY_FINE_TARGET[1]+(line['v']-target[1])*sy
     else:
-        # Retain the legacy non-CSI crop mapping.
+        # 非CSI图像保留原有裁剪映射。
         sx,sy=fine_frame.shape[1]/640,fine_frame.shape[0]/480
         u,v=line['u']*sx,line['v']*sy
     if diagnostics is not None: diagnostics['native_seed']=[float(u),float(v)]
     if not (0<=u<fine_frame.shape[1] and 0<=v<fine_frame.shape[0]):
         if diagnostics is not None: diagnostics['rejected_at']='outside_crop'
         return None
-    # Retain the existing fine-stage acquisition window (100 small-view
-    # pixels = 300 native crop pixels). Never act on a distant corner ring.
+    # 保持精定位原采集窗口，不允许远处角落圆成为动作目标。
+
     if abs(u-LEGACY_FINE_TARGET[0])>300 or abs(v-LEGACY_FINE_TARGET[1])>300:
         if diagnostics is not None: diagnostics['rejected_at']='outside_fine_window'
         return None
-    # Resolve the circle locally rather than treating a reduced-image centre
-    # as a native fitting seed. Laminate/glare can bias that centre by pixels.
+    # 在局部重新确认圆，不把低分辨率圆心直接当原图种子；纹理和反光可能引入像素偏差。
+
     center=find_station_center(fine_frame,fine=True,previous=(u,v),local_only=True)
     if center is None:
         if diagnostics is not None: diagnostics['rejected_at']='native_middle_fit'

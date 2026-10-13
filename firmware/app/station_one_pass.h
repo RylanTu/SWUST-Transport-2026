@@ -3,9 +3,7 @@
 
 #include <math.h>
 
-/* The first translation is deliberately conservative. The previous rough
- * run showed about 1.7 mm of observed movement per commanded millimetre.
- * The fine step learns a fresh gain from the coarse before/after images. */
+/* 首次粗移使用保守增益；精移根据本轮粗移前后图像估计实际位移倍率。 */
 #define STATION_INITIAL_MOTION_GAIN 1.7f
 
 static float station_one_pass_limit(float value, float maximum)
@@ -22,10 +20,7 @@ static float station_one_pass_command(float error_mm, float gain,
     return station_one_pass_limit(error_mm / gain, limit_mm);
 }
 
-/* Small probes cannot distinguish motion from cross-view fitting noise.
- * Retain the prior below 10 mm. Larger plausible observations update only
- * halfway toward the measured gain, avoiding a single noisy frame doubling
- * the next command. Implausible larger probes still trigger a full retry. */
+/* 小于10mm的试探不更新增益；较大且合理的读数只向实测倍率更新一半，异常读数触发重试。 */
 static float station_one_pass_gain(float before_mm, float after_mm,
                                    float command_mm)
 {

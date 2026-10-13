@@ -1,4 +1,4 @@
-"""STM32 fixed response frames and incremental ASCII command input."""
+"""主控固定帧回复与逐字节ASCII命令解析。"""
 
 MSG_TASK = ord('Q')
 MSG_POSITION = ord('P')
@@ -22,7 +22,7 @@ class VisionSerial:
         print('发送:', packet, flush=True)
 
     def receive(self):
-        # Partial maintenance lines and adjacent one-byte commands are retained.
+        # 保留未收完整的维护行及相邻单字节命令。
         if self.port.in_waiting:
             self.pending += self.port.read(self.port.in_waiting).decode('ascii', errors='ignore')
         self.pending = self.pending.lstrip('\r\n ')

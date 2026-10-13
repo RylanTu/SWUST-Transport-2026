@@ -1,4 +1,4 @@
-"""Serialized V7 placement commands, cancellation and actual pose readback."""
+"""串行执行V7放置命令，支持取消后续动作与读取实际姿态。"""
 import copy
 import math
 import re
@@ -37,8 +37,8 @@ def yaw_commands(current,target,precise):
             if end!=now: result.append(('r',end-now))
             return result
         whole=int(round(target))
-        # R is checked against the PWM-derived angle, which can differ slightly
-        # from the requested integer. Leave one degree of margin per step.
+        # 旋转查询以PWM实际角度为准，可能与整数目标略有差异，每步保留1°余量。
+
         while abs(whole*10-now)>40:
             next_angle=(min(whole,math.floor(now/10+4)) if whole*10>now else
                         max(whole,math.ceil(now/10-4)))

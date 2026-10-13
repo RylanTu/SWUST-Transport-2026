@@ -38,8 +38,7 @@ uint8_t PID_car_move_curve_with_work(float first_x, float first_y,
                                      float radius_mm, float angle, float speed,
                                      void (*work)(void));
 
-/* slow_corner is a reduced-speed vertex; zero disables the corner override.
- * Adjacent lines decelerate/accelerate continuously around that corner. */
+/* slow_corner指定减速顶点，0关闭；相邻直线提前减速、过弯后连续提速。 */
 uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned count,
                                    float radius,float angle,float speed,unsigned slow_corner,
                                    void (*work)(void),void (*arrival)(void));

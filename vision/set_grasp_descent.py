@@ -1,8 +1,4 @@
-"""Set the requested raw-material grasp descent without changing measured samples.
-
-Run after backing up the Jetson calibration JSON files.  The firmware header
-must be rebuilt and flashed separately for automatic grasping to use this value.
-"""
+"""设置原料夹取下降量而不改变实测样本；先备份JSON，自动流程仍需同步固件参数并重新编译烧录。"""
 import argparse
 import json
 import os

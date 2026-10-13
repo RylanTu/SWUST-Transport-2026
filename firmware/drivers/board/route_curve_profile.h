@@ -5,9 +5,7 @@
 
 #define ROUTE_CURVE_HALF_PI 1.57079632679f
 
-/* Distances are physical mm. The two unit vectors are perpendicular road
- * directions. s advances along a tangent-line / quarter-circle / tangent-line
- * route, with no velocity discontinuity at the two joins. */
+/* 距离单位mm；路线由直线、四分之一圆弧、直线组成，两处连接切线连续。 */
 static float route_curve_length(float first_mm, float second_mm, float radius_mm)
 {
     return first_mm + second_mm - 2.0f * radius_mm +
@@ -38,8 +36,7 @@ static void route_curve_tangent(float s, float first_mm, float second_mm,
     }
 }
 
-/* Integral of a symmetric linear speed ramp. The effective moving duration
- * is total_ms-ramp_ms, which preserves the timed-distance calibration. */
+/* 对称线性缓启停的位移积分；有效匀速时间为总时间减加速段时间，保持原距离换算。 */
 static void route_curve_position(float s,float first,float second,float radius,
                                   float ax,float ay,float bx,float by,float *x,float *y)
 {
@@ -86,7 +83,7 @@ static float route_curve_speed_scale(float elapsed_ms, float total_ms,
     return scale;
 }
 
-/* Integral for separate startup and endpoint braking durations. */
+/* 分别计算启动和终点制动区间的积分。 */
 static float route_stop_progress_ms(float elapsed,float total,float up,float down)
 {
     float effective=total-(up+down)/2;

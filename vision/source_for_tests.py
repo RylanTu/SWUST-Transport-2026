@@ -1,4 +1,4 @@
-"""Read actual C units and extract complete functions for simulation harnesses."""
+"""从实际C模块提取完整函数，供仿真测试使用。"""
 import re
 
 def read_main(path):

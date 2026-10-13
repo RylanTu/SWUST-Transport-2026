@@ -13,7 +13,7 @@ static int turn_settle_update_limit(TurnSettle *s,uint32_t sequence,uint32_t now
 {
     float delta,rate;
     uint32_t dt;
-    if(sequence==s->sequence) return 0; /* Cached IMU data cannot prove rest. */
+    if(sequence==s->sequence) return 0; /* 缓存IMU角度不能证明车辆已静止。 */
     s->sequence=sequence;
     dt=now-s->last_ms;
     delta=angle-s->last_angle;

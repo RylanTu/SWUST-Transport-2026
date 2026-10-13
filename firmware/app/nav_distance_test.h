@@ -12,8 +12,7 @@ typedef struct {
 } NavDistanceTestRecord;
 static volatile NavDistanceTestRecord nav_distance_test_records[4];
 
-/* Use the existing screen start handshake; route choices do not move the test.
- * Each segment gets a new token, so an old frozen-start packet cannot launch it. */
+/* 共用屏幕发车握手，每段产生新令牌，避免旧的冻结发车报文重复启动。 */
 static void distance_test_reply(const HMI_RoutePacket *p,uint16_t nonce,unsigned state)
 {
     hmi_number("ackseq",p->sequence);
@@ -42,7 +41,7 @@ static void distance_test_screen_start(const char *stage,const char *yaw_text,co
         hmi_command(command);
     }
     hmi_command("tsw b29,1");
-    /* Request the screen's current selection, without competition route planning. */
+    /* 读取屏幕当前选择，不启动比赛路线规划。 */
     hmi_command("click b0,1");
     for(;;) {
         if(HMI_TakeRoutePacket(&packet)) {
@@ -140,7 +139,7 @@ static void nav_distance_test_run(void)
         record.requested_lateral_mm=lateral[index]*NAV_DISTANCE_TEST_DISTANCE_MM;
         record.yaw_start_deg=yaw;
         record.encoder_valid=distance_test_wheels(before);
-        /* Use the competition control mode, ramps and distance gains unchanged. */
+        /* 沿用比赛的运动控制、缓启停和距离换算。 */
         PID_car_move_distance(record.requested_forward_mm,record.requested_lateral_mm,
                               yaw,NAV_DISTANCE_TEST_SPEED);
         record.motion_error=PID_motion_error();
@@ -170,7 +169,7 @@ static void nav_distance_test_run(void)
         hmi_set_text("t2",encoder_text);
         if(record.motion_error)
             safe_stop(&match_stats,record.motion_error==MOTION_IMU_STALE ? "TEST IMU STALE":"TEST POS TIMEOUT");
-        /* Keep the result visible until the next screen start. */
+        /* 结果保留在屏幕上，直到下一次发车。 */
     }
     safe_stop(&match_stats,"DISTANCE TEST DONE");
 }

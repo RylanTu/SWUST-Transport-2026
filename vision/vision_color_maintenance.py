@@ -1,4 +1,4 @@
-"""Parked screen HSV sampling protocol. The web uses the same saved thresholds."""
+"""停车屏幕HSV采样协议，与网页共用保存的阈值。"""
 import os
 import re
 import time
@@ -7,7 +7,7 @@ import numpy as np
 from recognition import COLOR_CALIBRATION, RecognitionError, open_camera, crop_roi, make_frame
 
 def capture_calibration_points(cameras, group):
-    """Sample the central color patch; screen displays results rather than video."""
+    """采样中心色块，屏幕只显示结果，不显示视频。"""
     cameras.close_positioning()
     source = os.getenv('SWUST_COLOR_CAMERA_'+group.upper(), '/dev/video0')
     capture = open_camera(int(source) if source.isdigit() else source, group=group, draft=True)
@@ -61,7 +61,7 @@ def capture_calibration_points(cameras, group):
         capture.release()
 
 def calibration_reply(sequence, event, group, code, quality=0, coverage=0, recognized='0'):
-    # M payload: seqHEX4 event group color qualityDEC3 coverageDEC3 result/error.
+    # M报文依次为4位十六进制序号、事件、组、颜色、3位质量、3位覆盖和结果或错误。
     return make_frame('M', '{:04X}{}{}{}{:03d}{:03d}{}'.format(
         sequence, event, group, code, quality, coverage, recognized))
 

@@ -1,4 +1,4 @@
-#include "stm32f4xx.h"                  // Device header
+#include "stm32f4xx.h"                  // 设备寄存器头文件。
 #include "yyb_move.h"
 #include "math.h"
 #include "servo.h"
@@ -25,7 +25,7 @@ static volatile uint32_t pwm_elapsed_ms = 0;
 
 Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
 Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
-/* Software state matches the power-on PWM pose. */
+/* 软件记录与上电PWM姿态一致。 */
 Servo_t wukuaipingtai = {0, 0, 0, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
 
 void PWM_Init(void)
@@ -46,9 +46,9 @@ void PWM_Init(void)
 	GPIO_Init(GPIOA, &GPIO_InitStructure);							// 初始化GPIOA
 	
 	// 配置GPIO复用功能为TIM2
-	GPIO_PinAFConfig(GPIOA, GPIO_PinSource1, GPIO_AF_TIM2);  // PA1 -> TIM2_CH2
-	GPIO_PinAFConfig(GPIOA, GPIO_PinSource2, GPIO_AF_TIM2);  // PA2 -> TIM2_CH3
-	GPIO_PinAFConfig(GPIOA, GPIO_PinSource3, GPIO_AF_TIM2);  // PA3 -> TIM2_CH4
+	GPIO_PinAFConfig(GPIOA, GPIO_PinSource1, GPIO_AF_TIM2);  // PA1对应TIM2通道2。
+	GPIO_PinAFConfig(GPIOA, GPIO_PinSource2, GPIO_AF_TIM2);  // PA2对应TIM2通道3。
+	GPIO_PinAFConfig(GPIOA, GPIO_PinSource3, GPIO_AF_TIM2);  // PA3对应TIM2通道4。
 
 	/* 配置时钟源 */
 	TIM_InternalClockConfig(TIM2);		// 选择TIM2为内部时钟
@@ -163,8 +163,8 @@ void set_yuantai_Angle(float target, float time){
 	servo->time = time;
     servo->moving_flag = 1;
 	// 等待运动完成，注意这里改为等待moving_flag为0
-//    while(servo->moving_flag != 0){}
-//    delay_ms1(50);
+
+
 }
 
 //2.7度为初始位置
@@ -175,7 +175,7 @@ uint32_t pwm_millis(void)
     return pwm_elapsed_ms;
 }
 
-/* Fine-resolution receive clock; keep legacy motion timers unchanged. */
+/* 高精度接收时钟不改变原动作定时器周期。 */
 uint32_t pwm_sample_millis(void)
 {
     uint32_t mask=__get_PRIMASK(),ms,count;
@@ -214,7 +214,7 @@ void set_zhuashou_Angle(float target, float time){
     servo->moving_flag = 1;
     // 等待运动完成，注意这里改为等待moving_flag为0
     while(servo->moving_flag != 0){}
-    /* The interpolation has completed; no extra fixed dwell. */
+    /* 舵机插值已结束，不增加固定等待。 */
 }
 
 void set_zhuashou_he(void)
@@ -231,9 +231,9 @@ void set_zhuashou_kai(void)
 //20.0f+113.0f度放置物块二
 //20.0f+113.0f+117.0f度放置物块三
 void set_wukuaipingtai_Angle(float target, float time){
-    tray_yaw_gate.slot=0; /* Explicit/manual indexing cancels stale deferred work. */
+    tray_yaw_gate.slot=0; /* 显式或手动转盘动作取消过期的延后定位请求。 */
     Servo_t *servo = &wukuaipingtai;
-    /* Repeated commands keep position; retarget from the current PWM angle. */
+    /* 重复目标保持当前位置；新目标从当前PWM角度继续插值。 */
     if ((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||
         (!servo->moving_flag && fabsf(target-servo->current_angle)<0.1f)) return;
     servo->start_angle = servo->current_angle;
@@ -242,8 +242,8 @@ void set_wukuaipingtai_Angle(float target, float time){
 	servo->time = time;
     servo->moving_flag = 1;
     // 等待运动完成，注意这里改为等待moving_flag为0
-//    while(servo->moving_flag != 0){}
-//    delay_ms1(50);
+
+
 }
 
 void set_wukuaipingtai_weizhi(int pos)
@@ -268,7 +268,7 @@ void TIM2_IRQHandler(void) {
     if (TIM_GetITStatus(TIM2, TIM_IT_Update) != RESET) {
         // 分别更新三个伺服的插值
         uint32_t mask=__get_PRIMASK();
-        /* Publish overflow and clear its flag atomically for the IMU clock. */
+        /* 原子发布计数溢出并清标志，供IMU时钟使用。 */
         __disable_irq();
         pwm_elapsed_ms += 20U;
         TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
@@ -309,7 +309,7 @@ static double yuantai_move_time(float command_angle)
         return yuantai.time > yuantai.t ? yuantai.time - yuantai.t : 0.0;
     if (difference < 0.1f) return 0.0;
     time=servo_profile_duration(difference,ARM_SERVO_RATE_DEG_S,100.0f);
-    /* A new target starts from the current PWM angle, without a dead pause. */
+    /* 新目标从当前PWM角度开始，无额外停顿。 */
     yuantai.start_angle = yuantai.current_angle;
     yuantai.t = 0;
     set_yuantai_Angle(command_angle, (float)time);
@@ -335,8 +335,7 @@ static int arm_begin_pose(float push,uint16_t ps,uint8_t pa,float lift,
     pa=230; la=240;
     if(ls<2000) ls=2000;
     if(ls>3200) ls=3200;
-    /* A repeated pending target must retain its remaining time. A changed
-     * target cannot overwrite an unfinished relative stepper command. */
+    /* 重复未完成目标保留剩余时间；改变目标不能覆盖未完成的相对步进指令。 */
     if(!axis_motion_same(&push_motion,push) ||
        fabsf(arm_push_command_position()-push)>0.01f) {
         arm_wait_push();

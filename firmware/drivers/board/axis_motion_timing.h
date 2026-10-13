@@ -13,7 +13,7 @@ static int axis_motion_same(const AxisMotionTiming *axis,float target)
 static void axis_motion_record(AxisMotionTiming *axis,float target,
                                 uint32_t now,float duration)
 {
-    /* Round up to the 20 ms scheduler tick; never shorten motor timing. */
+    /* 向上取整到20ms调度周期，不能缩短电机等待时间。 */
     uint32_t ticks=(uint32_t)ceilf(duration/20.0f);
     axis->target=target; axis->deadline=now+ticks*20U; axis->valid=1;
 }

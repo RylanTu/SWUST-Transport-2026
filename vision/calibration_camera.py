@@ -1,4 +1,4 @@
-"""Camera preview and persistent material HSV thresholds."""
+"""摄像头预览及持久化物块HSV阈值。"""
 import copy
 import json
 import math
@@ -13,7 +13,7 @@ from material_circle_fast import material_color_mask
 from calibration_motion import uart_users
 
 def material_candidates(frame, config=None):
-    """Show the same complete top caps that formal raw-area grasp can select."""
+    """显示正式原料抓取可接受的完整顶面候选。"""
     rows=[row for row in material_top_circles(frame,None,hough_param2=15)
           if row['color']!='2' or abs(row['r']-36)<=36*.2]
     rows.extend(row for row in material_top_circles(frame,None,allow_black=True,
@@ -35,7 +35,7 @@ def material_candidates(frame, config=None):
 
 class CameraPanel:
     def color_threshold(self, data):
-        """Read or persist material HSV bands used by the live recognizer."""
+        """读取或保存实时识别使用的物块HSV范围。"""
         code=str(data.get('color',''))
         if code not in '123456' or len(code)!=1:
             raise ValueError('请选择有效颜色')
@@ -60,7 +60,7 @@ class CameraPanel:
         return dict(ok=True,color=code,bands=copy.deepcopy(bands))
 
     def threshold_preview(self, code, bands=None):
-        """Render a saved or proposed production mask on the corrected frozen frame."""
+        """在校正后的冻结图上显示当前或建议阈值掩膜。"""
         if str(code) not in '123456' or len(str(code))!=1:
             raise ValueError('颜色无效')
         if bands is not None:
@@ -148,8 +148,8 @@ class CameraPanel:
                 else:
                     frame=self.workflow.correct(raw)
                     target_u,target_v=s['center_u'],s['center_v']
-                    # Show the same colour-specific candidates as the frozen
-                    # frame; the old fixed 36 px preview radius hid larger tops.
+                    # 预览与冻结图使用同一颜色候选；固定36像素半径会漏掉较大顶面。
+
                     try:
                         material_rows=material_candidates(frame,self.workflow.snapshot().get('height_grasp'))
                         recognition_error=None

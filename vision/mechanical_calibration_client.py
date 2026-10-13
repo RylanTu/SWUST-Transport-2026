@@ -1,9 +1,4 @@
-"""Send explicit calibration commands to the dedicated STM32 test firmware.
-
-Stop swust-vision before opening its serial port. The startup Q handshake
-must identify a supported calibration version before any requested action.
-X/Y are the FIRST/SECOND PID translation arguments, not assumed body axes.
-"""
+"""向独立主控标定固件发送显式命令；先停正式视觉并确认握手版本。X/Y表示PID第一、第二平移参数，不默认等同车身坐标轴。"""
 import argparse
 import time
 import serial
@@ -58,7 +53,7 @@ def main():
         status=request(port,0,'Q',0)
         if args.operation=='H' and status!='RAW GRAB V4':
             raise RuntimeError('PWM readback requires RAW GRAB V4 firmware')
-        # V4 retains all V3 motion/recovery commands; H is read-only.
+        # V4保留V3全部动作和恢复指令；H为只读查询。
         if status=='RAW GRAB V4':status='RAW GRAB V3'
         if status not in ('CAL READY','CAL PUSH V2','CAL PUSH V3','CAL PUSH V4','RAW GRAB V1','RAW GRAB V2','RAW GRAB V3'):
             raise RuntimeError('STM32 did not identify as calibration firmware: '+status)

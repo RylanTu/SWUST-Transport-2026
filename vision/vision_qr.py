@@ -1,4 +1,4 @@
-"""Concurrent QR capture and decoding; accepts one valid task without stopping."""
+"""扫码采集与解码并行，首个有效任务即确认，无需停车。"""
 import os
 import time
 import threading
@@ -11,7 +11,7 @@ from recognition import (RecognitionError, open_camera, crop_roi, task_valid,
                          read_moving_task_qr, archive_result)
 
 def task_scan_frame(frame):
-    """Keep up to 48 decode-sized frames (~75 MB), rather than 48 full-HD frames."""
+    """最多缓存48张解码尺寸图，约75MB，而非48张全高清图。"""
     height, width = frame.shape[:2]
     scale = min(1.0, 960.0 / width, 540.0 / height)
     if scale < 1.0:
@@ -20,7 +20,7 @@ def task_scan_frame(frame):
     return frame
 
 class MovingTaskScanner:
-    """Accept the first valid task frame while the car is moving."""
+    """车辆运动期间接受首个有效任务码。"""
     def __init__(self):
         self.lock = threading.Lock()
         self.ready = threading.Condition()
@@ -84,8 +84,8 @@ class MovingTaskScanner:
                 raw_frame = frame
                 frame = task_scan_frame(crop_roi(frame, roi))
                 recorder.submit(raw_frame, frame)
-                # Continue decoding the captured window after the board leaves
-                # view. Only the first valid task is needed, not 48 agreements.
+                # 任务板离开画面后仍解码已采窗口；只需一个有效任务码，不要求48帧一致。
+
                 with self.ready:
                     self.captured += 1
                     if len(self.frames) == self.frames.maxlen:
@@ -114,7 +114,7 @@ class MovingTaskScanner:
                     if not self.frames:
                         return
                     frame = self.frames.popleft()
-                # _capture has already cropped and resized the stored frame.
+                # 采集线程已完成裁剪和缩小，解码无需重复处理。
                 found = read_moving_task_qr(frame)
                 with self.ready:
                     self.decoded += 1

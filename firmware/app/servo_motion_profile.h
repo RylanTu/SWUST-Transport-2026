@@ -1,6 +1,6 @@
 #ifndef SERVO_MOTION_PROFILE_H
 #define SERVO_MOTION_PROFILE_H
-/* Command rates, not measured shaft speeds. PWM period remains 20 ms. */
+/* 单位是指令角速度，不是轴实测速度；PWM周期保持20ms。 */
 extern const float ARM_SERVO_RATE_DEG_S;
 extern const float TRAY_SERVO_RATE_DEG_S;
 extern const float SERVO_RAMP_FRACTION;
@@ -10,7 +10,7 @@ static float servo_profile_duration(float delta,float rate,float minimum)
     float ms=1000.0f*delta/(rate*(1.0f-SERVO_RAMP_FRACTION));
     return ms<minimum ? minimum:ms;
 }
-/* Continuous velocity with short acceleration/deceleration regions. */
+/* 中段匀速，两端使用短加速和减速区间。 */
 static float servo_profile_position(float t)
 {
     const float r=SERVO_RAMP_FRACTION;

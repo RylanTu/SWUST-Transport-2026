@@ -177,7 +177,7 @@ class HeightGraspTests(unittest.TestCase):
 
     def test_firmware_matches_python(self):
         root=Path(__file__).resolve().parents[1]
-        src=(root/'firmware/app/raw_height_grasp.h').read_text()
+        src=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
         src=src[:src.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
         src=src.replace('#include "arm_motion_boundary.h"\n','')
         c=calibrate(fixture())
@@ -196,7 +196,7 @@ class HeightGraspTests(unittest.TestCase):
         firmware_header=root/'firmware/app/raw_height_grasp.h'
         if not firmware_header.exists():
             firmware_header=Path(__file__).with_name('raw_height_grasp.h')
-        source=firmware_header.read_text()
+        source=firmware_header.read_text(encoding='utf-8')
         source=source[:source.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
         source=source.replace('#include "arm_motion_boundary.h"\n','')
         config=calibrate(dict(fixture(),sampled_pixel_hull=[[300,180],[340,180],[340,220],[300,220]],full_frame_fit=True))

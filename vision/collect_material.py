@@ -1,4 +1,4 @@
-"""Capture labeled material views without moving the robot or opening serial."""
+"""采集带标签的物块图像，不移动车辆也不开串口。"""
 import argparse
 import time
 import uuid
@@ -36,7 +36,7 @@ def main():
                 raise RuntimeError('Frame read failed')
             roi = crop_roi(frame, args.roi)
             if time.monotonic() < next_capture:
-                continue  # Keep draining frames rather than collecting buffered old views.
+                continue  # 持续读取最新帧，避免堆积旧画面。
             ok, encoded = cv2.imencode('.png', roi)
             if not ok:
                 raise RuntimeError('PNG encoding failed')

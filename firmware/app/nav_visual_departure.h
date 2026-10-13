@@ -7,9 +7,7 @@ typedef struct {
     float x, y;
 } NavVisualOffset;
 
-/* At road yaw zero, chassis forward is world -Y and lateral is world +X.
- * Rotate the station's observed chassis displacement into world axes. The
- * next graph leg can start from the visually corrected position directly. */
+/* 道路0°时车头沿世界−Y、横向沿世界+X；将工位底盘位移旋转到世界坐标。 */
 static NavVisualOffset nav_visual_offset_world(float forward_mm,
                                                float lateral_mm,
                                                float heading_deg)

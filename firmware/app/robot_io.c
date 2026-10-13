@@ -29,9 +29,9 @@ void robot_init_2026(void)
 void hmi_set_text(const char *component, const char *text)
 {
 	char command[128];
-	/* text may point to tjcstr; keep the output buffer independent. */
+	/* 文本可能来自公共缓冲区，发送缓冲区必须独立，避免覆盖。 */
     const char *page="page0";
-    /* Text fields are global-scoped in the native three-page HMI. */
+    /* 三页屏幕的文本控件按全局作用域访问。 */
     if(!strcmp(component,"t35") || !strcmp(component,"t40") ||
        !strcmp(component,"t41") || !strcmp(component,"t42")) page="page2";
     else if(!strcmp(component,"t31") || !strcmp(component,"t32") ||
@@ -57,13 +57,13 @@ void hmi_show_task(const TaskPlan *plan)
 	hmi_set_text("t35", plan->raw_code);
 	for (i = 0; i < 4; ++i)
 	{
-		/* Four large three-digit groups on the new 4.8-inch task page. */
+		/* 4.8寸任务页面的四组三位大字任务码。 */
 		memcpy(group, plan->raw_code + i * 4, 3);
 		group[3] = '\0';
 		snprintf(tjcstr, sizeof(tjcstr), "t%u", (unsigned int)(31 + i));
 		hmi_set_text(tjcstr, group);
 	}
-	hmi_command("page 1"); /* Keep all four large code groups on screen during the run. */
+	hmi_command("page 1"); /* 运行中保持四组任务码持续显示。 */
 }
 
 void hmi_show_stats(const MatchStats *stats, const char *stage)
@@ -119,15 +119,14 @@ void hmi_show_vision_point(const char *tag)
 uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t timeout_ms)
 {
 	uint32_t waited = 0;
-	/* Recognition retries keep waiting, including raw colours j..o while the
-	 * material rotates into view. Station alignment/health checks stay bounded. */
+	/* 原料颜色请求持续重试，等待物块转入视野；工位对齐和健康检查仍有时间上限。 */
 	uint8_t keep_waiting = (command == '1' || command == 'K' || command == 'B' ||
 		command == 'G' || command == 'D' || command == 'T' || command == 'C' || command == 'O' ||
 		command == '2' || command == 'a' || command == '3' || command == '4' ||
 		command == '5' || command == '6' || command == 'b' || command == 'c' ||
 		(command >= 'j' && command <= 'o'));
 	if (command == '1' && qr_request_inflight)
-        qr_request_inflight = 0; /* Preserve the reply from QR-to-raw travel. */
+        qr_request_inflight = 0; /* 保留扫码到原料区路途中已收到的任务报文。 */
     else if (command == station_prefetched_command)
 		station_prefetched_command = 0;
 	else

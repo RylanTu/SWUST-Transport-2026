@@ -1,8 +1,4 @@
-"""Train a small material CNN on separate capture sessions and export ONNX.
-
-Run on a development PC with torch, torchvision and onnx. No pretrained model
-or material data is downloaded. Training alone does not certify field accuracy.
-"""
+"""在开发电脑用独立采集批次训练小型物料网络并导出ONNX；不下载模型或数据，训练完成不代表实地精度已验证。"""
 import argparse
 import hashlib
 import json
@@ -94,7 +90,7 @@ def main():
               'rgb': True, 'scale': 1/255, 'mean': [0, 0, 0], 'std': [1, 1, 1],
               'output': 'logits', 'threshold': 0.85, 'margin': 0.2}
     (args.output/'config.json').write_text(json.dumps(config, indent=2), encoding='utf-8')
-    # Verify export through the same OpenCV inference engine deployed to Jetson.
+    # 通过Jetson部署时同一OpenCV推理引擎验证模型导出。
     import cv2
     net = cv2.dnn.readNetFromONNX(str(args.output/'material.onnx'))
     sample, _ = test[0]

@@ -28,12 +28,11 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
     uint16_t waited = 0;
     int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
-    /* Keep the selected final destination until release. In colour-first
-     * mode the third pickup can belong to any of the three tray slots. */
+    /* 松爪前保持最终目标槽位；颜色优先模式下最后一个物块可能属于任意转盘槽位。 */
     move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
     arm_retract_begin(push,lifted,yaw,
                             placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-    /* Release onto the vehicle before any navigation can start. */
+    /* 物块松开放到车上后才允许底盘开始导航。 */
     while (!yuantai_motion_done() && waited < 1500)
     { delay_ms1(20); waited += 20; }
     if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
@@ -46,8 +45,7 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
     tray_clearance_pending = 1;
 }
 
-/* The block is already on the tray. Finish only empty-gripper motions
- * after the chassis motor timer starts, keeping slot 3 until lifted clear. */
+/* 物块已在车上，底盘启动后只完成空夹爪收回；抬离前保持当前槽位。 */
 void finish_empty_tray_clearance(void)
 {
     if (!tray_clearance_pending) return;
@@ -60,8 +58,7 @@ void finish_empty_tray_clearance(void)
     tray_clearance_pending = 0;
 }
 
-/* Batch collection and processing/storage action chains.
- * Planner scratch is private to this module. */
+/* 批次抓取、粗加工及暂存动作链；临时状态由本模块保存。 */
 
 static uint8_t raw_complete_last_tray(uint8_t batch,uint8_t slot,MatchStats *stats,
                                    float push,float lift,float yaw)
@@ -79,7 +76,7 @@ static uint8_t raw_complete_last_tray(uint8_t batch,uint8_t slot,MatchStats *sta
 static uint8_t raw_position_failed(void)
 {
 	uint8_t i;
-	/* Green also uses code 4; only the zero-coordinate packet means failure. */
+	/* 绿色颜色编号也为4；只有零坐标的4号报文表示失败。 */
 	if (Serial_RxPacket[8] != '4') return 0;
 	for (i = 0; i < 8; i ++)
 	{
@@ -105,19 +102,18 @@ static void wait_tray_index(void)
         waited += 10;
     }
     if (!wukuaipingtai_motion_done()) safe_stop(&match_stats, "TRAY INDEX TIMEOUT");
-    /* Tray interpolation has completed; no extra fixed dwell. */
+    /* 转盘插值已完成，不再增加固定等待。 */
 }
 
 static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stage,
                                 float next_yaw, uint8_t next_platform)
 {
-	/* The preceding operation must leave the arm raised and retracted. */
-	/* After the previous slot was raised and retracted, turn straight to the
-	 * tray pickup angle instead of visiting home yaw in between. */
+	/* 上一动作必须使机械臂抬起并收回。 */
+	/* 上一槽位已抬起并收回后，直接转到车上取料角，跳过中间回原位动作。 */
 	set_wukuaipingtai_weizhi(platform);
 	move_all(ARM_RETRACT_PUSH_MM, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
 	         placement_tray.yaw_command_deg, 13);
-	wait_tray_index(); /* No slide extension until the tray has stopped. */
+	wait_tray_index(); /* 转盘未停稳时禁止伸出滑台。 */
 	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
 	         placement_tray.yaw_command_deg, 13);
 	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, TRAY_PICKUP_LIFT_MM, ARM_LIFT_SPEED_RPM, 200,
@@ -139,8 +135,7 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 	uint8_t i;
 	hmi_show_stats(stats, (batch == 0) ? "ROUGH B1" : "ROUGH B2");
 	if (align_station('7', '8') == 0) return 0;
-	/* Normal navigation already completed the folded-arm turn while docking.
-	 * In node calibration mode navigation does not pre-turn the arm. */
+	/* 正常导航到站时已完成收臂并预转；旧节点标定模式不做机械臂预转。 */
 #if NAV_POINT_CALIBRATION_MODE
 	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
 	         YAW_PROCESS_CENTER_ANGLE_DEG, 13);
@@ -148,7 +143,7 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 	rough_first_pickup_slot=station_slot_order[0];
 	rough_pickup_prepared_slot=0;
     rough_pickup_transition_pending=0;
-	/* Slot poses still require physical confirmation before automatic use. */
+	/* 自动运行前，槽位姿态必须已实测确认。 */
 	if (!placement_stage_ready(PLACE_STAGE_ROUGH))
 	{ hmi_show_vision_state("ROUGH POSE UNSET"); return 0; }
 	for (i = 0; i < 3; i ++)
@@ -178,7 +173,7 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 		stats->grasp_ok ++;
 		hmi_show_stats(stats, 0);
 	}
-    /* All three blocks are released onto the vehicle before departure. */
+    /* 三块物料都放到车上后才离站。 */
     nav_depart_after_last_piece();
 	return 1;
 }
@@ -202,7 +197,7 @@ uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 		stats->temp_flat_ok ++;
 		hmi_show_stats(stats, 0);
 	}
-	/* The last placement ended at the safe retracted pose. */
+	/* 最后一次放置已结束于安全收回姿态。 */
 	nav_depart_after_last_piece();
 	return 1;
 }
@@ -215,7 +210,7 @@ uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats)
 	{ hmi_show_vision_state("STACK POSE UNSET"); return 0; }
 	hmi_show_stats(stats, "TEMP STACK");
 	if (align_station('9', '0') == 0) return 0;
-	/* Each second-batch tray colour stacks over the first batch's same colour. */
+	/* 第二批每种颜色堆放在第一批同色物块上。 */
 	for(i=0;i<3;++i)
 		ground_slots[i]=plan->temp_slot_by_color[plan->color_order[1][i]];
 	for (i = 0; i < 3; i ++)
@@ -252,11 +247,11 @@ void safe_stop(const MatchStats *stats, const char *reason)
 
 void grip_close_and_wait(void)
 {
-	/* Claw zero degrees maps directly to PWM=500. */
+	/* 夹爪0°直接对应PWM计数500，不加角度偏置。 */
 	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, GRIP_CLOSE_TIME_MS);
 }
 
-/* Register diagnostics only: never change the PWM or GPIO configuration. */
+/* 仅查询寄存器，不修改PWM或GPIO设置。 */
 const char *grip_pwm_readback(int selector)
 {
 	static char result[14];
@@ -322,16 +317,13 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 	if (!poses || slot < 1 || slot > 3 || !placement_stage_ready(stage))
 		safe_stop(&match_stats, "PLACE POSE UNSET");
 	pose = &poses[slot - 1];
-	/* Rise 8 mm from the tray pickup pose before yaw; the rest of
-     * the lift may overlap arm rotation. Completion is timed. */
+	/* 从车上取料后先上抬8mm再旋转，其余升降可并行；到位依靠时间估算。 */
 	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_PICKUP_TURN_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
 	         placement_tray.yaw_command_deg,13);
-	/* The lifted block still overlaps the next tray block until the arm has
-     * swung outward. TIM2 starts indexing only at physical yaw >=120 deg. */
+	/* 机械臂向外转到实际120°后，TIM2才启动转盘，避免已抓物块撞上下一物块。 */
 	if (next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,
                                       TRAY_INDEX_ARM_CLEAR_YAW_DEG);
-    /* Stay at the tray's 1 mm slide position: do not visit the 10 mm
-     * ground-retraction waypoint with a block held over the tray. */
+    /* 保持车上滑台1mm取料位，不在夹着物块时先到10mm地面收回路点。 */
     if (TRAY_PICKUP_TURN_LIFT_MM > ARM_YAW_START_LIFT_MM)
         move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,ARM_YAW_START_LIFT_MM,
                  ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
@@ -344,8 +336,7 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 		arm_approach_pose(placement_tray.push_mm,pose->push_mm,pose->lift_mm,
 		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	set_zhuashou_kai();
-	/* The last rough placement goes straight to its first ground pickup.
-     * All earlier placements and storage releases retain the normal fold. */
+	/* 粗加工最后放置直接过渡到第一次地面取回；其他放置和暂存松爪仍正常收臂。 */
     if(stage==PLACE_STAGE_ROUGH && rough_pickup_transition_pending) {
         rough_pickup_transition_pending=0;
         if(rough_first_pickup_slot>=1 && rough_first_pickup_slot<=3 &&
@@ -354,7 +345,7 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
             return;
         }
     }
-	/* Release interpolation is complete; retract immediately. */
+	/* 松爪插值完成后立即收回。 */
     if (stage == PLACE_STAGE_TEMP_STACK)
         arm_stack_retract_pose(pose->push_mm,pose->yaw_command_deg,next_yaw,
                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
@@ -370,8 +361,7 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
 	if (task < 1 || task > 3 || !placement_stage_ready(PLACE_STAGE_ROUGH))
 		safe_stop(&match_stats, "PICK POSE UNSET");
 	pose = &placement_rough_pickup[task - 1];
-	/* The final rough release may have already positioned the empty claw
-     * above this first pickup. Lower directly without replaying lift zero. */
+	/* 最后一次粗加工放置可能已把空爪移到首个取回位上方，直接下降，不重复回最高位。 */
     if(rough_pickup_prepared_slot==task) {
         rough_pickup_prepared_slot=0;
         move_all(pose->push_mm,ARM_PUSH_SPEED_RPM,200,pose->lift_mm,
@@ -399,9 +389,8 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
 	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
 	         placement_tray.yaw_command_deg,13);
 	set_zhuashou_kai();
-	/* Release interpolation is complete; retract immediately. */
-	/* Empty gripper: clear the tray to the yaw gate, then turn to the next
-	 * ground pickup while the remaining lift returns to zero. */
+	/* 松爪插值完成后立即收回。 */
+	/* 空爪抬离转盘并达到旋转门槛后，转向下一地面取料位；其余升降同时回0。 */
 	arm_retract_pose_to_yaw(placement_tray.push_mm,TRAY_DROPOFF_LIFT_MM,
 	                        placement_tray.yaw_command_deg,next_yaw,
 	                        ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);

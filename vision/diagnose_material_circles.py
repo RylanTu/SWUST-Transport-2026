@@ -1,4 +1,4 @@
-"""Print detector evidence for one calibration-web frame without moving hardware."""
+"""离线输出一张网页保存图的检测证据，不操作硬件。"""
 import argparse
 from urllib.request import urlopen
 

@@ -86,7 +86,7 @@ typedef struct {
     uint8_t zone, valid, cursor;
 } NavMission;
 
-/* Shared match state; module scratch remains private. */
+/* 比赛公共状态跨模块共享，临时状态由各模块私有保存。 */
 extern RouteConfig route_config;
 extern TaskPlan task_plan;
 extern MatchStats match_stats;
@@ -104,7 +104,7 @@ extern uint8_t station_heading_corrections;
 extern uint8_t station_prefetched_corrections;
 extern NavMission nav_mission;
 
-/* Cross-module application calls. Driver calls keep their existing headers. */
+/* 跨模块业务接口；驱动接口在原驱动头中声明。 */
 void robot_run(void);
 void start_projection_prepare(void);
 void start_projection_restore(void);
