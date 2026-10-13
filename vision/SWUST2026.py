@@ -132,7 +132,8 @@ class VisionService:
                 self.locate_material(command)
             elif command in ('7', '8', '9', '0'):
                 fine = command in ('8', '0')
-                run_station_center(self.cameras, self.serial.send, 'fine' if fine else 'coarse')
+                run_station_center(self.cameras, self.serial.send, 'fine' if fine else 'coarse',
+                                   archive=command in ('9', '0'))
                 if (fine and self.cameras.ring_capture is not None and
                         self.cameras.ring_capture is not self.cameras.material_capture):
                     self.cameras.ring_capture.release()

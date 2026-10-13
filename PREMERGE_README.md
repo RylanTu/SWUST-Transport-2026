@@ -6,7 +6,7 @@
 
 ## 参数在哪里改
 
-- `firmware/app/robot_build_config.h`：功能标志位。默认屏幕/实体按钮发车，位置模式、曲线、比例测试和先见颜色先抓启用。
+- `firmware/app/robot_build_config.h`：功能标志位。仅屏幕/实体按钮发车，已删除视觉 ready 自动发车路径。位置模式、曲线、比例测试和先见颜色先抓启用。
 - `firmware/app/robot_parameters.c`：速度、PID、补偿、抓放高度/角度、地面与机械映射、启动姿态、舵机和放置调试数值。配置头只声明共享数值和换算公式，不再每个模块复制一份姿态表。
 - `firmware/drivers/motor/car_xy_scale.h`：横向 11.230、纵向 10.674 脉冲/mm。比例测试启用时直接使用，不再叠加轴倍率。
 - 地图静态初始化和控制周期仍是编译期常量，保留在 navigation_config.h；地图数据在 robot_navigation.c 使用。
@@ -23,11 +23,17 @@
 
 视觉服务使用已有模块化入口：SWUST2026.py 调度，vision_targets.py 处理定位，vision_protocol.py 解析串口。新增 &HH 待取颜色掩码，保留 j～o 单色请求。raw_color_first.py 内的 RAW_CENTER_FALLBACK_ENABLED=1、RAW_CENTER_FALLBACK_SECONDS=20.0 控制超时画面中心抓取；此结果不代表颜色已验证，仍检查坐标可达。
 
+## 与当前主工程的行为同步
+
+比赛动作链和实测参数沿用主工程。启动不重复查询视觉，直接使用路线确认阶段已确认的在线状态。保留模块拆分、放置/阈值网页和屏幕 IMU 标定；位移平移固定启用。
+
+三圆识别同步主工程：同帧确认三圆并精拟合中间圆、阴影边缘过滤、以圆心稳定性确认而不再以视觉连线角度抖动阻塞、失败图片后台保存；暂存请求保存定位证据。移动扫码仍为960×540 ZBar，限量保存扫码窗口图片。JSON标定数据仍保留。
+
 ## 编译与验证
 
 正式：`tools/build_firmware.ps1` → `firmware/build/SmartTransport.hex`。
 放置标定：`tools/build_placement_calibration.ps1` → `firmware/build/PlacementCalibration.hex`；脚本最后恢复并编译正式版。放置标定上电不执行投影展开，不自动发车。
 
-本轮正式/放置均0错误；68项编译警告主要为既有驱动声明和文件末尾、未使用变量/静态辅助函数。101项视觉/网页/协议/黑色样本及部署检查回归通过，机械臂边界和四轮脉冲换算通过，比例/左右开关的三组组合通过直达及绕行方向验证。
+完整回归记录见 firmware/build/logic-sync-vision-tests.log。固件构建仍有既有驱动声明、未使用变量等警告；实车点位和动作效果需要烧录后验证。
 
 未烧录 STM32，未连接或重启 Jetson，未验证实车点位。标志位完整表见 docs/PREMERGE_FLAGS.md。

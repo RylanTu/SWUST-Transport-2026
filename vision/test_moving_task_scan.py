@@ -21,7 +21,7 @@ def scanner_scope():
                  task_valid=lambda value: value == '156+123+516+231',
                  crop_roi=lambda frame, roi: frame,
                  task_scan_frame=lambda frame: frame,
-                 archive_result=Mock())
+                 archive_result=Mock(), QRFrameRecorder=Mock())
     exec(compile(ast.Module(body=[node], type_ignores=[]), '<scanner>', 'exec'), scope)
     return scope
 

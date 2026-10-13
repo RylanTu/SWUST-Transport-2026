@@ -10,9 +10,15 @@ from material_circle_fast import target_circles, undistort_maps
 from height_grasp import (GraspDistanceError, solve as solve_height_grasp, target_height_mm as resolve_height_grasp,
                          pixel_at_reference_height, compensated_pose, pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target, fine_station_crop,
-                         coarse_packet_center, station_coarse_packet, station_undistort, save_station_failure)
+                         coarse_packet_center, station_coarse_packet, station_undistort, save_station_failure,
+                         station_joint_center, station_fine_packet, fine_station_roi)
 from material_center_calibration import (center_bias, select_top_candidate, candidate_region_is_full)
 from vision_protocol import MSG_POSITION, MSG_ERROR
+from station_failure_writer import StationFailureWriter
+from station_trace import StationTrace, StationTraceWriter
+
+_station_failure_writer = None
+_station_trace_writer = None
 
 def read_raw_frame(capture):
     if capture is None or not capture.isOpened():
@@ -228,9 +234,12 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
     if calibration is None:
         calibration=load_height_vision_config()
     try:
+        if fine and frame.shape[:2] == (2464, 3264):
+            roi = fine_station_roi(frame.shape, target)
+            return station_undistort(frame, calibration['camera_matrix'], calibration['distortion'], roi=roi)
         frame=station_undistort(frame,calibration['camera_matrix'],calibration['distortion'])
     except (KeyError, ValueError, TypeError, cv2.error) as exc:
-        raise RecognitionError('STATION CALIBRATION') from exc
+        raise RecognitionError('STATION TARGET' if fine and frame.shape[:2] == (2464, 3264) else 'STATION CALIBRATION') from exc
     if frame.shape[:2] == (2464, 3264):
         if fine:
             try:
@@ -242,7 +251,7 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
         raise RecognitionError('STATION SIZE')
     return frame if fine else working_frame(frame,(640,480))
 
-def run_station_center(cameras, send, precision="coarse"):
+def run_station_center(cameras, send, precision="coarse", archive=False):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
@@ -273,27 +282,52 @@ def run_station_center(cameras, send, precision="coarse"):
     last_frame = None
     frames_read = 0
     frames_detected = 0
+    capture_seconds=view_seconds=detect_seconds=0.0
     blank_frames = 0
     no_ground_rings = False
     coarse_previous = None
+    trace = None
+    if archive:
+        global _station_trace_writer
+        if _station_trace_writer is None:
+            _station_trace_writer = StationTraceWriter(os.getenv('SWUST_STACK_TRACE_ARCHIVE',
+                str(Path(__file__).resolve().parent / 'stack_alignment_captures')))
+        trace = StationTrace(_station_trace_writer, precision, target)
 
     while time.time() - started < 8.0:
+        tick=time.monotonic()
         ok, frame = capture.read()
+        capture_seconds+=time.monotonic()-tick
         if not ok:
             time.sleep(0.03)
             continue
+        raw_frame = frame
+        tick=time.monotonic()
         try:
-            frame=station_view(frame,fine,target,calibration)
+            full_view=station_view(frame,False,target,calibration) if fine else None
+            # Correct the full capture once; the fine ROI is a view of those
+            # same native pixels, avoiding a second lens remap.
+            frame=(fine_station_crop(full_view,target) if fine and full_view.shape[:2]==(2464,3264)
+                   else station_view(frame,fine,target,calibration))
         except RecognitionError as exc:
             print('STATION view error:', exc)
             send(str(exc), MSG_ERROR)
             return False
+        view_seconds+=time.monotonic()-tick
         last_frame = frame
         frames_read += 1
         diagnostics={}
-        result = find_station_center(frame, fine=fine, target=target,
-                                     previous=(center_samples[-1] if fine and center_samples else coarse_previous),
-                                     diagnostics=diagnostics)
+        tick=time.monotonic()
+        if fine:
+            result=station_joint_center(full_view,frame,target,
+                        previous=(center_samples[-1] if center_samples else None),
+                        line_previous=coarse_previous,diagnostics=diagnostics)
+        else:
+            result=find_station_center(frame,fine=False,target=target,
+                                       previous=coarse_previous,diagnostics=diagnostics)
+        detect_seconds+=time.monotonic()-tick
+        if trace is not None:
+            trace.observe(raw_frame, full_view if fine else frame, frame, result, diagnostics)
         blank_frames = blank_frames+1 if diagnostics.get('ground_rings')==0 else 0
         if not fine and blank_frames>=3:
             no_ground_rings=True
@@ -303,8 +337,7 @@ def run_station_center(cameras, send, precision="coarse"):
             center_samples = []
             line_samples = []
             continue
-        if not fine:
-            coarse_previous = result.get('circles')
+        coarse_previous = result.get('line_circles') if fine else result.get('circles')
         frames_detected += 1
         kind = result.get('kind', 'center')
         identity=(kind,result.get('search_axis','x'))
@@ -315,17 +348,16 @@ def run_station_center(cameras, send, precision="coarse"):
 
         # Several concentric edges can move the Hough centre by a few pixels.
         # Confirm the same physical ring across frames and use its median.
+        # XY confirmation remains; visual line angle does not gate IMU alignment.
         if center_samples and (
-                np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)
-                or (not fine and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
+                np.linalg.norm(np.array(center) - np.array(center_samples[-1])) > (12 if fine else 4)):
             center_samples = []
             line_samples = []
             search_samples = []
         center_samples.append(center)
         center_samples = center_samples[-stable_required:]
-        if not fine:
-            line_samples.append(float(result['line_angle_deg']))
-            line_samples = line_samples[-stable_required:]
+        line_samples.append(float(result['line_angle_deg']))
+        line_samples = line_samples[-stable_required:]
         if kind == 'search':
             search_samples.append(float(result['search_mm']))
             search_samples = search_samples[-stable_required:]
@@ -338,9 +370,11 @@ def run_station_center(cameras, send, precision="coarse"):
                                                        search_mm=float(np.median(search_samples))))
                     print('STATION two-ring search packet=%s' % packet)
                     send(packet, MSG_POSITION)
+                    if trace is not None: trace.finish('search', packet)
                     return True
                 packet_center = tuple(int(round(value)) for value in center) if fine else coarse_packet_center(center, target)
-                packet = (f"{packet_center[0]:04}{packet_center[1]:04}2" if fine else
+                packet = (station_fine_packet(dict(u=center[0],v=center[1],
+                                                 line_angle_deg=float(np.median(line_samples)))) if fine else
                           station_coarse_packet({'u': center[0], 'v': center[1],
                                                  'line_angle_deg': float(np.median(line_samples))}, target))
             except ValueError:
@@ -348,20 +382,24 @@ def run_station_center(cameras, send, precision="coarse"):
                 return False
             print('STATION %s middle ring U=%.2f V=%.2f target=%.1f,%.1f packet=%s' %
                   (precision, center[0], center[1], target[0], target[1], packet))
+            print('STATION_TIMING precision=%s total_ms=%.0f frames=%d detected=%d capture_ms=%.0f correction_ms=%.0f detect_ms=%.0f' %
+                  (precision,(time.time()-started)*1000,frames_read,frames_detected,
+                   capture_seconds*1000,view_seconds*1000,detect_seconds*1000),flush=True)
             send(packet, MSG_POSITION)
+            if trace is not None: trace.finish('accepted', packet)
             return True
 
     print('STATION %s middle ring unavailable' % precision)
     send("000000004N" if no_ground_rings else "000000004", MSG_POSITION)
-    # Reply first; disk IO must not delay the controller's retry/fallback.
-    try:
-        saved = save_station_failure(last_frame, dict(
-            precision=precision, target=list(target), frames_read=frames_read,
-            frames_detected=frames_detected, stable_frames=len(center_samples),
-            reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
-            captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
-                str(Path(__file__).resolve().parent / 'station_failure_captures')))
-        print('STATION failure image:', saved)
-    except (OSError, ValueError, cv2.error) as exc:
-        print('STATION failure archive error:', exc)
+    if trace is not None: trace.finish('unavailable')
+    # Archive independently: replying first alone still blocked the next request.
+    global _station_failure_writer
+    if _station_failure_writer is None:
+        _station_failure_writer = StationFailureWriter(save_station_failure)
+    _station_failure_writer.submit(last_frame, dict(
+        precision=precision, target=list(target), frames_read=frames_read,
+        frames_detected=frames_detected, stable_frames=len(center_samples),
+        reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
+        captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
+            str(Path(__file__).resolve().parent / 'station_failure_captures')))
     return False

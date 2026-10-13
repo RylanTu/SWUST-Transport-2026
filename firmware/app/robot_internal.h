@@ -123,7 +123,6 @@ void hmi_command(const char *command);
 void hmi_number(const char *name,uint32_t value);
 uint8_t screen_imu_handle(const HMI_RoutePacket *packet);
 uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start);
-uint8_t wait_vision_and_start_zone2(RouteConfig *config);
 void nav_set_heading_reference(float heading_deg);
 uint8_t nav_prepare_mission(uint8_t zone,uint32_t mask,uint16_t sequence);
 void raw_request_first(uint8_t batch);

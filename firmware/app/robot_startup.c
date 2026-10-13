@@ -369,39 +369,6 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
     return 1;
 }
 
-#if AUTO_START_ZONE2_WHEN_VISION_READY
-uint8_t wait_vision_and_start_zone2(RouteConfig *config)
-{
-    car_move(0,0,0);
-    hmi_show_stats(&match_stats,"WAIT VISION");
-    /* Keep the chassis parked until the running vision service answers h.
-     * A missing or late Jetson must never turn into an automatic launch. */
-    while (1) {
-        HMI_RoutePacket packet;
-        if (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
-        if (!screen_imu_hold) {
-            uint8_t ready = vision_query(3000U);
-            /* A screen request may arrive during the vision query. Drain it
-             * before deciding to launch, so calibration wins over ready. */
-            while (HMI_TakeRoutePacket(&packet)) screen_imu_handle(&packet);
-            if (ready && !screen_imu_hold) break;
-        }
-        delay_ms1(200);
-    }
-    if (!nav_prepare_mission(2,0,0)) return 0;
-    if(!start_heading_prepare()) {
-        hmi_show_stats(&match_stats,start_heading_failure);
-        return 0;
-    }
-    config->start_zone=2;
-    config->obstacle_mask=0;
-    config->locked=1;
-    HMI_LockRouteConfig();
-    hmi_show_route_config(config);
-    hmi_show_stats(&match_stats,"STARTING");
-    return 1;
-}
-#endif
 
 
 void start_projection_prepare(void)

@@ -23,7 +23,6 @@ uint8_t station_prefetched_corrections = 0;
 void robot_run(void)
 {
     robot_init_2026();
-    start_projection_prepare();
     memset(&task_plan, 0, sizeof(task_plan));
     memset(&match_stats, 0, sizeof(match_stats));
 
@@ -37,23 +36,12 @@ void robot_run(void)
     placement_calibration_run();
 #endif
 
-    if (
-#if AUTO_START_ZONE2_WHEN_VISION_READY
-        wait_vision_and_start_zone2(&route_config)
-#else
-        wait_route_config(&route_config, 1)
-#endif
-        == 0)
+    start_projection_prepare();
+    if (wait_route_config(&route_config, 1) == 0)
     {
         safe_stop(&match_stats, "CONFIG ERR");
     }
-    if (
-#if AUTO_START_ZONE2_WHEN_VISION_READY
-        !vision_online
-#else
-        !vision_query(3000U)
-#endif
-        )
+    if (!vision_online)
     {
         safe_stop(&match_stats, "VISION OFFLINE");
     }

@@ -53,6 +53,8 @@ class ServiceTests(unittest.TestCase):
                 self.app.handle_command(command)
         self.assertEqual([call.args[2] for call in locate.call_args_list],
                          ['coarse', 'fine', 'coarse', 'fine'])
+        self.assertEqual([call.kwargs['archive'] for call in locate.call_args_list],
+                         [False, False, True, True])
 
     def test_warmup_does_not_measure_a_position(self):
         with patch.object(service, 'run_height_grasp_target') as locate:

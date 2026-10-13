@@ -15,7 +15,7 @@ $files = @(
     'placement_calibration.html',
     'placement_calibration_ui.js',
     'placement_alignment.py',
-    'station_ring.py',
+    'station_ring.py','station_failure_writer.py','station_trace.py','qr_diagnostics.py',
     'material_center_calibration.py',
     'height_grasp.py',
     'recognition.py',

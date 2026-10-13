@@ -19,7 +19,7 @@ void robot_init_2026(void)
 	imu_init();
 	PIDInit();
 	Key_EXTI_Init();
-	Serial_ClearRxPacket();
+	hmi_set_text("t0", "  ");
 	dianji_move_flag = 1;
 	TIM_SetCompare1(TIM3, 0);
 	HMI_UnlockRouteConfig();

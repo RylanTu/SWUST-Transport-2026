@@ -6,6 +6,7 @@ from collections import deque
 from pathlib import Path
 import cv2
 from qr_capture import configure_qr_exposure
+from qr_diagnostics import QRFrameRecorder
 from recognition import (RecognitionError, open_camera, crop_roi, task_valid,
                          read_moving_task_qr, archive_result)
 
@@ -59,6 +60,7 @@ class MovingTaskScanner:
         return True
 
     def _capture(self, capture):
+        recorder = QRFrameRecorder()
         try:
             roi_text = os.getenv('SWUST_RECOGNITION_ROI', '')
             roi = tuple(int(v) for v in roi_text.split(',')) if roi_text else None
@@ -79,7 +81,9 @@ class MovingTaskScanner:
                     if self.stop.is_set():
                         break
                     raise RecognitionError('FRAME ERROR')
+                raw_frame = frame
                 frame = task_scan_frame(crop_roi(frame, roi))
+                recorder.submit(raw_frame, frame)
                 # Continue decoding the captured window after the board leaves
                 # view. Only the first valid task is needed, not 48 agreements.
                 with self.ready:
@@ -93,6 +97,7 @@ class MovingTaskScanner:
                 self.error = str(exc) if isinstance(exc, RecognitionError) else 'QR CAMERA'
             print('QR capture error:', exc, flush=True)
         finally:
+            recorder.close()
             if capture is not None:
                 capture.release()
             with self.ready:
