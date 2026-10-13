@@ -268,7 +268,7 @@ extern const float NAV_FIRST_RAW_LATERAL_EXTRA_MM;
 extern const float NAV_TEMP_TO_RAW_SHORTEN_MM;
 /* 暂存→原料的右补偿，方向按发车点2看向原料区定义，合入道路X坐标。 */
 extern const float NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM;
-/* 原料→粗加工：仅缩短最后纵向接近段30mm。 */
+/* 原料→粗加工：缩短最后纵向接近段，设为0关闭补偿。 */
 extern const float NAV_RAW_TO_ROUGH_SHORTEN_MM;
 #endif
 
@@ -516,7 +516,7 @@ const float NAV_STATION_LINE_I_ACTIVE_DEG = 3.0f;
 const float NAV_START1_FIRST_RAW_LATERAL_EXTRA_MM = (-80.0f);
 const float NAV_FIRST_RAW_LATERAL_EXTRA_MM = (-90.0f);
 const float NAV_TEMP_TO_RAW_LATERAL_EXTRA_MM = 90.0f;
-const float NAV_RAW_TO_ROUGH_SHORTEN_MM = 30.0f;
+const float NAV_RAW_TO_ROUGH_SHORTEN_MM = 0.0f;
 
 const float NAV_RAW_APPROACH_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f);
 const float NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(30.0f);
