@@ -363,7 +363,49 @@ def _station_seed_order(circles, target):
     return [circles[index] for index in first]+[row for index,row in enumerate(circles) if index not in indices],guide
 
 
-def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None, diagnostics=None, native_refine=True, local_only=False, prefilter=True, seed_rows=None, retry_lighting=True):
+def _threshold_ring_candidates(gray):
+    """自适应黑白阈值找种子；数字、阴影和遮挡仍由原图同心边缘验证。"""
+    gray=cv2.GaussianBlur(gray,(3,3),0)
+    mask=cv2.adaptiveThreshold(gray,255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                               cv2.THRESH_BINARY_INV,41,9)
+    candidates=[]
+    for contour in cv2.findContours(mask,cv2.RETR_LIST,cv2.CHAIN_APPROX_NONE)[-2]:
+        if len(contour)<40 or cv2.contourArea(contour)<700:
+            continue
+        (x,y),(w,h),angle=cv2.fitEllipse(contour)
+        if min(w,h)<=0 or min(w,h)/max(w,h)<.65:
+            continue
+        radius=math.sqrt(w*h)/2
+        if not 28<=radius<=85:
+            continue
+        points=contour[:,0,:].astype(float)-(x,y)
+        theta=math.radians(angle)
+        u=(points[:,0]*math.cos(theta)+points[:,1]*math.sin(theta))/(w/2)
+        v=(-points[:,0]*math.sin(theta)+points[:,1]*math.cos(theta))/(h/2)
+        residual=float(np.sqrt(np.mean((np.hypot(u,v)-1)**2))*radius)
+        if residual<=3:
+            candidates.append((float(x),float(y),radius))
+    selected=[]
+    for row in sorted(candidates,key=lambda r:-r[2]):
+        if not any(math.hypot(row[0]-p[0],row[1]-p[1])<20 for p in selected):
+            selected.append(row)
+    if len(selected)==2:
+        a,b=sorted(selected,key=lambda row:row[0])
+        spacing=math.hypot(b[0]-a[0],b[1]-a[1])
+        radius=(a[2]+b[2])/2
+        if 300<=spacing<=500 and abs(b[1]-a[1])<=60:
+            # 两侧环提供中间圆的搜索种子，绝不直接作为检测结果。
+            selected.append(((a[0]+b[0])/2,(a[1]+b[1])/2,radius))
+        elif 120<=spacing<=280 and abs(b[1]-a[1])<=60:
+            for anchor,other in ((a,b),(b,a)):
+                x,y=2*anchor[0]-other[0],2*anchor[1]-other[1]
+                if (-radius*.65<=x<=gray.shape[1]+radius*.65 and
+                        (x-radius<0 or x+radius>=gray.shape[1])):
+                    selected.append((x,y,radius))
+    return selected[:16]
+
+
+def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None, diagnostics=None, native_refine=True, local_only=False, prefilter=True, seed_rows=None, retry_lighting=True, fast_search=True):
     """小图搜索后用采集原像素拟合；精坐标保留1920×1080裁剪体系，粗坐标保持640×480体系。"""
     shape = frame.shape[:2]
     if diagnostics is not None:
@@ -387,6 +429,17 @@ def find_station_center(frame, fine=False, target=DEFAULT_TARGET, previous=None,
     else:
         raise ValueError('station frame size')
     gray = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
+    # 原图粗搜索采用阈值快路径；精定位的小图确认实测使用旧路径更快。
+    if fast_search and native_refine and not fine and previous is None and seed_rows is None and retry_lighting:
+        seeds=_threshold_ring_candidates(gray)
+        if len(seeds)>=2:
+            quick=find_station_center(frame,target=target,diagnostics=diagnostics,
+                native_refine=native_refine,prefilter=False,seed_rows=seeds,
+                retry_lighting=False,fast_search=False)
+            if quick is not None:
+                if diagnostics is not None: diagnostics['candidate_method']='adaptive_contour'
+                return quick
+        if diagnostics is not None: diagnostics['candidate_method']='hough_fallback'
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gray = cv2.GaussianBlur(gray, (9, 9), 2)
     if not retry_lighting:

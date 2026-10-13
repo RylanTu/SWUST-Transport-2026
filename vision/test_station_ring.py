@@ -159,9 +159,11 @@ class StationRingTests(unittest.TestCase):
         self.assertAlmostEqual(second['u'],first['u'],delta=3)
         self.assertEqual(len(second['circles']),3)
         shifted=np.roll(image,40,axis=1)
-        with patch('station_ring.cv2.HoughCircles',wraps=cv2.HoughCircles) as search:
-            find_station_center(shifted,previous=first['circles'])
-        self.assertGreater(search.call_count,0)
+        moved=find_station_center(shifted,previous=first['circles'])
+        self.assertIsNotNone(moved)
+        self.assertEqual(len(moved['circles']),3)
+        self.assertAlmostEqual(moved['u'],first['u']+40,delta=3)
+        self.assertAlmostEqual(moved['v'],first['v'],delta=3)
 
     def test_outside_third_search_does_not_require_pair_on_same_side(self):
         from station_ring import clipped_ring_search
