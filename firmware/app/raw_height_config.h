@@ -1,24 +1,25 @@
 #ifndef RAW_HEIGHT_CONFIG_H
 #define RAW_HEIGHT_CONFIG_H
 #define RAW_HEIGHT_CALIBRATED 1
-static const float raw_ground_h[9] = {-0.7115465981f,-0.001980786428f,244.797033f,-0.007450319609f,0.7024441957f,34.89247634f,-0.00003745881771f,-0.00009694498175f,1.0f};
+extern const float raw_ground_h[9];
 #define RAW_FULL_FRAME_FIT 1
-#define RH_CAMERA_X_MM 0.0f
-#define RH_CAMERA_Y_MM 200.0f
-#define RH_CAMERA_HEIGHT_MM 330.0f
-#define RH_TARGET_HEIGHT_MM 145.0f
-#define RH_PIVOT_X_MM 0.563540413f
-#define RH_PIVOT_Y_MM -13.58488976f
-#define RH_REACH_OFFSET_MM 90.74828255f
-#define RH_REACH_PER_PUSH 1.059669354f
-#define RH_YAW_CENTER_DEG 178.1f
-#define RH_YAW_SIGN -1.0f
-#define RH_GRASP_LIFT_MM 45.0f
-#define RH_PUSH_MIN_MM 1.0f
-#define RH_PUSH_MAX_MM 190.0f
-#define RH_YAW_MIN_DEG 0.0f
-#define RH_YAW_MAX_DEG 360.0f
-static const float raw_corner_uv[8] = {2.0f,0.0f,637.0f,0.0f,637.0f,479.0f,2.0f,479.0f};
+extern const float RH_CAMERA_X_MM;
+extern const float RH_CAMERA_Y_MM;
+extern const float RH_CAMERA_HEIGHT_MM;
+extern const float RH_TARGET_HEIGHT_MM;
+extern const float RH_PIVOT_X_MM;
+extern const float RH_PIVOT_Y_MM;
+extern const float RH_REACH_OFFSET_MM;
+extern const float RH_REACH_PER_PUSH;
+extern const float RH_YAW_CENTER_DEG;
+extern const float RH_YAW_SIGN;
+extern const float rh_grasp_lift_mm;
+#define RH_GRASP_LIFT_MM rh_grasp_lift_mm
+extern const float RH_PUSH_MIN_MM;
+extern const float RH_PUSH_MAX_MM;
+extern const float RH_YAW_MIN_DEG;
+extern const float RH_YAW_MAX_DEG;
+extern const float raw_corner_uv[8];
 #define RAW_SAMPLED_HULL_POINTS 8
-static const float raw_sampled_hull_uv[16] = {562.0f,106.0f,554.0f,425.0f,452.0f,428.0f,344.0f,428.0f,183.0f,424.0f,126.0f,422.0f,122.0f,106.0f,343.0f,105.0f};
+extern const float raw_sampled_hull_uv[16];
 #endif

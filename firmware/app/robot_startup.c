@@ -1,4 +1,7 @@
 #include "robot_internal.h"
+#include "start_heading_prepare.h"
+void start_projection_prepare(void);
+void start_projection_restore(void);
 
 typedef struct
 {
@@ -12,6 +15,7 @@ typedef struct {
     uint8_t active,pending,state,error,quality,coverage,result;
 } CalibrationBridge;
 static char tjcstr[100];
+static uint8_t start_projection_pending;
 
 static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p);
 static uint8_t prestart_tick(PrestartState *s,uint8_t pressed);
@@ -29,9 +33,7 @@ static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
     if(p->kind<=1)
     {
         if(p->token!=0) return 255;
-        s->current=*p;
-        s->waiting=0;
-        s->elapsed=0;
+        s->current=*p; s->waiting=0; s->elapsed=0;
         nav_mission.valid=0;
         s->valid=(p->start_zone==1 || p->start_zone==2) && !(p->obstacle_mask & ~NAV_MASK_ALL);
         if(p->kind==1 && s->valid)
@@ -48,9 +50,7 @@ static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
        p->sequence==s->current.sequence && p->start_zone==s->current.start_zone &&
        p->obstacle_mask==s->current.obstacle_mask && p->token==s->nonce)
     {
-        s->waiting=1;
-        s->reply=3;
-        return 3;
+        s->waiting=1;s->reply=3;return 3;
     }
     if(p->kind==2 && s->waiting && s->confirmed && s->valid && nav_mission.valid &&
        nav_mission.sequence==p->sequence && nav_mission.zone==p->start_zone &&
@@ -58,10 +58,7 @@ static uint8_t prestart_receive(PrestartState *s,const HMI_RoutePacket *p)
        p->sequence==s->current.sequence && p->start_zone==s->current.start_zone &&
        p->obstacle_mask==s->current.obstacle_mask && p->token==s->nonce)
     {
-        s->started=1;
-        s->waiting=0;
-        s->reply=4;
-        return 4;
+        s->started=1;s->waiting=0;s->reply=4;return 4;
     }
     return 255;
 }
@@ -70,39 +67,32 @@ static uint8_t prestart_tick(PrestartState *s,uint8_t pressed)
     if(s->started) return 255;
     if(s->waiting && ++s->elapsed>=150)
     {
-        s->waiting=0;
-        s->confirmed=0;
-        nav_mission.valid=0;
-        s->reply=5;
-        return 5;
+        s->waiting=0;s->confirmed=0;nav_mission.valid=0;s->reply=5;return 5;
     }
-    if(!pressed) {s->button_up=1;
-    s->low_ticks=0;
-    return 255;}
+    if(!pressed) {s->button_up=1;s->low_ticks=0;return 255;}
     if(s->low_ticks<3) ++s->low_ticks;
     if(s->low_ticks!=3 || !s->button_up) return 255;
     s->button_up=0;
     if(s->waiting) return 255;
-    if(!s->confirmed || !s->valid) {s->reply=s->valid?6:2;
-    return s->reply;}
-    ++s->nonce;
-    if(!s->nonce) ++s->nonce;
-    s->waiting=1;
-    s->elapsed=0;
-    s->reply=3;
-    return 3;
+    if(!s->confirmed || !s->valid) {s->reply=s->valid?6:2;return s->reply;}
+    /* The PC9 button issues the same request as the screen Start button.
+     * Use the confirmed route and the same snapshot/nonce validation. */
+    {
+        HMI_RoutePacket request=s->current;
+        request.kind=3;
+        request.token=s->nonce;
+        return prestart_receive(s,&request);
+    }
 }
 /* PRESTART_TEST_END */
 
 void hmi_command(const char *command)
 {
-    HMISends((char *)command);
-    HMISendb(0xff);
+    HMISends((char *)command);HMISendb(0xff);
 }
 void hmi_number(const char *name,uint32_t value)
 {
-    char command[48];
-    snprintf(command,sizeof(command),"%s=%u",name,(unsigned)value);
+    char command[48];snprintf(command,sizeof(command),"%s=%u",name,(unsigned)value);
     hmi_command(command);
 }
 static uint8_t hmi_route_reply_valid;
@@ -141,16 +131,10 @@ static uint8_t cal_request(CalibrationBridge *s,const HMI_RoutePacket *p)
     if(s->request.kind==4 && s->state && p->sequence==s->request.sequence &&
        p->token==s->request.token && p->start_zone==s->request.start_zone &&
        p->obstacle_mask==s->request.obstacle_mask) return 3; /* replay completed reply */
-    s->request=*p;
-    s->ticks=0;
-    s->error=s->quality=s->coverage=s->result=0;
+    s->request=*p;s->ticks=0;s->error=s->quality=s->coverage=s->result=0;
     if(!s->active && p->token!=1 && p->token!=5)
-    {s->state=10;
-    s->error=3;
-    return 2;}
-    s->active=1;
-    s->pending=1;
-    return 1;
+    {s->state=10;s->error=3;return 2;}
+    s->active=1;s->pending=1;return 1;
 }
 static int cal_hex(uint8_t c)
 {
@@ -165,9 +149,7 @@ static uint8_t cal_receive(CalibrationBridge *s,const uint8_t *p)
     uint8_t i,event;
     int digit;
     if(!s->pending || p[14]!=0) return 0;
-    for(i=0;i<4;++i) {digit=cal_hex(p[i]);
-    if(digit<0) return 0;
-    sequence=(sequence<<4)|(uint16_t)digit;}
+    for(i=0;i<4;++i) {digit=cal_hex(p[i]);if(digit<0) return 0;sequence=(sequence<<4)|(uint16_t)digit;}
     if(sequence!=s->request.sequence || p[5]!='0'+s->request.start_zone ||
        p[6]!='0'+s->request.obstacle_mask) return 0;
     for(i=7;i<14;++i) if(p[i]<'0' || p[i]>'9') return 0;
@@ -177,10 +159,7 @@ static uint8_t cal_receive(CalibrationBridge *s,const uint8_t *p)
     event=p[4];
     if(event!='E' && event!=events[s->request.token] && !(s->request.token==1 && event=='L')) return 0;
     if(event!='E' && p[13]>'6') return 0;
-    s->pending=0;
-    s->quality=(uint8_t)quality;
-    s->coverage=(uint8_t)coverage;
-    s->result=p[13]-'0';
+    s->pending=0;s->quality=(uint8_t)quality;s->coverage=(uint8_t)coverage;s->result=p[13]-'0';
     s->state=event=='E'?10:(event=='L'?11:(uint8_t)s->request.token);
     s->error=event=='E'?s->result:0;
     if(event=='W' || event=='X') s->active=0;
@@ -189,10 +168,7 @@ static uint8_t cal_receive(CalibrationBridge *s,const uint8_t *p)
 static uint8_t cal_tick(CalibrationBridge *s)
 {
     if(s->pending && ++s->ticks>=400)
-    {s->pending=0;
-    s->state=10;
-    s->error=10;
-    return 1;}
+    {s->pending=0;s->state=10;s->error=10;return 1;}
     return 0;
 }
 /* CAL_BRIDGE_TEST_END */
@@ -270,13 +246,16 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
     char calibration_command[16];
     uint16_t reboot_sequence=0;
     uint8_t reboot_requested=0;
-    uint16_t vision_heartbeat=0;
+#if !BASIC_MOTION_ONLY
+	uint16_t vision_heartbeat=0;
+#endif
     memset(&state,0,sizeof(state));
     memset(&calibration,0,sizeof(calibration));
-    state.current.start_zone=1;
-    state.valid=1;
-    Serial_ClearRxPacket();
-    Serial_SendByte('h');
+    state.current.start_zone=1;state.valid=1;
+#if !BASIC_MOTION_ONLY
+	Serial_ClearRxPacket();
+	Serial_SendByte('h');
+#endif
     while(!state.started)
     {
         if(Serial_GetRxMessage(SERIAL_MSG_CALIBRATION))
@@ -286,8 +265,9 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             if(cal_receive(&calibration,payload)) hmi_calibration_reply(&calibration);
         }
         if(cal_tick(&calibration)) hmi_calibration_reply(&calibration);
-        if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
-        {
+#if !BASIC_MOTION_ONLY
+		if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
+		{
             if(Serial_RxPacket[0]=='r' && Serial_RxPacket[1]=='e' &&
                Serial_RxPacket[2]=='a' && Serial_RxPacket[3]=='d' && Serial_RxPacket[4]=='y')
             {
@@ -297,15 +277,17 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
                 hmi_command("b38.txt=\"重启\"");
                 vision_heartbeat = 0;
             }
-        }
-        else if ((Serial_RxFlag != 0) && (Serial_RxType == SERIAL_MSG_ERROR))
-        {
-            Serial_GetRxFlag();
-            vision_online = 0;
-            hmi_set_text("t2", "CAM ERROR");
-        }
+		}
+		else if ((Serial_RxFlag != 0) && (Serial_RxType == SERIAL_MSG_ERROR))
+		{
+			Serial_GetRxFlag();
+			vision_online = 0;
+			hmi_set_text("t2", "CAM ERROR");
+		}
+#endif
         if(HMI_TakeRoutePacket(&packet))
         {
+            /* A fresh request may come from a restarted screen: always acknowledge it. */
             hmi_route_reply_valid=0;
             if (screen_imu_handle(&packet)) continue;
 
@@ -313,18 +295,14 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             {
                 if(!reboot_requested || reboot_sequence!=packet.sequence)
                 {
-                    reboot_requested=1;
-                    reboot_sequence=packet.sequence;
+                    reboot_requested=1;reboot_sequence=packet.sequence;
                     memset(&calibration,0,sizeof(calibration));
-                    state.confirmed=state.waiting=0;
-                    state.low_ticks=state.button_up=0;
-                    nav_mission.valid=0;
-                    vision_online=0;
+                    state.confirmed=state.waiting=0;state.low_ticks=state.button_up=0;
+                    nav_mission.valid=0;vision_online=0;
                     hmi_command("click b50,1");
                     hmi_set_text("t2", "JETSON REBOOT");
                     hmi_set_text("t3", "RECONFIRM ROUTE");
-                    Serial_ClearRxPacket();
-                    Serial_SendByte('!');
+                    Serial_ClearRxPacket();Serial_SendByte('!');
                 }
             }
             else if(packet.kind==4)
@@ -332,43 +310,55 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
                 reply=cal_request(&calibration,&packet);
                 if(reply==1)
                 {
-                    state.confirmed=state.waiting=0;
-                    state.low_ticks=state.button_up=0;
+                    state.confirmed=state.waiting=0;state.low_ticks=state.button_up=0;
                     nav_mission.valid=0;
                     snprintf(calibration_command,sizeof(calibration_command),"~%04X%u%u%u\n",
                         (unsigned)packet.sequence,(unsigned)packet.token,
                         (unsigned)packet.start_zone,(unsigned)packet.obstacle_mask);
-                    Serial_ClearRxPacket();
-                    Serial_SendString(calibration_command);
+                    Serial_ClearRxPacket();Serial_SendString(calibration_command);
                 }
                 else if(reply==2 || reply==3) hmi_calibration_reply(&calibration);
             }
             else if(!calibration.active && !screen_imu_hold)
             {
                 calibration.request.kind=0; /* route edit acknowledges leaving calibration */
+                if((packet.kind==2 || packet.kind==3) && !BASIC_MOTION_ONLY && !vision_online) {
+                    hmi_set_text("t2","CAM WAIT");
+                    continue;
+                }
                 reply=prestart_receive(&state,&packet);
-                if(reply!=255) hmi_prestart_reply(&state);
+                if(reply!=255) {
+                    /* Calculate route first, then settle/zero before publishing READY. */
+                    uint8_t imu_failed=0;
+                    if(packet.kind==1 && state.confirmed && !start_heading_prepare()) {
+                        state.confirmed=state.valid=nav_mission.valid=0;
+                        state.reply=2;
+                        imu_failed=1;
+                    }
+                    hmi_prestart_reply(&state);
+                    if(imu_failed) hmi_set_text("t1",start_heading_failure);
+                }
             }
             heartbeat=0;
         }
         if(state.started) break;
-        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && !screen_imu_hold && swith_out()==0);
-        if(reply!=255) {hmi_prestart_reply(&state);
-        heartbeat=0;}
+        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && (BASIC_MOTION_ONLY || vision_online) && !screen_imu_hold && swith_out()==0);
+        if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
             if(calibration.request.kind==4 && !calibration.pending) hmi_calibration_reply(&calibration);
             else if(!calibration.active && !screen_imu_hold) hmi_prestart_reply(&state);
             heartbeat=0;
         }
+#if !BASIC_MOTION_ONLY
         if (!calibration.active && ++vision_heartbeat >= 250)
-        {
-            Serial_ClearRxPacket();
-            Serial_SendByte('h');
-            vision_heartbeat = 0;
-        }
-        LED_Toggle2();
-        delay_ms1(20);
+		{
+			Serial_ClearRxPacket();
+			Serial_SendByte('h');
+			vision_heartbeat = 0;
+		}
+#endif
+        LED_Toggle2();delay_ms1(20);
     }
     HMI_LockRouteConfig();
     config->start_zone=state.current.start_zone;
@@ -399,6 +389,10 @@ uint8_t wait_vision_and_start_zone2(RouteConfig *config)
         delay_ms1(200);
     }
     if (!nav_prepare_mission(2,0,0)) return 0;
+    if(!start_heading_prepare()) {
+        hmi_show_stats(&match_stats,start_heading_failure);
+        return 0;
+    }
     config->start_zone=2;
     config->obstacle_mask=0;
     config->locked=1;
@@ -409,3 +403,29 @@ uint8_t wait_vision_and_start_zone2(RouteConfig *config)
 }
 #endif
 
+
+void start_projection_prepare(void)
+{
+#if START_PROJECTION_ACTIVE
+    hmi_show_stats(&match_stats, "START POSE");
+    delay_ms1(START_PROJECTION_PUSH_DELAY_MS);
+    move_all(START_PROJECTION_PUSH_MM, ARM_PUSH_SPEED_RPM, 200,
+             0, ARM_LIFT_SPEED_RPM, 200, START_PROJECTION_YAW_DEG, 13);
+    start_projection_pending = 1;
+#endif
+}
+
+void start_projection_restore(void)
+{
+    if (!start_projection_pending) return;
+    /* Retract at the folded angle before swinging back to the legacy home.
+     * Lift stays at zero throughout; do not redefine either axis zero. */
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+             START_PROJECTION_YAW_DEG, 13);
+    /* Slide is retracted: restore the tray alongside the arm rotation. */
+    set_wukuaipingtai_Angle(TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+             ARM_LEGACY_BOOT_YAW_DEG, 13);
+    while (!wukuaipingtai_motion_done()) delay_ms1(2);
+    start_projection_pending = 0;
+}

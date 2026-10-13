@@ -885,6 +885,11 @@
               <FilePath>..\app\robot_navigation.c</FilePath>
             </File>
 <File>
+                <FileName>robot_parameters.c</FileName>
+                <FileType>1</FileType>
+                <FilePath>..\app\robot_parameters.c</FilePath>
+              </File>
+  <File>
               <FileName>robot_arm.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\app\robot_arm.c</FilePath>

@@ -97,7 +97,7 @@ class Panel(CameraPanel, MotionPanel):
                     pose['pickup_lift_mm']=self.state['lift_mm']
                     pose['dropoff_lift_mm']=data.get('dropoff_lift_mm')
             snapshot=self.placement.save_pose(data.get('group'),data.get('slot'),pose)
-            self.event('放置位实测值已保存：%s %s；下载 placement_config.h 后复制到固件并编译' %
+            self.event('放置位实测值已保存：%s %s；下载 placement_parameters.c，替换 robot_parameters.c 的放置段并编译' %
                        (data.get('group'),data.get('slot','')))
             return snapshot
         finally:
@@ -136,9 +136,9 @@ class Handler(BaseHTTPRequestHandler):
                 query=parse_qs(urlparse(self.path).query)
                 preview=panel.threshold_preview(query.get('color',[''])[0])
                 self.send(200,preview,'image/jpeg')
-            elif path=='/download/placement_config.h':
+            elif path in ('/download/placement_parameters.c', '/download/placement_config.h'):
                 self.send(200,placement_header(panel.placement.snapshot()),'text/plain; charset=utf-8',
-                          {'Content-Disposition':'attachment; filename="placement_config.h"'})
+                          {'Content-Disposition':'attachment; filename="placement_parameters.c"'})
             elif path=='/download/placement_calibration.json':
                 self.send(200,json.dumps(panel.placement.snapshot(),ensure_ascii=False,indent=2),'application/json',
                           {'Content-Disposition':'attachment; filename="placement_calibration.json"'})

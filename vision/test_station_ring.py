@@ -307,7 +307,7 @@ class StationRingTests(unittest.TestCase):
         self.assertEqual(diagnostics['ground_rings'],1)
 
     def test_production_sends_median_middle_ring_to_chassis(self):
-        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -328,20 +328,20 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center']('coarse'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
         send.assert_called_once_with('029601782A-0025', ord('P'))
         self.assertEqual(detector.call_count, 2)
         def blank(frame,**kw):kw['diagnostics']['ground_rings']=0
         detector.reset_mock();send.reset_mock();detector.side_effect=blank
         archive=Mock(return_value=None)
         scope.update(save_station_failure=archive,Path=Path,__file__=__file__)
-        self.assertFalse(scope['run_station_center']('coarse'))
+        self.assertFalse(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
         send.assert_called_once_with('000000004N',ord('P'))
         self.assertEqual(detector.call_count,3)
         self.assertEqual(archive.call_args[0][1]['reason'],'no_ground_ring')
 
     def test_production_confirms_pair_before_search(self):
-        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -362,18 +362,18 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center']('coarse'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
         send.assert_called_once_with('000000003S+0944', ord('P'))
         self.assertEqual(detector.call_count, 2)
         detector.reset_mock();send.reset_mock()
         detector.side_effect=[dict(u=320,v=80,line_angle_deg=0,kind='search',search_axis=axis,search_mm=distance)
                               for axis,distance in [('x',94.4),('y',-139),('y',-141)]]
-        self.assertTrue(scope['run_station_center']('coarse'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'coarse'))
         send.assert_called_once_with('000000003V-1400',ord('P'))
         self.assertEqual(detector.call_count,3)
 
     def test_fine_uses_two_stable_frames(self):
-        source = Path(__file__).with_name('SWUST2026.py').read_text(encoding='utf-8')
+        source = Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8')
         node = next(item for item in ast.parse(source).body
                     if isinstance(item, ast.FunctionDef) and item.name == 'run_station_center')
         capture = Mock()
@@ -393,7 +393,7 @@ class StationRingTests(unittest.TestCase):
                      MSG_POSITION=ord('P'), MSG_ERROR=ord('E'),
                      RecognitionError=RuntimeError)
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<station>', 'exec'), scope)
-        self.assertTrue(scope['run_station_center']('fine'))
+        self.assertTrue(scope['run_station_center'](Mock(ring=Mock(return_value=capture)), send, 'fine'))
         send.assert_called_once_with('095505192', ord('P'))
         self.assertEqual(detector.call_count, 2)
 

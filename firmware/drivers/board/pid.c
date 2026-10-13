@@ -16,6 +16,7 @@
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
 #include "turn_settle.h"
+#include "turn_pd.h"
 #include "motion_status.h"
 #include "Serial.h"
 #include "../../app/navigation_config.h"
@@ -38,6 +39,7 @@ volatile uint8_t PID_control_flag = 0;
 /* Only fast route translation uses the longer software acceleration ramp. */
 static volatile uint16_t route_ramp_ms = 0;
 static volatile uint16_t route_brake_ms = 0;
+static volatile uint32_t motion_tick_ms = 50;
 /* Only one blocking route move runs at a time; TIM4 reads this profile. */
 static volatile uint8_t route_curve_active = 0;
 static unsigned scan_vertex=0;
@@ -51,42 +53,44 @@ static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
 static float path_x_round_error,path_y_round_error;
 static TurnSettle turn_settle;
+static float turn_finish_tolerance;
 static volatile float curve_first_mm, curve_second_mm, curve_radius_mm;
 static volatile float curve_first_x, curve_first_y, curve_second_x, curve_second_y;
 static volatile float curve_speed, curve_total_mm;
 static volatile uint32_t curve_total_ms, curve_ramp_ms;
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-/* Evaluate the same path used by TIM4, in physical forward/lateral mm. */
-static void navigation_plan_position(float elapsed,float *forward,float *lateral)
-{
-    if(route_path_active) {
-        route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,elapsed),
-                                    NAV_CURVE_TRACK_OFFSET_MM,forward,lateral);
-    } else if(route_curve_active) {
-        float distance=curve_total_mm*route_curve_progress_ms(elapsed,curve_total_ms,
-                       curve_ramp_ms)/(curve_total_ms-curve_ramp_ms);
-        route_curve_position(distance,curve_first_mm,curve_second_mm,curve_radius_mm,
-            curve_first_x,curve_first_y,curve_second_x,curve_second_y,forward,lateral);
-    } else {
-        float progress=route_ramp_ms ?
-            route_stop_progress_ms(elapsed,delay_time,route_ramp_ms,route_brake_ms):elapsed;
-        *forward=vy*progress/200*2.5f/NAV_FORWARD_DISTANCE_SCALE;
-        *lateral=vx*progress/200*2.5f/NAV_LATERAL_DISTANCE_SCALE;
-    }
-}
-
-/* Preview only the displacement after this tick, never beyond the endpoint. */
+/* Planned displacement after the current tick, clipped to the route end. */
 static void navigation_preview(float *forward,float *lateral)
 {
-    float tick_end=fminf(real_time+50,delay_time);
-    float preview_end=fminf(real_time+NAV_POSITION_LOOKAHEAD_MS,delay_time);
-    float f0,l0,f1,l1;
-    navigation_plan_position(tick_end,&f0,&l0);
-    navigation_plan_position(preview_end,&f1,&l1);
-    *forward=f1-f0;
-    *lateral=l1-l0;
+    float a=fminf(real_time+motion_tick_ms,delay_time);
+    float b=fminf(real_time+NAV_POSITION_LOOKAHEAD_MS,delay_time);
+    *forward=*lateral=0;
+    if(b<=a) return;
+    if(route_path_active) {
+        float x0,y0,x1,y1;
+        route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,a),
+                                    NAV_CURVE_TRACK_OFFSET_MM,&x0,&y0);
+        route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,b),
+                                    NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
+        *forward=x1-x0; *lateral=(y1-y0);
+    } else if(route_curve_active) {
+        float x0,y0,x1,y1;
+        float scale=curve_total_mm/(curve_total_ms-curve_ramp_ms);
+        route_curve_position(scale*route_curve_progress_ms(a,curve_total_ms,curve_ramp_ms),
+            curve_first_mm,curve_second_mm,curve_radius_mm,curve_first_x,curve_first_y,
+            curve_second_x,curve_second_y,&x0,&y0);
+        route_curve_position(scale*route_curve_progress_ms(b,curve_total_ms,curve_ramp_ms),
+            curve_first_mm,curve_second_mm,curve_radius_mm,curve_first_x,curve_first_y,
+            curve_second_x,curve_second_y,&x1,&y1);
+        *forward=x1-x0; *lateral=(y1-y0);
+    } else {
+        float ms=b-a;
+        if(route_ramp_ms) ms=route_stop_progress_ms(b,delay_time,route_ramp_ms,route_brake_ms)-
+                             route_stop_progress_ms(a,delay_time,route_ramp_ms,route_brake_ms);
+        *forward=vy*ms/200*2.5f/NAV_FORWARD_DISTANCE_SCALE;
+        *lateral=vx*ms/200*2.5f/NAV_LATERAL_DISTANCE_SCALE;
+    }
 }
-
 #endif
 /* Translation uses one command type at a time; pure turns always retain
  * the original velocity PID. */
@@ -170,6 +174,10 @@ void PIDInit(void)
 
 void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target)
 {
+    motion_tick_ms=(motion_pid==&heading_pid && (v_x!=0 || v_y!=0))
+        ? NAV_HEADING_CONTROL_PERIOD_MS:50;
+    /* TIM4 uses a 100 kHz clock (PSC=839). PID callers stop it first. */
+    TIM_SetAutoreload(TIM4,motion_tick_ms*100U-1U);
 	vx = v_x;
 	vy = v_y;
 	omiga = w;
@@ -179,6 +187,10 @@ void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target)
 }
 
 static uint32_t translation_imu_sequence,translation_imu_stamp;
+static uint32_t heading_sample_elapsed_ms;
+static TurnPD rotation_pd;
+static uint8_t rotation_pd_active;
+static uint32_t rotation_sample_stamp;
 static HeadingPD translation_pd;
 static volatile unsigned translation_imu_stale_ticks;
 static volatile unsigned motion_error;
@@ -186,12 +198,14 @@ static uint32_t heading_pid_sequence;
 unsigned PID_motion_error(void) { return motion_error; }
 static int translation_heading_valid(void)
 {
-    uint32_t sequence=imu_angle_sequence();
+    uint32_t sequence,stamp;
+    imu_yaw_sample(&fAngle[2],&sequence,&stamp);
     if(sequence!=translation_imu_sequence) {
+        heading_sample_elapsed_ms=translation_imu_sequence ? stamp-translation_imu_stamp:50;
         translation_imu_sequence=sequence;
-        translation_imu_stamp=pwm_millis();
+        translation_imu_stamp=stamp;
     }
-    if(sequence==0 || (uint32_t)(pwm_millis()-translation_imu_stamp)>NAV_IMU_STALE_MS ||
+    if(sequence==0 || (uint32_t)(pwm_sample_millis()-translation_imu_stamp)>250 ||
        !isfinite(fAngle[2]) || fabsf(fAngle[2])>180.1f) {
         ++translation_imu_stale_ticks;
         heading_pid.output=0;
@@ -210,16 +224,16 @@ static int navigation_finish_heading(void)
         stream_active=0;
         return 0;
     }
-    if(heading_pid_sequence!=imu_angle_sequence()) {
+    if(heading_pid_sequence!=translation_imu_sequence) {
         PID_Calc(&heading_pid,targetValue,fAngle[2]);
-        heading_pid.output=heading_pd_output(&translation_pd,heading_pid.error,
-            heading_pid.kp,heading_pid.kd,heading_pid.maxOutput);
-        heading_pid_sequence=imu_angle_sequence();
+        heading_pid.output=heading_pd_output_timed(&translation_pd,heading_pid.error,
+            heading_pid.kp,heading_pid.kd,heading_pid.maxOutput,heading_sample_elapsed_ms);
+        heading_pid_sequence=translation_imu_sequence;
     }
     if(fabsf(heading_pid.error)<=NAV_ROAD_HEADING_TOLERANCE_DEG) return 1;
     /* Keep the final translation coordinates, adding measured yaw only.
      * This runs in the foreground after TIM4 stops, within the old timeout. */
-    chassis_stream_output(0,0,heading_pid.output,0,50,0,0);
+    chassis_stream_output(0,0,heading_pid.output,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0);
     return 0;
 }
 #endif
@@ -251,9 +265,9 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->ki = 0.00;
 		pid->kd = 5;
 	}else if(pid_choose == 3){
-		pid->kp = 2;
-		pid->ki = 0.08;
-		pid->kd = 1.0;
+		pid->kp = NAV_TURN_FINAL_KP;
+		pid->ki = NAV_TURN_FINAL_KI;
+		pid->kd = NAV_TURN_FINAL_KD;
 	}else if(pid_choose == 4){
 		pid->kp = 2;
 		pid->ki = 0.07;
@@ -263,17 +277,18 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->kp = NAV_HALF_TURN_KP;
 		pid->ki = 0.00;
 		pid->kd = NAV_HALF_TURN_KD;
-	}else if(pid_choose == 6){
-		/* 180度精调：小积分消除稳态误差。 */
-		pid->kp = 3.0;
-		pid->ki = 0.08;
-		pid->kd = 1.0;
+	}else if(pid_choose == 6 || pid_choose == 7){
+		/* 180度精调：按选定参数组运行，微分历史独立重置。 */
+		pid->kp = NAV_HALF_TURN_FINAL_KP;
+		pid->ki = NAV_TURN_FINAL_KI;
+		pid->kd = NAV_TURN_FINAL_KD;
 	}
 	/* 粗转提高上限，180度独立限速；末段精调仍保持低速。 */
 	if(v_x == 0 && v_y == 0)
 	{
 		if(pid_choose == 5) pid->maxOutput = NAV_HALF_TURN_MAX_OUTPUT;
-		else if(pid_choose == 6) pid->maxOutput = 35;
+		else if(pid_choose == 6 || pid_choose == 7) pid->maxOutput = NAV_HALF_TURN_FINAL_MAX_OUTPUT;
+		else if(pid_choose == 3) pid->maxOutput = NAV_TURN_FINAL_MAX_OUTPUT;
 		else pid->maxOutput = NAV_TURN_MAX_OUTPUT;
 	}
 	if(target > 180){
@@ -283,22 +298,37 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	}
 #if NAV_TRANSLATION_CONTROL_MODE == 1
     stream_hold_heading=navigation_finish_heading;
-    if(v_x!=0 || v_y!=0) chassis_stream_begin();
+    if((v_x!=0 || v_y!=0) && !chassis_stream_begin()) {
+        motion_error=MOTION_POSITION_FEEDBACK;
+        return 0;
+    }
+    if(v_x==0 && v_y==0) stream_active=0;
 #endif
 	/* Seed derivative from the current heading, not the previous segment. */
     if(pid_choose==1) {
-        imu_scan(fAcc,fGyro,fAngle);
+        imu_yaw_sample(&fAngle[2],&translation_imu_sequence,&translation_imu_stamp);
         pid->error=pid->lastError=isfinite(fAngle[2]) ?
             pid_angle_error(target,fAngle[2],0):0;
         pid->integral=0;
         pid->output=0; /* No preceding segment's correction before this tick. */
         heading_pd_reset(&translation_pd,pid->error);
-        translation_imu_sequence=imu_angle_sequence();
-        translation_imu_stamp=pwm_millis();
+        heading_pid_sequence=translation_imu_sequence;
+        heading_sample_elapsed_ms=0;
+    }
+    rotation_pd_active=(v_x==0 && v_y==0 && (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6 || pid_choose==7));
+    if(rotation_pd_active) {
+        imu_yaw_sample(&fAngle[2],&heading_pid_sequence,&rotation_sample_stamp);
+        pid->error=pid->lastError=pid_angle_error(target,fAngle[2],pid->error);
+        pid->integral=0; pid->output=0;
+        turn_pd_reset(&rotation_pd,pid->error,rotation_sample_stamp);
     }
 	PID_DIL(v_x,v_y,w,time,target);
     turn_early_finish=(v_x==0 && v_y==0 && w==0 &&
-                      (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6));
+                      (pid_choose==0 || pid_choose==3 || pid_choose==5 || pid_choose==6 || pid_choose==7));
+    turn_finish_tolerance=fabsf(target)<0.5f ? NAV_ROAD_HEADING_TOLERANCE_DEG:
+                                             NAV_TURN_TOLERANCE_DEG;
+    /* Mode 7 is the station gyro trim: never finish at the road turn tolerance. */
+    if(pid_choose==7) turn_finish_tolerance=NAV_STATION_HEADING_TOLERANCE_DEG;
     turn_settle.sequence=imu_angle_sequence();
     turn_settle.valid=turn_settle.samples=0;
 	TIM_SetCounter(TIM4, 0);
@@ -322,8 +352,18 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 	TIM_Cmd(TIM4, DISABLE);
 	TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-    if(!chassis_stream_finish() && motion_error==MOTION_OK)
+    if(!chassis_stream_finish() && motion_error==MOTION_OK) {
         motion_error=MOTION_POSITION_TIMEOUT;
+#if NAV_POSITION_TIMEOUT_CONTINUE_ENABLED
+        if(stream_finish_feedback_mask==0x0f && stream_finish_heading_ready) {
+            /* The planned segment has ended. Record residual error without
+             * replaying the segment or halting the remaining mission. */
+            PID_motion_diagnostics();
+            Serial_SendString("~WARN:NAV POS TIMEOUT CONTINUE\n");
+            motion_error=MOTION_OK;
+        }
+#endif
+    }
     if(v_x!=0 || v_y!=0) car_move(0,0,0);
 #endif
 	flag = 0;
@@ -338,6 +378,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 void PID_move1(int v_x,int v_y,int w,uint32_t time,int target,int pid_choose)
 {
 	TIM_Cmd(TIM4, DISABLE);
+    rotation_pd_active=0;
     motion_pid=&mypid;
 	flag = 0; //运动标志位归零
 	if(pid_choose == 0){
@@ -379,18 +420,29 @@ void TIM4_IRQHandler(void)
                 TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
                 return;
             }
-            /* Restore the original 50 ms turn PID cadence. Translation
-             * still updates only on fresh IMU frames. */
-            if((vx==0 && vy==0) || heading_pid_sequence!=angle_sequence) {
+            if(rotation_pd_active) {
+                imu_yaw_sample(&fAngle[2],&angle_sequence,&rotation_sample_stamp);
+                feedbackValue=fAngle[2];
+            }
+            if(vx!=0 || vy!=0) {
+                angle_sequence=translation_imu_sequence;
+                feedbackValue=fAngle[2];
+            }
+            /* Both turn phases use fresh coherent yaw samples; switching phases
+             * resets D rather than carrying the previous braking history. */
+            if((vx==0 && vy==0 && !rotation_pd_active) || heading_pid_sequence!=angle_sequence) {
                 PID_Calc(pid, targetValue, feedbackValue);
                 if(pid==&heading_pid)
-                    pid->output=heading_pd_output(&translation_pd,pid->error,pid->kp,pid->kd,pid->maxOutput);
+                    pid->output=heading_pd_output_timed(&translation_pd,pid->error,pid->kp,pid->kd,pid->maxOutput,heading_sample_elapsed_ms);
+                if(rotation_pd_active && !NAV_TURN_LEGACY_PROFILE)
+                    pid->output=turn_pd_output(&rotation_pd,pid->error,pid->kp,pid->kd,
+                                               pid->maxOutput,rotation_sample_stamp);
                 heading_pid_sequence=angle_sequence;
             }
             if(turn_early_finish && real_time>=150 &&
                angle_sequence==imu_angle_sequence() &&
-               turn_settle_update(&turn_settle,angle_sequence,pwm_millis(),
-                                  feedbackValue,pid->error)) {
+               turn_settle_update_limit(&turn_settle,angle_sequence,pwm_millis(),
+                                        feedbackValue,pid->error,turn_finish_tolerance)) {
                 car_move(0,0,0); flag=1;
                 TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
                 return;
@@ -404,12 +456,12 @@ void TIM4_IRQHandler(void)
                 int x_rpm,y_rpm;
                 route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,(float)real_time),
                                              NAV_CURVE_TRACK_OFFSET_MM,&x0,&y0);
-                route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,(float)real_time+50),
+                route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,(float)real_time+motion_tick_ms),
                                              NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
                 /* Integrate each tick rather than sampling an early tangent.
                  * Carry fractional RPM to avoid systematic short travel. */
-                x_command=(x1-x0)*200.0f/50.0f*NAV_FORWARD_DISTANCE_SCALE/2.5f+path_x_round_error;
-                y_command=(y1-y0)*200.0f/50.0f*NAV_LATERAL_DISTANCE_SCALE/2.5f+path_y_round_error;
+                x_command=(x1-x0)*200.0f/(float)motion_tick_ms*NAV_FORWARD_DISTANCE_SCALE/2.5f+path_x_round_error;
+                y_command=(y1-y0)*200.0f/(float)motion_tick_ms*NAV_LATERAL_DISTANCE_SCALE/2.5f+path_y_round_error;
                 x_rpm=(int)roundf(x_command); y_rpm=(int)roundf(y_command);
                 path_x_round_error=x_command-(float)x_rpm;
                 path_y_round_error=y_command-(float)y_rpm;
@@ -431,12 +483,12 @@ void TIM4_IRQHandler(void)
                          (int)(tx * curve_speed * NAV_FORWARD_DISTANCE_SCALE / 2.5f * scale),
                          pid->output);
             } else if (route_ramp_ms != 0) {
-                /* Average the integrated ramp over this 50 ms tick, including
+                /* Average the integrated ramp over this control tick, including
                  * the partial final tick. Carry rounding instead of losing
                  * fractional RPM on every update. */
                 float before=route_stop_progress_ms((float)real_time,(float)delay_time,(float)route_ramp_ms,(float)route_brake_ms);
-                float after=route_stop_progress_ms((float)real_time+50,(float)delay_time,(float)route_ramp_ms,(float)route_brake_ms);
-                float scale=(after-before)/50.0f;
+                float after=route_stop_progress_ms((float)real_time+motion_tick_ms,(float)delay_time,(float)route_ramp_ms,(float)route_brake_ms);
+                float scale=(after-before)/(float)motion_tick_ms;
                 float x_command=vx*scale+path_x_round_error;
                 float y_command=vy*scale+path_y_round_error;
                 int x_rpm=(int)roundf(x_command), y_rpm=(int)roundf(y_command);
@@ -445,8 +497,8 @@ void TIM4_IRQHandler(void)
                 navigation_wheel_output(x_rpm,y_rpm,pid->output);
 			} else {
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-                if(stream_active && real_time+50>delay_time) {
-                    float remaining=real_time<delay_time ? (float)(delay_time-real_time)/50.0f:0;
+                if(stream_active && real_time+motion_tick_ms>delay_time) {
+                    float remaining=real_time<delay_time ? (float)(delay_time-real_time)/(float)motion_tick_ms:0;
                     navigation_wheel_output((int)roundf(vx*remaining),(int)roundf(vy*remaining),pid->output);
                 } else
 #endif
@@ -460,7 +512,7 @@ void TIM4_IRQHandler(void)
 			car_move(0,0,0);
 			flag =1;
 		}
-		real_time+=50; //每次加50ms
+		real_time+=motion_tick_ms; // Match elapsed time to the actual timer period.
 		circle++;
 		TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
 	}
@@ -657,8 +709,8 @@ void PID_motion_diagnostics(void)
              stream_finish_feedback_mask,stream_finish_ready_mask);
     Serial_SendString(line);
     for(i=0;i<4;i++) {
-        snprintf(line,sizeof(line),"~POS:W%u:E%d\n",(unsigned)stream_address[i],
-                 (int)stream_finish_error[i]);
+        snprintf(line,sizeof(line),"~POS:W%u:E%.2f\n",(unsigned)stream_address[i],
+                 stream_finish_error[i]);
         Serial_SendString(line);
     }
 #endif

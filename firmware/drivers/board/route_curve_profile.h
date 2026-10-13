@@ -38,7 +38,8 @@ static void route_curve_tangent(float s, float first_mm, float second_mm,
     }
 }
 
-/* Position on the tangent-line / quarter-circle / tangent-line route. */
+/* Integral of a symmetric linear speed ramp. The effective moving duration
+ * is total_ms-ramp_ms, which preserves the timed-distance calibration. */
 static void route_curve_position(float s,float first,float second,float radius,
                                   float ax,float ay,float bx,float by,float *x,float *y)
 {
@@ -54,7 +55,6 @@ static void route_curve_position(float s,float first,float second,float radius,
     }
 }
 
-/* Integral of a symmetric ramp; total_ms-ramp_ms is the moving duration. */
 static float route_curve_progress_ms(float elapsed_ms, float total_ms,
                                       float ramp_ms)
 {

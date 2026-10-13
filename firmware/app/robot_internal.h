@@ -23,8 +23,10 @@
 #include "exti.h"
 #include <string.h>
 #include "robot_build_config.h"
+#include "start_projection_config.h"
+#include "servo_motion_profile.h"
 
-#define YAW_HOME_ANGLE_DEG 54.9f
+#define YAW_HOME_ANGLE_DEG 52.9f
 #define YAW_RAW_CENTER_ANGLE_DEG 180.0f
 #define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
 #define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
@@ -104,6 +106,8 @@ extern NavMission nav_mission;
 
 /* Cross-module application calls. Driver calls keep their existing headers. */
 void robot_run(void);
+void start_projection_prepare(void);
+void start_projection_restore(void);
 void robot_init_2026(void);
 void hmi_set_text(const char *component, const char *text);
 void hmi_show_route_config(const RouteConfig *config);

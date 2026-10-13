@@ -28,7 +28,7 @@ $files = @(
     'vision_color_maintenance.py',
     'test_vision_service.py',
     'qr_capture.py',
-    'material_circle_fast.py',
+    'material_circle_fast.py', 'raw_color_first.py',
     'start_calibration_web.sh',
     'stop_calibration_web.sh',
     'source_for_tests.py',

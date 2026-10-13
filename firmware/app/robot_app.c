@@ -23,6 +23,7 @@ uint8_t station_prefetched_corrections = 0;
 void robot_run(void)
 {
     robot_init_2026();
+    start_projection_prepare();
     memset(&task_plan, 0, sizeof(task_plan));
     memset(&match_stats, 0, sizeof(match_stats));
 
@@ -58,8 +59,6 @@ void robot_run(void)
     }
 
     mypid.integral = 0;
-    WHT101_ANGLEZCali();
-    delay_ms1(1000); /* 独立等待IMU零偏写入和首批新角度数据，不能依赖转向动作耗时。 */
 
     if (!navigate_start_to_qr(&route_config))
     {

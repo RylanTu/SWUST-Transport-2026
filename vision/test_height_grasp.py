@@ -212,6 +212,7 @@ class HeightGraspTests(unittest.TestCase):
 
     def test_target_requires_stability_and_requested_color(self):
         import time
+        from unittest.mock import patch
         tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))
         node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run_height_grasp_target')
         # A fleeting first sighting must not pin the search to its old pixel.
@@ -239,7 +240,8 @@ class HeightGraspTests(unittest.TestCase):
                    send_data=lambda *args:sent.append(args))
         add_target_search_stubs(scope)
         exec(compile(ast.Module(body=[node],type_ignores=[]),'<target>','exec'),scope)
-        scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '2',140)
+        with patch('raw_color_first.RAW_CENTER_FALLBACK_ENABLED', 0):
+            scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '2',140)
         self.assertEqual(sent,[('0401020220',80)])
 
     def test_black_target_enables_black_top_detection(self):

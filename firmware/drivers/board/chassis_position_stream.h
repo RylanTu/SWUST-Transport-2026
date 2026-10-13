@@ -5,7 +5,7 @@
 #include "../motor/can.h"
 
 /* Experimental moving absolute target. A lookahead keeps drivers from
- * reaching every 50 ms waypoint; firmware blending still needs a road test.
+ * reaching every control-period waypoint; firmware blending still needs a road test.
  * Absolute origins are read, never reset, and angular PID is part of the
  * wheel target instead of a competing velocity command. */
 static const uint8_t stream_address[4]={2,1,3,4};
@@ -15,7 +15,7 @@ static int32_t stream_last[4];
 static uint16_t stream_speed[4];
 static uint8_t stream_active;
 static int (*stream_hold_heading)(void);
-static volatile unsigned stream_feedback_fallbacks,stream_finish_timeouts;
+static volatile unsigned stream_feedback_start_timeouts,stream_finish_timeouts;
 static uint32_t stream_sequence[4],stream_sample_tick[4];
 static double stream_requested_position[4],stream_follow_error[4];
 static unsigned stream_poll_wheel;
@@ -72,15 +72,15 @@ static int chassis_stream_begin(void)
         }
         delay_ms(1);
     }
-    ++stream_feedback_fallbacks;
-    return 0; /* Keep original velocity mode if any wheel has no feedback. */
+    ++stream_feedback_start_timeouts;
+    return 0;
 }
 
 static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
                                  uint32_t elapsed,uint32_t total,
                                  float preview_forward_mm,float preview_lateral_mm)
 {
-    double dt=elapsed<total ? fmin(50.0,(double)(total-elapsed)):0;
+    double dt=elapsed<total ? fmin((double)NAV_HEADING_CONTROL_PERIOD_MS,(double)(total-elapsed)):0;
     /* The route profile already contains scale/reference. Integrate using
      * the baseline pulse conversion so the coefficient is applied once. */
     double forward=forward_rpm*dt/200.0*CAR_Y_PULSES_PER_MM;
@@ -104,7 +104,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
         target=stream_origin[i]+stream_sign[i]*(stream_travel[i]+preview[i]);
         value=(int32_t)round(target);
         /* RPM is derived from pulse demand, not the time-calibration factor. */
-        speed=(uint16_t)fmin(1000.0,fmax(1.0,ceil(fabs(step[i])*1200/NAV_POSITION_PULSES_PER_REV)));
+        speed=(uint16_t)fmin(1000.0,fmax(1.0,ceil(fabs(step[i])*60000.0/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV)));
         if(fabs(step[i])>.001) stream_speed[i]=speed;
         else speed=stream_speed[i];
         if(elapsed-stream_sample_tick[i]<=NAV_POSITION_FEEDBACK_STALE_MS) {
@@ -124,7 +124,7 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
     }
     Emm_V5_Synchronous_motion(0);
     /* One query per tick lets CAN RX drain after TIM4 returns. All four
-     * wheels are sampled every 200 ms without a blocking read in the ISR. */
+     * wheels are sampled every four control ticks without a blocking read in the ISR. */
     i=stream_poll_wheel;
     stream_requested_position[i]=stream_origin[i]+stream_sign[i]*(stream_travel[i]-step[i]);
     Emm_V5_Read_Sys_Params(stream_address[i],S_CPOS);
@@ -145,7 +145,7 @@ static int chassis_stream_finish(void)
         observed[i]=chassis_position_snapshot(stream_address[i],&position);
     for(wait=0;wait<NAV_POSITION_FINISH_TIMEOUT_MS*(1+NAV_POSITION_FINISH_RETRIES);wait+=25) {
         unsigned ready=0,fresh_mask=0,ready_mask=0;
-        if(stream_hold_heading && wait%50==0)
+        if(stream_hold_heading && wait%NAV_HEADING_CONTROL_PERIOD_MS==0)
             heading_ready=stream_hold_heading();
         if(!stream_active) return 0;
         for(i=0;i<4;i++) {

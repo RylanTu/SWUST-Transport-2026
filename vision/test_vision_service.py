@@ -41,6 +41,12 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(all(call.args[:2] == (self.cameras, self.app.serial.send)
                             for call in locate.call_args_list))
 
+    def test_pending_colour_mask_keeps_its_colours(self):
+        with patch.object(service, 'run_height_grasp_target') as locate:
+            self.app.handle_command('&15')
+        locate.assert_called_once_with(self.cameras, self.app.serial.send, '1',
+                                       allowed_colors=('1','3','5'))
+
     def test_station_commands_keep_coarse_and_fine_modes(self):
         with patch.object(service, 'run_station_center') as locate:
             for command in '7890':
@@ -131,6 +137,15 @@ class DeviceBoundaryTests(unittest.TestCase):
         port.in_waiting = 2
         self.assertIsNone(link.receive())
         self.assertEqual(link.receive(), 'end')
+
+    def test_split_pending_mask_is_one_complete_command(self):
+        port = Mock(in_waiting=2)
+        port.read.side_effect = [b'&0', b'5\nq']
+        link = VisionSerial(port)
+        self.assertIsNone(link.receive())
+        self.assertEqual(link.receive(), '&05')
+        port.in_waiting = 0
+        self.assertEqual(link.receive(), 'q')
 
     def test_response_frame_preserves_fixed_size_and_checksum(self):
         port = Mock()

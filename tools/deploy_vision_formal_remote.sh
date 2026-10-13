@@ -7,7 +7,7 @@ stage="${2:?missing stage directory}"
 cd "$stage"
 
 files=(
-  SWUST2026.py vision_capture.py vision_protocol.py vision_qr.py vision_targets.py vision_color_maintenance.py recognition.py qr_capture.py material_circle_fast.py station_ring.py
+  SWUST2026.py vision_capture.py vision_protocol.py vision_qr.py vision_targets.py vision_color_maintenance.py recognition.py qr_capture.py material_circle_fast.py raw_color_first.py station_ring.py
   material_center_calibration.py height_grasp.py mechanical_calibration_client.py
   calibration_web.py calibration_camera.py calibration_motion.py saved_mapping.py
   placement_calibration.py placement_calibration.html placement_calibration_ui.js

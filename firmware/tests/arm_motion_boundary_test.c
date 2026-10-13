@@ -78,7 +78,7 @@ int main(void)
         current_lift = 0;
         current_yaw = pose->yaw_command_deg;
         arm_stack_approach_pose(pose->push_mm,pose->lift_mm,current_yaw,1600,3000);
-        assert(current_lift == 67 && current_push == pose->push_mm);
+        assert(current_lift == pose->lift_mm && current_push == pose->push_mm);
         arm_stack_retract_pose(pose->push_mm,current_yaw,90.0f,1600,3000);
         assert(current_lift == 0 && current_push == ARM_RETRACT_PUSH_MM);
     }

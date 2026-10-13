@@ -7,10 +7,10 @@ import cv2
 import numpy as np
 from recognition import (RecognitionError, working_frame, material_top_circles, color_mask)
 from material_circle_fast import target_circles, undistort_maps
-from height_grasp import (solve as solve_height_grasp, target_height_mm as resolve_height_grasp,
+from height_grasp import (GraspDistanceError, solve as solve_height_grasp, target_height_mm as resolve_height_grasp,
                          pixel_at_reference_height, compensated_pose, pixel_for_body_xy_at_reference)
 from station_ring import (find_station_center, load_station_target, fine_station_crop,
-                         coarse_packet_center, station_coarse_packet, station_undistort)
+                         coarse_packet_center, station_coarse_packet, station_undistort, save_station_failure)
 from material_center_calibration import (center_bias, select_top_candidate, candidate_region_is_full)
 from vision_protocol import MSG_POSITION, MSG_ERROR
 
@@ -40,62 +40,113 @@ def load_height_vision_config():
         raise RecognitionError('RAW NEED CAL')
     return config
 
-def run_height_grasp_target(cameras, send, color, height_mm=None):
+def run_height_grasp_target(cameras, send, color, height_mm=None, allowed_colors=None,
+                            detector=material_top_circles, mask_fn=color_mask):
     """Locate a top circle on the undistorted frame and map its height.
 
     ``height_mm`` is the optional top height above ground. The STM32 packet and
     its configured gripper descent stays unchanged; only outgoing U/V move to
     the equivalent pixel on the MCU's compiled reference-height plane.
     """
+    from raw_color_first import RAW_CENTER_FALLBACK_ENABLED, RAW_CENTER_FALLBACK_SECONDS
+    started=time.monotonic()  # New request after the preceding raw/tray action.
     config=load_height_vision_config()
+    capture=cameras.material()
+    if allowed_colors:
+        from raw_color_first import pending_circles
+        allowed_colors=tuple(str(c) for c in allowed_colors)
+        color=allowed_colors[0]
+    tracked_colour=None
+    search_state={}  # No search policy is carried into the next grasp request.
     target_height=resolve_height_grasp(config,color,height_mm)
     matrix=np.asarray(config['camera_matrix'],dtype=float)
     distortion=np.asarray(config['distortion'],dtype=float)
-    capture=cameras.material()
     # Identical to cv2.undistort for this fixed 640x480 calibration, but the
     # Cache across requests; a changed saved calibration invalidates the map.
     map_x,map_y=undistort_maps(matrix,distortion)
-    started=time.monotonic()
     capture_seconds=detect_seconds=0.0
     frame_count=empty_count=unstable_count=0
+    outside_count=0
+    last_outside_log=started-1
     previous=None
     centers=[]
     missed=0
-    # The rotating material may take longer than a fixed timeout to enter view.
-    # Wait for this colour's stable top circle; never reuse a previous position.
+    # Prefer a fresh stable circle. After 20 seconds use the corrected frame
+    # centre, without claiming that its presence or colour was verified.
     while True:
         tick=time.monotonic()
         frame=cv2.remap(read_raw_frame(capture),map_x,map_y,cv2.INTER_LINEAR)
         capture_seconds+=time.monotonic()-tick
         frame_count+=1
-        # The yellow cylinder side can form a larger circle when the scene is dim.
-        # Keep yellow on the tested top-face radius; other colours retain their
-        # existing unconstrained radius search.
-        expected_radius=36 if str(color)=='2' else None
+        region_cache={}  # Rebuilt for every fresh image, including recovery.
+        # All colours use the measured top-face size. Small red marks or a
+        # large coloured ground rim must not become a grasp target.
+        expected_radius=36
         tick=time.monotonic()
-        rows=target_circles(frame,color,material_top_circles,color_mask,
-                           expected_radius,previous,
-                           force_full=missed>0 and missed%4==0)
+        fallback=bool(RAW_CENTER_FALLBACK_ENABLED) and time.monotonic()-started>=RAW_CENTER_FALLBACK_SECONDS
+        if fallback:
+            color=allowed_colors[0] if allowed_colors else color
+            target_height=resolve_height_grasp(config,color,height_mm)
+            rows=[dict(color=color,u=320.0,v=240.0,r=0.0,quality=0.0)]
+            previous=None;centers=[]
+        elif allowed_colors:
+            rows=pending_circles(frame,allowed_colors,detector,mask_fn,
+                                 expected_radius,previous,tracked_colour,missed,search_state)
+            viable=[]
+            for candidate in rows:
+                candidate_colour=str(candidate['color'])
+                if not candidate_region_is_full(frame,candidate,candidate_colour,mask_fn,region_cache):
+                    continue
+                try:
+                    candidate_height=resolve_height_grasp(config,candidate_colour,height_mm)
+                    bu,bv=center_bias(config,candidate_colour,candidate['u'],candidate['v'])
+                    pose=compensated_pose(config,candidate['u']+bu,candidate['v']+bv,
+                                          height_mm=candidate_height,input_undistorted=True)
+                    if pose['correction_x_mm'] or pose['correction_y_mm']:
+                        pu,pv=pixel_for_body_xy_at_reference(config,pose['x_mm'],pose['y_mm'])
+                    else:
+                        pu,pv=pixel_at_reference_height(config,candidate['u']+bu,candidate['v']+bv,candidate_height)
+                    if not 0<=round(pu)<=639 or not 0<=round(pv)<=479:continue
+                    solve_height_grasp(config,round(pu),round(pv))
+                except GraspDistanceError:
+                    outside_count+=1
+                    continue  # Other pending colours may already be reachable.
+                viable.append(candidate)
+            rows=viable
+        else:
+            rows=target_circles(frame,color,detector,mask_fn,
+                               expected_radius,previous,
+                               force_full=missed>=2)
         detect_seconds+=time.monotonic()-tick
         if not rows:
             empty_count+=1
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
+        if allowed_colors and previous is not None:
+            same_colour=[r for r in rows if str(r['color'])==tracked_colour]
+            if same_colour:rows=same_colour
+            else:previous=None;centers=[]
         if previous is not None:
             row=min(rows,key=lambda r:(r['u']-previous[0])**2+(r['v']-previous[1])**2)
             if (row['u']-previous[0])**2+(row['v']-previous[1])**2>8**2:
                 centers=[]
                 missed+=1
-                if missed>=6: previous=None
+                if missed>=2: previous=None
                 continue
         else:
             row=select_top_candidate(rows,config)
-        if not candidate_region_is_full(frame,row,color,color_mask):
+        if allowed_colors:
+            color=str(row['color'])
+            if color!=tracked_colour:
+                centers=[];previous=None
+            tracked_colour=color
+            target_height=resolve_height_grasp(config,color,height_mm)
+        if not fallback and not allowed_colors and not candidate_region_is_full(frame,row,color,mask_fn,region_cache):
             centers=[]
             missed+=1
-            if missed>=6: previous=None
+            if missed>=2: previous=None
             continue
         missed=0
         uv=np.array([row['u'],row['v']],dtype=float)
@@ -107,33 +158,70 @@ def run_height_grasp_target(cameras, send, color, height_mm=None):
         previous=uv
         # Colour, full top face and circle geometry are already checked above.
         # Two adjacent stable centres avoid waiting through most of a turn.
-        if len(centers)>=2:
+        if fallback or len(centers)>=2:
             averaged=np.mean(centers,axis=0)
             detected_u,detected_v=float(averaged[0]),float(averaged[1])
-            bias_u,bias_v=center_bias(config,color,detected_u,detected_v)
+            bias_u,bias_v=(0.0,0.0) if fallback else center_bias(config,color,detected_u,detected_v)
             corrected_u,corrected_v=detected_u+bias_u,detected_v+bias_v
-            solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
-                                    input_undistorted=True)
-            if solved['correction_x_mm'] or solved['correction_y_mm']:
-                output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
-            else:
-                output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
-            packet_u,packet_v=round(output_u),round(output_v)
-            if not 0<=packet_u<=639 or not 0<=packet_v<=479:
-                raise RecognitionError('HEIGHT PIXEL ERROR')
-            # Check what the unchanged MCU formula will calculate after pixel rounding.
-            encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            try:
+                solved=compensated_pose(config,corrected_u,corrected_v,height_mm=target_height,
+                                        input_undistorted=True)
+                if solved['correction_x_mm'] or solved['correction_y_mm']:
+                    output_u,output_v=pixel_for_body_xy_at_reference(config,solved['x_mm'],solved['y_mm'])
+                else:
+                    output_u,output_v=pixel_at_reference_height(config,corrected_u,corrected_v,target_height)
+                packet_u,packet_v=round(output_u),round(output_v)
+                if not 0<=packet_u<=639 or not 0<=packet_v<=479:
+                    # A visible edge target can map outside the MCU's pixel domain.
+                    # Wait for an encodable observation; never clip the XY mapping.
+                    outside_count+=1
+                    now=time.monotonic()
+                    if now-last_outside_log>=1:
+                        print('RAW_SKIP color=%s reason=HEIGHT_PIXEL_RANGE detected=%.1f,%.1f encoded=%d,%d' %
+                              (color,detected_u,detected_v,packet_u,packet_v),flush=True)
+                        last_outside_log=now
+                    previous=None; centers=[]
+                    continue
+                # Check what the unchanged MCU formula will calculate after pixel rounding.
+                encoded=solve_height_grasp(config,packet_u,packet_v,input_undistorted=True)
+            except GraspDistanceError as exc:
+                # Wait for this colour to rotate into reach. Discard the old
+                # seed so a different reachable position can be acquired.
+                outside_count+=1
+                now=time.monotonic()
+                if now-last_outside_log>=1:
+                    print('RAW_RETRY color=%s reason=PUSH_RANGE detail=%s' % (color,exc),flush=True)
+                    last_outside_log=now
+                previous=None; centers=[]; missed=0
+                continue
             error=np.hypot(encoded['x_mm']-solved['x_mm'],encoded['y_mm']-solved['y_mm'])
             if error>2:
                 raise RecognitionError('HEIGHT MAP ERROR')
+            if fallback:
+                print('RAW_CENTER_FALLBACK color=%s waited_s=%.1f UV=320,240 colour_verified=0' %
+                      (color,time.monotonic()-started),flush=True)
             print('RAW circle: U=%.1f V=%.1f bias=%.1f,%.1f top=%.1f sent=%d,%d XY error=%.2f mm push=%.1f yaw=%.1f lift=%.1f' %
                   (detected_u,detected_v,bias_u,bias_v,target_height,packet_u,packet_v,error,
                    encoded['push_mm'],encoded['yaw_deg'],encoded['lift_mm']),flush=True)
-            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d' %
+            print('RAW_TIMING color=%s total_ms=%.0f frames=%d capture_ms=%.0f detect_ms=%.0f empty=%d unstable=%d outside=%d' %
                   (color,(time.monotonic()-started)*1000,frame_count,
-                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count),flush=True)
-            send('%04d%04d%s0'%(packet_u,packet_v,color),MSG_POSITION)
+                   capture_seconds*1000,detect_seconds*1000,empty_count,unstable_count,outside_count),flush=True)
+            try:
+                from material_center_calibration import queue_raw_observation
+                queue_raw_observation(frame,dict(color=str(color),u=detected_u,v=detected_v,
+                    source='timeout_center' if fallback else 'detected_circle',colour_verified=not fallback,
+                    radius=float(row['r']),quality=float(row.get('quality',0)),
+                    packet_u=int(packet_u),packet_v=int(packet_v),
+                    push_mm=float(encoded['push_mm']),yaw_deg=float(encoded['yaw_deg'])),
+                    str(Path(__file__).resolve().parent/'raw_target_captures'))
+            except Exception as exc:
+                print('RAW archive skipped:',exc,flush=True)
+            # F identifies a response to a pending-colour request. Legacy
+            # single-colour replies retain 0, so mixed program versions cannot
+            # mistake a station/tray detection for this mode's raw grasp.
+            send('%04d%04d%s%s'%(packet_u,packet_v,color,'F' if allowed_colors else '0'),MSG_POSITION)
             return
+
 
 def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
     """Correct native capture pixels before cropping or ring refinement."""
@@ -169,14 +257,25 @@ def run_station_center(cameras, send, precision="coarse"):
         return False
     width, height = (1920, 1080) if fine else (640, 480)
     try:
-        capture=cameras.ring((width, height))
+        capture = cameras.ring((width, height))
     except (RecognitionError, OSError, ValueError, cv2.error):
+        send("camera_error", MSG_ERROR)
+        return False
+    if not capture.isOpened():
         send("camera_error", MSG_ERROR)
         return False
     stable_required = 2
     center_samples = []
     line_samples = []
+    sample_kind = None
+    search_samples = []
     started = time.time()
+    last_frame = None
+    frames_read = 0
+    frames_detected = 0
+    blank_frames = 0
+    no_ground_rings = False
+    coarse_previous = None
 
     while time.time() - started < 8.0:
         ok, frame = capture.read()
@@ -189,12 +288,29 @@ def run_station_center(cameras, send, precision="coarse"):
             print('STATION view error:', exc)
             send(str(exc), MSG_ERROR)
             return False
+        last_frame = frame
+        frames_read += 1
+        diagnostics={}
         result = find_station_center(frame, fine=fine, target=target,
-                                     previous=center_samples[-1] if fine and center_samples else None)
+                                     previous=(center_samples[-1] if fine and center_samples else coarse_previous),
+                                     diagnostics=diagnostics)
+        blank_frames = blank_frames+1 if diagnostics.get('ground_rings')==0 else 0
+        if not fine and blank_frames>=3:
+            no_ground_rings=True
+            break
         if result is None:
+            coarse_previous = None
             center_samples = []
             line_samples = []
             continue
+        if not fine:
+            coarse_previous = result.get('circles')
+        frames_detected += 1
+        kind = result.get('kind', 'center')
+        identity=(kind,result.get('search_axis','x'))
+        if identity != sample_kind:
+            center_samples, line_samples, search_samples = [], [], []
+        sample_kind = identity
         center = (float(result['u']), float(result['v']))
 
         # Several concentric edges can move the Hough centre by a few pixels.
@@ -204,15 +320,25 @@ def run_station_center(cameras, send, precision="coarse"):
                 or (not fine and abs(float(result['line_angle_deg']) - line_samples[-1]) > 1.2)):
             center_samples = []
             line_samples = []
+            search_samples = []
         center_samples.append(center)
         center_samples = center_samples[-stable_required:]
         if not fine:
             line_samples.append(float(result['line_angle_deg']))
             line_samples = line_samples[-stable_required:]
+        if kind == 'search':
+            search_samples.append(float(result['search_mm']))
+            search_samples = search_samples[-stable_required:]
         if len(center_samples) >= stable_required:
             # Preserve subpixel medians until the packet's origin shift is applied.
             center = tuple(float(value) for value in np.median(center_samples, axis=0))
             try:
+                if kind == 'search':
+                    packet = station_coarse_packet(dict(kind='search', search_axis=result.get('search_axis','x'),
+                                                       search_mm=float(np.median(search_samples))))
+                    print('STATION two-ring search packet=%s' % packet)
+                    send(packet, MSG_POSITION)
+                    return True
                 packet_center = tuple(int(round(value)) for value in center) if fine else coarse_packet_center(center, target)
                 packet = (f"{packet_center[0]:04}{packet_center[1]:04}2" if fine else
                           station_coarse_packet({'u': center[0], 'v': center[1],
@@ -226,5 +352,16 @@ def run_station_center(cameras, send, precision="coarse"):
             return True
 
     print('STATION %s middle ring unavailable' % precision)
-    send("000000004", MSG_POSITION)
+    send("000000004N" if no_ground_rings else "000000004", MSG_POSITION)
+    # Reply first; disk IO must not delay the controller's retry/fallback.
+    try:
+        saved = save_station_failure(last_frame, dict(
+            precision=precision, target=list(target), frames_read=frames_read,
+            frames_detected=frames_detected, stable_frames=len(center_samples),
+            reason='no_ground_ring' if no_ground_rings else ('unstable' if frames_detected else 'no_valid_ring'),
+            captured_at=time.time()), os.getenv('SWUST_STATION_FAILURE_ARCHIVE',
+                str(Path(__file__).resolve().parent / 'station_failure_captures')))
+        print('STATION failure image:', saved)
+    except (OSError, ValueError, cv2.error) as exc:
+        print('STATION failure archive error:', exc)
     return False

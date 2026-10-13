@@ -26,7 +26,7 @@ class VisionSerial:
         if self.port.in_waiting:
             self.pending += self.port.read(self.port.in_waiting).decode('ascii', errors='ignore')
         self.pending = self.pending.lstrip('\r\n ')
-        if self.pending.startswith('~'):
+        if self.pending.startswith(('~','&')):
             if '\n' not in self.pending:
                 if len(self.pending) > 32:
                     self.pending = ''

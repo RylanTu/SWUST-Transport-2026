@@ -9,6 +9,10 @@ import numpy as np
 PUSH_MAX_MM = 190
 
 
+class GraspDistanceError(ValueError):
+    """A valid observation whose slide distance is outside the usable range."""
+
+
 def polar_inverse(x_mm, y_mm, geometry):
     """Inverse geometry of a rotating arm with a radial linear slide."""
     dx=float(x_mm)-geometry['pivot_x_mm']
@@ -164,8 +168,11 @@ def compensated_pose(config, u, v, height_mm, input_undistorted=False):
     if not dx and not dy: return dict(base,correction_x_mm=0.0,correction_y_mm=0.0)
     x,y=base['x_mm']+dx,base['y_mm']+dy
     polar=polar_inverse(x,y,config)
-    if not config['push_min_mm']<=polar['push_mm']<=min(config['push_max_mm'], PUSH_MAX_MM) or not config['yaw_min_deg']<=polar['yaw_deg']<=config['yaw_max_deg']:
+    if not config['yaw_min_deg']<=polar['yaw_deg']<=config['yaw_max_deg']:
         raise ValueError('精细补偿后目标超出机械臂范围')
+    if not config['push_min_mm']<=polar['push_mm']<=min(config['push_max_mm'], PUSH_MAX_MM):
+        raise GraspDistanceError('精细补偿后推出%.1f超出[%s,%s]' %
+            (polar['push_mm'],config['push_min_mm'],min(config['push_max_mm'],PUSH_MAX_MM)))
     return dict(base,x_mm=x,y_mm=y,**polar,correction_x_mm=dx,correction_y_mm=dy)
 
 
@@ -304,14 +311,16 @@ def solve(c, u, v, height=None, input_undistorted=False):
     push=polar['push_mm'];yaw=polar['yaw_deg']
     lift=c['grasp_lift_mm'] if 'grasp_lift_mm' in c else (c['lift_zero_height_mm']-z)*c['lift_per_mm']
     violations=[]
-    if not c['push_min_mm']<=push<=min(c['push_max_mm'], PUSH_MAX_MM):
+    push_outside=not c['push_min_mm']<=push<=min(c['push_max_mm'], PUSH_MAX_MM)
+    if push_outside:
         violations.append('推出%.1f不在[%s,%s]'%(push,c['push_min_mm'],min(c['push_max_mm'], PUSH_MAX_MM)))
     if not c['yaw_min_deg']<=yaw<=c['yaw_max_deg']:
         violations.append('机械臂角度%.1f不在[%s,%s]'%(yaw,c['yaw_min_deg'],c['yaw_max_deg']))
     if not 0<=lift<=135:
         violations.append('升降%.1f不在[0,135]'%lift)
     if violations:
-        raise ValueError('目标超出机械臂可达范围，拒绝夹取：'+'；'.join(violations))
+        error_type=GraspDistanceError if push_outside and len(violations)==1 else ValueError
+        raise error_type('目标超出机械臂可达范围，拒绝夹取：'+'；'.join(violations))
     return dict(x_mm=float(xy[0]),y_mm=float(xy[1]),**polar,lift_mm=lift)
 
 
