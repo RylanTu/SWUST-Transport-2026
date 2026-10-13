@@ -4,8 +4,9 @@ import subprocess
 import re
 import tempfile
 root = Path(__file__).resolve().parents[2]
-code = (root / 'firmware/app/robot_startup.c').read_text(encoding='utf-8')
-state = code[code.index('typedef struct'):code.index('} PrestartState;') + len('} PrestartState;')]
+code = (root / 'firmware/app/main.c').read_text(encoding='utf-8')
+section = code.index('路线确认、发车与陀螺仪标定')
+state = code[code.index('typedef struct', section):code.index('} PrestartState;') + len('} PrestartState;')]
 start = re.search(r'static uint8_t prestart_receive\([^;]+\)\n\{', code).start()
 state += '\n' + code[start:code.index('/* PRESTART_TEST_END */')]
 header = (root / 'firmware/drivers/vision_uart/uart6_ckp.h').read_text()

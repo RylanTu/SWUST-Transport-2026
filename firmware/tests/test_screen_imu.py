@@ -40,7 +40,7 @@ int main(void){HMI_RoutePacket p;unsigned i;
             subprocess.run([str(binary)],check=True)
 
     def test_hold_calibrate_deduplicate_exit_and_failure(self):
-        source = (Path(__file__).resolve().parents[1] / 'app/robot_startup.c').read_text(encoding='utf-8')
+        source = (Path(__file__).resolve().parents[1] / 'app/main.c').read_text(encoding='utf-8')
         implementation = source.split('/* SCREEN_IMU_IMPL_BEGIN */')[1].split('/* SCREEN_IMU_IMPL_END */')[0]
         program = r'''
 #include <assert.h>

@@ -3,7 +3,7 @@ from pathlib import Path
 import re, subprocess, tempfile
 ROOT=Path(__file__).resolve().parents[2]
 APP=ROOT/'firmware/app'
-source=(APP/'robot_navigation.c').read_text(encoding='utf8')
+source=(APP/'main.c').read_text(encoding='utf8')
 def function(name):
     match=re.search(r'^static (?:uint8_t|float|void) '+name+r'\([^;{}]*\)\s*\{',source,re.M)
     end=match.end();depth=1

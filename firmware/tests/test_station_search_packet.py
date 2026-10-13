@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-p=ROOT/('firmware/app/robot_navigation.c' if (ROOT/'firmware/app/robot_navigation.c').exists() else 'firmware/app/main.c')
+p=ROOT/'firmware/app/main.c'
 s=p.read_text(encoding='utf-8');a=s.index('static uint8_t station_search_distance(');b=s.index('static uint8_t station_align_line(',a)
 fixture=r'''
 #include <assert.h>

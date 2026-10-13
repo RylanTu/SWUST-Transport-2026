@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-source=ROOT/('firmware/app/robot_startup.c' if (ROOT/'firmware/app/robot_startup.c').exists() else 'firmware/app/main.c')
+source=ROOT/'firmware/app/main.c'
 s=source.read_text(encoding='utf-8')
 a=s.index('static void hmi_prestart_reply(const PrestartState *s)\n{');b=s.index('/* CAL_BRIDGE_TEST_BEGIN',a)
 function=s[a:b]

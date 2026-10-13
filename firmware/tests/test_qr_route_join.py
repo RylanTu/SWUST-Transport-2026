@@ -3,14 +3,15 @@ from source_for_tests import read_main
 from pathlib import Path
 import subprocess
 import tempfile
+import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = read_main(ROOT / 'firmware/app/main.c')
 NAV = (ROOT / 'firmware/app/navigation_config.h').read_text(encoding='utf-8')
-internal=(ROOT/'firmware/app/robot_internal.h').read_text(encoding='utf-8')
+internal=(ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
 GRAPH = '\n'.join(line for line in internal.splitlines() if line.startswith('#define NAV_'))+'\n'
-GRAPH += internal[internal.index('typedef struct { int16_t x,y; } NavPoint;'):internal.index('/* Shared match state;')]
+GRAPH += internal[internal.index('typedef struct { int16_t x,y; } NavPoint;'):internal.index('/* 比赛公共状态声明，')]
 GRAPH += MAIN[MAIN.index('static const NavPoint nav_points'):MAIN.index('/* ROUTE_GRAPH_TEST_END */')]
 JOIN = MAIN[MAIN.index('static uint8_t nav_join_qr_route('):
             MAIN.index('uint8_t navigate_start_to_qr(',
@@ -110,14 +111,20 @@ def test_joined_route():
         c_path = Path(directory) / 'qr_route.c'
         exe_path = Path(directory) / 'qr_route.exe'
         for curves in (1, 0):
-            nav = NAV.replace('#define NAV_CURVE_ENABLED 1',
-                              '#define NAV_CURVE_ENABLED %d' % curves)
+            nav = NAV
+            flags=dict(re.findall(r'^#define (\w+) ([01])$',
+                (ROOT/'firmware/app/robot_build_config.h').read_text(encoding='utf-8'),re.M))
+            flags['NAV_CURVE_ENABLED']=str(curves)
+            defines=['-DROBOT_BUILD_CONFIG_H']+['-D'+k+'='+v for k,v in flags.items()]
             source = ('#include <stdint.h>\n#include <stdlib.h>\n' + nav + '\n' +
                       GRAPH + '\n' + HARNESS + JOIN + SUITE)
             c_path.write_text(source, encoding='utf-8')
             subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror',
+                            '-Wno-unused-function',
                             '-I', str(ROOT / 'firmware/drivers/board'),
-                            str(c_path), '-lm', '-o', str(exe_path)], check=True)
+                            '-I', str(ROOT / 'firmware/app'),
+                            str(c_path), str(ROOT/'firmware/app/robot_parameters.c'),
+                            '-lm', '-o', str(exe_path)]+defines, check=True)
             subprocess.run([str(exe_path)], check=True)
 
 

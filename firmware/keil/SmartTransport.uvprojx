@@ -865,40 +865,10 @@
               <FilePath>..\app\main.c</FilePath>
             </File>
 <File>
-              <FileName>robot_app.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_app.c</FilePath>
-            </File>
-<File>
-              <FileName>robot_io.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_io.c</FilePath>
-            </File>
-<File>
-              <FileName>robot_startup.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_startup.c</FilePath>
-            </File>
-<File>
-              <FileName>robot_navigation.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_navigation.c</FilePath>
-            </File>
-<File>
                 <FileName>robot_parameters.c</FileName>
                 <FileType>1</FileType>
                 <FilePath>..\app\robot_parameters.c</FilePath>
               </File>
-  <File>
-              <FileName>robot_arm.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_arm.c</FilePath>
-            </File>
-<File>
-              <FileName>robot_placement.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\app\robot_placement.c</FilePath>
-            </File>
             <File>
               <FileName>stm32f4xx_it.c</FileName>
               <FileType>1</FileType>

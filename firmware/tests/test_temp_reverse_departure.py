@@ -2,7 +2,6 @@ from pathlib import Path
 import subprocess,tempfile,re
 ROOT=Path(__file__).resolve().parents[2]
 p=ROOT/'firmware/app/main.c'
-if (ROOT/'firmware/app/robot_navigation.c').exists(): p=ROOT/'firmware/app/robot_navigation.c'
 s=p.read_text(encoding='utf-8')
 def function(name):
  m=list(re.finditer(r'(?:static )?[^;\n]+\b'+name+r'\([^;]*?\)\s*\{',s))[-1]

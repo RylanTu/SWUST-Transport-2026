@@ -2,7 +2,6 @@ from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 p=ROOT/'firmware/app/main.c'
-if (ROOT/'firmware/app/robot_navigation.c').exists(): p=ROOT/'firmware/app/robot_navigation.c'
 s=p.read_text(encoding='utf-8')
 a=s.index('/* NAV_TEMP_RAW_DISTANCE_BEGIN */');b=s.index('/* NAV_TEMP_RAW_DISTANCE_END */')
 c=s.index('/* NAV_LATERAL_ROUTE_BEGIN */');d=s.index('/* NAV_LATERAL_ROUTE_END */')

@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-SOURCE=ROOT/'firmware/app/robot_navigation.c'
+SOURCE=ROOT/'firmware/app/main.c'
 s=SOURCE.read_text(encoding='utf-8');a=s.index('static float nav_raw_lateral_extra(');b=s.index(chr(10)+'}'+chr(10),a)+3
 code='#include <stdint.h>\n#include <assert.h>\n#include "navigation_config.h"\ntypedef enum {ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP} Station;\n'+s[a:b]+"""
 int main(void) {
