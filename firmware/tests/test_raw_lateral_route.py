@@ -11,7 +11,7 @@ harness=r"""
 #include <math.h>
 #include <assert.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #define NAV_POINT_CALIBRATION_MODE 0
 typedef enum {ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP} Station;
 typedef struct {int x,y;} NavPoint;

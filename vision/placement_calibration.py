@@ -104,7 +104,7 @@ class PlacementCalibration:
 
 
 def header(data):
-    """导出C定义，替换robot_parameters.c的放置姿态标记段。"""
+    """导出C定义，替换robot_config.h的放置姿态标记段。"""
     data = validate(data)
     tray = data['tray']
     rows = ['/* BEGIN_PLACEMENT_POSES */',

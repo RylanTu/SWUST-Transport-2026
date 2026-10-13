@@ -11,7 +11,7 @@ typedef struct { unsigned grasp_ok; } MatchStats;
 #define YAW_RAW_CENTER_ANGLE_DEG 180.0f
 #define YAW_HOME_ANGLE_DEG 135.0f
 #define PLACEMENT_TRAY_CONFIRMED 1
-#include "../app/placement_config.h"
+#include "../app/robot_config.h"
 
 static volatile uint8_t Serial_RxFlag, Serial_RxType;
 static uint8_t Serial_RxPacket[9];
@@ -113,7 +113,7 @@ static uint8_t mock_defer_last(uint8_t batch,uint8_t slot,MatchStats *stats,
 }
 #define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
     mock_defer_last(batch,slot,stats,push,lift,yaw)
-#include "../app/raw_height_grasp.h"
+#include "../../tmp/firmware-test-headers/raw_height_grasp.h"
 
 int main(void)
 {

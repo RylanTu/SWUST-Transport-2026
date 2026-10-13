@@ -1,4 +1,6 @@
 """Exercise the actual final-grasp/departure functions without motor I/O."""
+from source_for_tests import prepare_test_headers
+prepare_test_headers()
 from source_for_tests import read_main, c_function
 from pathlib import Path
 import subprocess
@@ -11,7 +13,7 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include "placement_config.h"
+#include "robot_config.h"
 static float current_push,current_yaw;
 static int current_lift,match_stats;
 static uint8_t tray_clearance_pending;

@@ -14,3 +14,9 @@ def c_function(source, name):
         elif source[index]=='}': depth-=1
         index+=1
     return source[match.start():index]+'\n'
+
+
+def read_inline(path, name):
+    """读取main.c中的算法分区，供C模拟测试使用。"""
+    source=path.read_text(encoding='utf-8')
+    return source.split('/* INLINE_BEGIN '+name+' */',1)[1].split('/* INLINE_END '+name+' */',1)[0]

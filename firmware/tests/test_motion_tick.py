@@ -13,7 +13,7 @@ prefix=r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #include "motion_status.h"
 #include "heading_pd.h"
 #include "pid_angle_error.h"

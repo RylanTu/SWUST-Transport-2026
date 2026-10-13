@@ -1,10 +1,6 @@
 #ifndef SERVO_MOTION_PROFILE_H
 #define SERVO_MOTION_PROFILE_H
-/* 单位是指令角速度，不是轴实测速度；PWM周期保持20ms。 */
-extern const float ARM_SERVO_RATE_DEG_S;
-extern const float TRAY_SERVO_RATE_DEG_S;
-extern const float SERVO_RAMP_FRACTION;
-extern const float GRIP_CLOSE_TIME_MS;
+#include "robot_config.h"
 static float servo_profile_duration(float delta,float rate,float minimum)
 {
     float ms=1000.0f*delta/(rate*(1.0f-SERVO_RAMP_FRACTION));

@@ -19,7 +19,7 @@
 #include "turn_pd.h"
 #include "motion_status.h"
 #include "Serial.h"
-#include "../../app/navigation_config.h"
+#include "robot_config.h"
 
 #if NAV_TRANSLATION_CONTROL_MODE == 1
 #include "chassis_position_stream.h"

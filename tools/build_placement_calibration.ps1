@@ -1,7 +1,7 @@
 param([string]$KeilPath = 'D:/Keil5/UV4/UV4.exe')
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$source = Join-Path $repoRoot 'firmware/app/robot_build_config.h'
+$source = Join-Path $repoRoot 'firmware/app/robot_config.h'
 $original = [IO.File]::ReadAllBytes($source)
 try {
     $text = [Text.Encoding]::UTF8.GetString($original)

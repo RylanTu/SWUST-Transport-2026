@@ -11,7 +11,7 @@ harness=r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #include "route_path_profile.h"
 typedef enum { ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP } Station;
 typedef struct { int x,y; } NavPoint;

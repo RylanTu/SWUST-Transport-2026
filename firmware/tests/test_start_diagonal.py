@@ -11,7 +11,7 @@ HARNESS=r'''
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 static float nav_heading_target=0,x_command,y_command;
 static unsigned calls;
 static void PID_car_move_distance(float x,float y,float yaw,float speed) {

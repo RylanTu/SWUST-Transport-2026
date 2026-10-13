@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
-#include "../app/navigation_config.h"
+#include "../app/robot_config.h"
 typedef struct {int x,y;} Point;
 static const Point points[9]=NAV_POINT_INITIALIZER;
 int main(void) {

@@ -1,4 +1,6 @@
 """Compile the actual PWM axis scheduler and retract policy with a virtual clock."""
+from source_for_tests import prepare_test_headers
+prepare_test_headers()
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,7 +13,7 @@ HARNESS = r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
-#include "placement_config.h"
+#include "robot_config.h"
 #include "axis_motion_timing.h"
 typedef struct { float from,target; uint32_t end; } Model;
 static uint32_t now,yaw_end;

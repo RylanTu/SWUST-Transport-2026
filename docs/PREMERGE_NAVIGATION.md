@@ -1,6 +1,6 @@
 # Premerge 当前导航参数
 
-参数统一在 `firmware/app/navigation_config.h` 修改。
+参数统一在 `firmware/app/robot_config.h` 修改。
 
 | 项目 | 当前值 |
 |---|---|

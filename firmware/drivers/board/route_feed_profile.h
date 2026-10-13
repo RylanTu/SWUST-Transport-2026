@@ -1,7 +1,7 @@
 #ifndef ROUTE_FEED_PROFILE_H
 #define ROUTE_FEED_PROFILE_H
 #include "route_path_profile.h"
-#include "../../app/navigation_config.h"
+#include "robot_config.h"
 
 /* 添加速度边界，不改变几何路径分段。 */
 #define ROUTE_FEED_MAX_PARTS (ROUTE_PATH_MAX_PARTS + 2)

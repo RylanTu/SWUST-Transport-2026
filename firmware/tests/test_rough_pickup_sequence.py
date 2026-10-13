@@ -11,7 +11,7 @@ harness = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include "placement_config.h"
+#include "robot_config.h"
 #define PLACE_STAGE_ROUGH 0
 #define PENDING_TRAY_ROUGH 2
 static int match_stats,closed,released,returns,deferred;

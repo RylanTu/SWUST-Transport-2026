@@ -2,7 +2,7 @@
 #define TURN_PD_H
 #include <math.h>
 #include <stdint.h>
-#include "../../app/navigation_config.h"
+#include "robot_config.h"
 /* 粗旋转状态独立于平移；微分单位保持每50ms角度变化。 */
 typedef struct { float previous_error, derivative; uint32_t stamp; } TurnPD;
 static __inline void turn_pd_reset(TurnPD *s,float error,uint32_t stamp)

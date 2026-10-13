@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <math.h>
-#include "../app/station_one_pass.h"
+#include "../../tmp/firmware-test-headers/station_one_pass.h"
 
 int main(void)
 {

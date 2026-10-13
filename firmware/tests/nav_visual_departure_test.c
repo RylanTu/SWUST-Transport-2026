@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "../app/nav_visual_departure.h"
+#include "nav_visual_departure.h"
 
 static void near(float actual, float expected)
 {

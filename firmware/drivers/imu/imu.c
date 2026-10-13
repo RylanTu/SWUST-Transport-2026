@@ -3,7 +3,7 @@
 #include "delay.h"
 #include "timer.h"
 #include "PWM.h"
-#include "navigation_config.h"
+#include "robot_config.h"
 
 #define ACC_UPDATE		0x01
 #define GYRO_UPDATE		0x02

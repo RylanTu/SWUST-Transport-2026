@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include "../drivers/board/route_feed_profile.h"
 #include "../drivers/board/route_curve_profile.h"
-#include "../app/navigation_config.h"
+#include "../app/robot_config.h"
 
 static void check(const RoutePathPoint *points,unsigned count,float speed,float corner,float ramp)
 {

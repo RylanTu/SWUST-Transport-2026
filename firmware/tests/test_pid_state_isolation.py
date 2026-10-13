@@ -10,7 +10,7 @@ prefix=r'''
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #include "turn_settle.h"
 #include "pid_angle_error.h"
 #include "motion_status.h"

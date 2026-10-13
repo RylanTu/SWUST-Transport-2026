@@ -1,4 +1,6 @@
 """Exercise the standalone distance-test workflow without real hardware."""
+from source_for_tests import prepare_test_headers
+prepare_test_headers()
 from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
@@ -10,7 +12,7 @@ prefix=r'''
 #include <math.h>
 #include <setjmp.h>
 #define __CAN_H
-#include "navigation_config.h"
+#include "robot_config.h"
 #include "motion_status.h"
 #define S_CPOS 10
 static jmp_buf finished;

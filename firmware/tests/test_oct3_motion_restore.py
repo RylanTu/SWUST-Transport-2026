@@ -22,7 +22,7 @@ harness=r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 static uint32_t route_ramp_ms=0,route_brake_ms=0;
 static void (*pid_overlap_work)(void);
 static unsigned calls,expected_ms;

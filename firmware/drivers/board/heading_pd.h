@@ -2,7 +2,7 @@
 #define HEADING_PD_H
 #include <math.h>
 #include <stdint.h>
-#include "../../app/navigation_config.h"
+#include "robot_config.h"
 /* 微分增益保持每50ms角度变化的原单位；只对平移滤波，原地旋转使用独立状态。 */
 typedef struct { float previous_error,derivative; } HeadingPD;
 static __inline void heading_pd_reset(HeadingPD *s,float error)

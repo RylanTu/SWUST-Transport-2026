@@ -890,9 +890,9 @@
                 <FilePath>..\app\nav_distance_test.h</FilePath>
               </File>
               <File>
-                <FileName>robot_build_config.h</FileName>
+                <FileName>robot_config.h</FileName>
                 <FileType>5</FileType>
-                <FilePath>..\app\robot_build_config.h</FilePath>
+                <FilePath>..\app\robot_config.h</FilePath>
               </File>
             </Files>
         </Group>

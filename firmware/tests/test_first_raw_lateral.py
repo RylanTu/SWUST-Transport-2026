@@ -3,7 +3,7 @@ import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 SOURCE=ROOT/'firmware/app/main.c'
 s=SOURCE.read_text(encoding='utf-8');a=s.index('static float nav_raw_lateral_extra(');b=s.index(chr(10)+'}'+chr(10),a)+3
-code='#include <stdint.h>\n#include <assert.h>\n#include "navigation_config.h"\ntypedef enum {ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP} Station;\n'+s[a:b]+"""
+code='#include <stdint.h>\n#include <assert.h>\n#include "robot_config.h"\ntypedef enum {ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP} Station;\n'+s[a:b]+"""
 int main(void) {
  assert(nav_raw_lateral_extra(2,ST_QR,ST_RAW,0)==-40);
  assert(nav_raw_lateral_extra(2,ST_ROUGH,ST_RAW,1)==0);

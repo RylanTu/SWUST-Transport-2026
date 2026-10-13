@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include "../app/placement_config.h"
+#include "../app/robot_config.h"
 
 static float current_push;
 static int current_lift;
@@ -40,7 +40,7 @@ static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
     current_yaw = yaw;
     return 0;
 }
-#include "../app/arm_motion_boundary.h"
+#include "../../tmp/firmware-test-headers/arm_motion_boundary.h"
 
 static void run_pose(float start_push, float push, int lift,
                      unsigned expect_diagonals)

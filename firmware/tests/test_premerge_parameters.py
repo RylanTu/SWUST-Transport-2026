@@ -15,7 +15,7 @@ header=r"""
 #include <assert.h>
 #include <stdint.h>
 #include <math.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 typedef struct {float x,y;} NavPoint;
 typedef struct {uint8_t count,nodes[9];} NavLeg;
 typedef enum {ST_START,ST_QR,ST_RAW,ST_ROUGH,ST_TEMP} Station;
@@ -43,7 +43,7 @@ int main(void) {
     return 0;
 }
 """
-flags=dict(re.findall(r'^#define (\w+) ([01])$',(APP/'robot_build_config.h').read_text(encoding='utf8'),re.M))
+flags=dict(re.findall(r'^#define (\w+) ([01])$',(APP/'robot_config.h').read_text(encoding='utf8'),re.M))
 with tempfile.TemporaryDirectory() as folder:
     file=Path(folder)/'test.c';file.write_text(header+functions+suite)
     for ratio,lateral in ((0,1),(1,1),(1,0)):

@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <math.h>
 #define __CAN_H
-#include "../app/navigation_config.h"
+#include "../app/robot_config.h"
 #define S_CPOS 10
 static int32_t actual[4];
 static uint32_t sequence[4];

@@ -14,7 +14,7 @@ harness = r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #define STATION_HEADING_TOLERANCE_DEG 2.0f
 #define USART2 0
 #define USART_IT_RXNE 0

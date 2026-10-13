@@ -8,7 +8,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = read_main(ROOT / 'firmware/app/main.c')
-NAV = (ROOT / 'firmware/app/navigation_config.h').read_text(encoding='utf-8')
+NAV = (ROOT / 'firmware/app/robot_config.h').read_text(encoding='utf-8')
 internal=(ROOT/'firmware/app/main.c').read_text(encoding='utf-8')
 GRAPH = '\n'.join(line for line in internal.splitlines() if line.startswith('#define NAV_'))+'\n'
 GRAPH += internal[internal.index('typedef struct { int16_t x,y; } NavPoint;'):internal.index('/* 比赛公共状态声明，')]
@@ -113,7 +113,7 @@ def test_joined_route():
         for curves in (1, 0):
             nav = NAV
             flags=dict(re.findall(r'^#define (\w+) ([01])$',
-                (ROOT/'firmware/app/robot_build_config.h').read_text(encoding='utf-8'),re.M))
+                (ROOT/'firmware/app/robot_config.h').read_text(encoding='utf-8'),re.M))
             flags['NAV_CURVE_ENABLED']=str(curves)
             defines=['-DROBOT_BUILD_CONFIG_H']+['-D'+k+'='+v for k,v in flags.items()]
             source = ('#include <stdint.h>\n#include <stdlib.h>\n' + nav + '\n' +

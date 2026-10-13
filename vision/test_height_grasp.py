@@ -1,4 +1,4 @@
-from source_for_tests import read_main
+from source_for_tests import read_main, read_inline
 import ast
 from pathlib import Path
 import subprocess
@@ -59,11 +59,11 @@ class HeightGraspTests(unittest.TestCase):
         self.assertIn('RH_PUSH_MAX_MM 190.0f',header(c))
     def test_raw_flow_waits_and_does_not_move_chassis(self):
         root=Path(__file__).resolve().parents[1]
-        source=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
+        source=read_inline(root/'firmware/app/main.c','raw_height_grasp.h')
         self.assertNotIn('move_all1(',source)
         self.assertNotIn('nav_camera_adjust',source)
         main=read_main(root/'firmware/app/main.c')
-        start=main.index('uint8_t collect_batch(',main.index('#include "raw_height_grasp.h"'))
+        start=main.index('uint8_t collect_batch(',main.index('/* INLINE_BEGIN raw_height_grasp.h */'))
         self.assertIn('returnraw_height_collect(batch,plan,stats);', ''.join(main[start:start+180].split()))
         self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
@@ -177,9 +177,9 @@ class HeightGraspTests(unittest.TestCase):
 
     def test_firmware_matches_python(self):
         root=Path(__file__).resolve().parents[1]
-        src=(root/'firmware/app/raw_height_grasp.h').read_text(encoding='utf-8')
+        src=read_inline(root/'firmware/app/main.c','raw_height_grasp.h')
         src=src[:src.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
-        src=src.replace('#include "arm_motion_boundary.h"\n','')
+        src='#include "raw_height_config.h"\n'+src
         c=calibrate(fixture())
         expected=solve(c,350,200)
         with tempfile.TemporaryDirectory() as d:
@@ -193,12 +193,9 @@ class HeightGraspTests(unittest.TestCase):
 
     def test_firmware_full_frame_accepts_extrapolated_pixel(self):
         root=Path(__file__).resolve().parents[1]
-        firmware_header=root/'firmware/app/raw_height_grasp.h'
-        if not firmware_header.exists():
-            firmware_header=Path(__file__).with_name('raw_height_grasp.h')
-        source=firmware_header.read_text(encoding='utf-8')
+        source=read_inline(root/'firmware/app/main.c','raw_height_grasp.h')
         source=source[:source.index('static uint8_t raw_height_wait_prefetched')]+'\n#endif\n'
-        source=source.replace('#include "arm_motion_boundary.h"\n','')
+        source='#include "raw_height_config.h"\n'+source
         config=calibrate(dict(fixture(),sampled_pixel_hull=[[300,180],[340,180],[340,220],[300,220]],full_frame_fit=True))
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d)

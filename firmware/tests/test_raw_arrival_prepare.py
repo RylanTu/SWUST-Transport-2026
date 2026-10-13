@@ -12,7 +12,7 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include "placement_config.h"
+#include "robot_config.h"
 #define BASIC_MOTION_ONLY 0
 #define NAV_POINT_CALIBRATION_MODE 0
 #define YAW_RAW_CENTER_ANGLE_DEG 187.9f

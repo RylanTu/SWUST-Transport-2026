@@ -5,10 +5,8 @@
 #include "delay.h"
 #include "axis_motion_timing.h"
 #include "tray_yaw_gate.h"
-#include "gripper_config.h"
+#include "robot_config.h"
 #include "servo_motion_profile.h"
-#include "navigation_config.h"
-#include "start_projection_config.h"
 static TrayYawGate tray_yaw_gate={0};
 
 typedef struct {

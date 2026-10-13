@@ -9,7 +9,7 @@ prefix=r'''
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "navigation_config.h"
+#include "robot_config.h"
 #include "pid_angle_error.h"
 typedef struct {
  float kp,ki,kd,error,lastError,integral,maxIntegral,output,maxOutput;

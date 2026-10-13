@@ -1,14 +1,12 @@
 /* 主程序：比赛流程、导航、抓放和标定集中在本文件。
- * 固定参数见 robot_parameters.c，运行标志位见 robot_build_config.h。 */
+ * 所有标志位和固定参数见 robot_config.h。 */
 #include "stm32f4xx.h"
 #include "usart.h"
 #include "delay.h"
 #include "board.h"
 #include "Emm_V5.h"
 #include <math.h>
-#include "raw_grab_config.h"
-#include "navigation_config.h"
-#include "placement_config.h"
+#include "robot_config.h"
 #include "uart6_ckp.h"
 #include "Serial.h"
 #include "yyb_move.h"
@@ -22,8 +20,6 @@
 #include "wit_c_sdk.h"
 #include "exti.h"
 #include <string.h>
-#include "robot_build_config.h"
-#include "start_projection_config.h"
 #include "servo_motion_profile.h"
 
 #define YAW_HOME_ANGLE_DEG 52.9f
@@ -168,7 +164,187 @@ uint8_t station_heading_corrections = 0;
 uint8_t station_prefetched_corrections = 0;
 
 #if NAV_DISTANCE_TEST_MODE
-#include "nav_distance_test.h"
+
+/* INLINE_BEGIN nav_distance_test.h */
+#ifndef NAV_DISTANCE_TEST_H
+#define NAV_DISTANCE_TEST_H
+#include "../drivers/motor/car_xy_scale.h"
+#include "../drivers/motor/can.h"
+
+typedef struct {
+    float requested_forward_mm, requested_lateral_mm;
+    float yaw_start_deg, yaw_end_deg;
+    float encoder_forward_mm, encoder_lateral_mm;
+    unsigned motion_error;
+    uint8_t encoder_valid, completed;
+} NavDistanceTestRecord;
+static volatile NavDistanceTestRecord nav_distance_test_records[4];
+
+/* 共用屏幕发车握手，每段产生新令牌，避免旧的冻结发车报文重复启动。 */
+static void distance_test_reply(const HMI_RoutePacket *p,uint16_t nonce,unsigned state)
+{
+    hmi_number("ackseq",p->sequence);
+    hmi_number("ackzone",p->start_zone);
+    hmi_number("ackmask",p->obstacle_mask);
+    hmi_number("acknonce",nonce);
+    hmi_number("ackpath",0);
+    hmi_number("ackstate",state);
+    hmi_command("click b25,1");
+}
+
+static void distance_test_screen_start(const char *stage,const char *yaw_text,const char *encoder_text)
+{
+    static uint16_t nonce;
+    HMI_RoutePacket current={0},packet;
+    unsigned confirmed=0,waiting=0,elapsed=0,i;
+    char command[24];
+    if(!++nonce) ++nonce;
+    HMI_UnlockRouteConfig();
+    hmi_command("page 0");
+    hmi_number("runlock",0);
+    hmi_number("cfgok",0);
+    hmi_number("cfgprobe",0);
+    for(i=0;i<25;i++) {
+        snprintf(command,sizeof(command),"tsw b%u,1",i);
+        hmi_command(command);
+    }
+    hmi_command("tsw b29,1");
+    /* 读取屏幕当前选择，不启动比赛路线规划。 */
+    hmi_command("click b0,1");
+    for(;;) {
+        if(HMI_TakeRoutePacket(&packet)) {
+            if(packet.kind<=1 && packet.token==0 &&
+               (packet.start_zone==1 || packet.start_zone==2)) {
+                current=packet; confirmed=packet.kind==1;waiting=elapsed=0;
+                distance_test_reply(&current,nonce,confirmed?1:0);
+                hmi_set_text("t1",stage);
+                hmi_set_text("t2",encoder_text);
+                hmi_set_text("t3",yaw_text);
+            } else if(confirmed && packet.sequence==current.sequence &&
+                      packet.start_zone==current.start_zone &&
+                      packet.obstacle_mask==current.obstacle_mask && packet.token==nonce) {
+                if(packet.kind==3) {
+                    if(!waiting) elapsed=0;
+                    waiting=1;
+                    distance_test_reply(&current,nonce,3);
+                } else if(packet.kind==2 && waiting) {
+                    distance_test_reply(&current,nonce,4);
+                    HMI_LockRouteConfig();
+                    return;
+                }
+            }
+        }
+        delay_ms1(20);
+        if(waiting) {
+            elapsed+=20;
+            if(elapsed>=3000) {
+                distance_test_reply(&current,nonce,5);
+                confirmed=waiting=elapsed=0;
+                if(!++nonce) ++nonce;
+                hmi_command("click b0,1");
+            } else if(elapsed%500==0) distance_test_reply(&current,nonce,3);
+        }
+    }
+}
+
+static int distance_test_yaw(float *yaw)
+{
+    uint32_t before=imu_angle_sequence();
+    unsigned wait;
+    for(wait=0;wait<1000;wait+=20) {
+        delay_ms1(20);
+        imu_scan(fAcc,fGyro,fAngle);
+        if(imu_angle_sequence()!=before && isfinite(fAngle[2]) && fabsf(fAngle[2])<=180.1f) {
+            *yaw=fAngle[2]; return 1;
+        }
+    }
+    return 0;
+}
+
+static int distance_test_wheels(int32_t positions[4])
+{
+    static const uint8_t address[4]={2,1,3,4};
+    uint32_t before[4];
+    unsigned i,wait;
+    for(i=0;i<4;i++) {
+        before[i]=chassis_position_snapshot(address[i],&positions[i]);
+        Emm_V5_Read_Sys_Params(address[i],S_CPOS);
+        delay_ms1(2);
+    }
+    for(wait=0;wait<200;wait+=10) {
+        unsigned fresh=0;
+        delay_ms1(10);
+        for(i=0;i<4;i++)
+            if(chassis_position_snapshot(address[i],&positions[i])!=before[i]) ++fresh;
+        if(fresh==4) return 1;
+    }
+    return 0;
+}
+
+static void nav_distance_test_run(void)
+{
+    static const char *names[4]={"TEST FORWARD","TEST BACKWARD","TEST LEFT","TEST RIGHT"};
+    static const int forward[4]={1,-1,0,0},lateral[4]={0,0,-1,1};
+    static const int sign[4]={1,-1,1,-1};
+    unsigned index,i;
+    char yaw_text[80]="SCREEN START",encoder_text[80]="";
+    car_move(0,0,0);
+    hmi_command("page 0");
+    for(index=0;index<4;index++) {
+        int32_t before[4],after[4];
+        double wheel[4];
+        char text[80];
+        float yaw,end_yaw;
+        NavDistanceTestRecord record={0};
+        if(NAV_DISTANCE_TEST_DIRECTION && index+1!=NAV_DISTANCE_TEST_DIRECTION) continue;
+        hmi_show_stats(&match_stats,names[index]);
+        snprintf(text,sizeof(text),"%.0fmm @ %.0fRPM",(double)NAV_DISTANCE_TEST_DISTANCE_MM,
+                 (double)NAV_DISTANCE_TEST_SPEED);
+        if(!nav_distance_test_records[0].completed) hmi_set_text("t3",text);
+        distance_test_screen_start(names[index],yaw_text,encoder_text);
+        if(!distance_test_yaw(&yaw)) safe_stop(&match_stats,"TEST IMU MISSING");
+        record.requested_forward_mm=forward[index]*NAV_DISTANCE_TEST_DISTANCE_MM;
+        record.requested_lateral_mm=lateral[index]*NAV_DISTANCE_TEST_DISTANCE_MM;
+        record.yaw_start_deg=yaw;
+        record.encoder_valid=distance_test_wheels(before);
+        /* 沿用比赛的运动控制、缓启停和距离换算。 */
+        PID_car_move_distance(record.requested_forward_mm,record.requested_lateral_mm,
+                              yaw,NAV_DISTANCE_TEST_SPEED);
+        record.motion_error=PID_motion_error();
+        delay_ms1(200);
+        if(!distance_test_yaw(&end_yaw)) {
+            end_yaw=NAN;
+            if(!record.motion_error) record.motion_error=MOTION_IMU_STALE;
+        }
+        record.yaw_end_deg=end_yaw;
+        if(!distance_test_wheels(after)) record.encoder_valid=0;
+        if(record.encoder_valid) {
+            for(i=0;i<4;i++)
+                wheel[i]=((double)after[i]-before[i])*sign[i]*NAV_POSITION_PULSES_PER_REV/65536.0;
+            record.encoder_forward_mm=(wheel[0]+wheel[1]+wheel[2]+wheel[3])/(4*CAR_Y_PULSES_PER_MM);
+            record.encoder_lateral_mm=(wheel[0]-wheel[1]-wheel[2]+wheel[3])/(4*CAR_X_PULSES_PER_MM);
+        }
+        record.completed=1;
+        nav_distance_test_records[index]=record;
+        snprintf(text,sizeof(text),"YAW %.1f > %.1f",(double)yaw,(double)end_yaw);
+        snprintf(yaw_text,sizeof(yaw_text),"%s",text);
+        hmi_set_text("t3",yaw_text);
+        if(record.encoder_valid) {
+            snprintf(text,sizeof(text),"ENC F%.0f L%.0f",(double)record.encoder_forward_mm,
+                     (double)record.encoder_lateral_mm);
+            snprintf(encoder_text,sizeof(encoder_text),"%s",text);
+        } else snprintf(encoder_text,sizeof(encoder_text),"ENC NO FEEDBACK");
+        hmi_set_text("t2",encoder_text);
+        if(record.motion_error)
+            safe_stop(&match_stats,record.motion_error==MOTION_IMU_STALE ? "TEST IMU STALE":"TEST POS TIMEOUT");
+        /* 结果保留在屏幕上，直到下一次发车。 */
+    }
+    safe_stop(&match_stats,"DISTANCE TEST DONE");
+}
+#endif
+
+/* INLINE_END nav_distance_test.h */
+
 #endif
 
 void robot_run(void)
@@ -517,7 +693,60 @@ void TIM5_IRQHandler(void)
 
 /* ==================== 路线确认、发车与陀螺仪标定 ==================== */
 
-#include "start_heading_prepare.h"
+
+/* INLINE_BEGIN start_heading_prepare.h */
+#ifndef START_HEADING_PREPARE_H
+#define START_HEADING_PREPARE_H
+/* 路线计算后、接受发车前建立道路航向零位；先等按屏幕造成的扰动消失，不重新校准零偏或写闪存。 */
+static const char *start_heading_failure="IMU ZERO FAILED";
+static uint8_t start_heading_prepare(void)
+{
+    uint32_t begin=pwm_sample_millis(),seq=0,previous=0,stamp=0,stable_since=begin;
+    float yaw=0,last=0;
+    car_move(0,0,0);
+    hmi_show_stats(&match_stats,"IMU SETTLING");
+    while(pwm_sample_millis()-begin<4000U) {
+        imu_yaw_sample(&yaw,&seq,&stamp);
+        if(seq && seq!=previous && pwm_sample_millis()-stamp<100U && isfinite(yaw)) {
+            float delta=yaw-last;
+            if(delta>180) delta-=360;
+            if(delta< -180) delta+=360;
+            if(!previous || fabsf(delta)>0.10f) {
+                stable_since=pwm_sample_millis();last=yaw;
+            }
+            previous=seq;
+            if(pwm_sample_millis()-stable_since>=400U) break;
+        } else if(pwm_sample_millis()-stamp>=100U) stable_since=pwm_sample_millis();
+        delay_ms1(10);
+    }
+    if(pwm_sample_millis()-begin>=4000U) {
+        start_heading_failure=(!seq || pwm_sample_millis()-stamp>=100U) ?
+            "IMU DATA STALE":"IMU NOT STILL";
+        return 0;
+    }
+    if(WHT101_ANGLEZCali()!=WIT_HAL_OK) {
+        start_heading_failure="IMU ZERO CMD ERR";
+        return 0;
+    }
+    begin=stable_since=pwm_sample_millis();previous=seq;
+    hmi_show_stats(&match_stats,"IMU ZERO CHECK");
+    while(pwm_sample_millis()-begin<2000U) {
+        imu_yaw_sample(&yaw,&seq,&stamp);
+        if(seq!=previous && pwm_sample_millis()-stamp<100U && isfinite(yaw)) {
+            previous=seq;
+            if(fabsf(yaw)>0.5f) stable_since=pwm_sample_millis();
+            else if(pwm_sample_millis()-stable_since>=300U) return 1;
+        } else if(pwm_sample_millis()-stamp>=100U) stable_since=pwm_sample_millis();
+        delay_ms1(10);
+    }
+    start_heading_failure=(pwm_sample_millis()-stamp>=100U) ?
+        "IMU DATA STALE":"IMU ZERO CHECK ERR";
+    return 0;
+}
+#endif
+
+/* INLINE_END start_heading_prepare.h */
+
 void start_projection_prepare(void);
 void start_projection_restore(void);
 
@@ -914,7 +1143,63 @@ void start_projection_restore(void)
 
 /* ==================== 道路导航与工位对正 ==================== */
 
-#include "raw_color_first.h"
+
+/* INLINE_BEGIN raw_color_first.h */
+#ifndef RAW_COLOR_FIRST_H
+#define RAW_COLOR_FIRST_H
+#include <stdint.h>
+
+/* 颜色c使用第c−1位；车上槽位跟随任务码，不跟随夹取先后。 */
+typedef struct {
+    uint8_t wanted[3];
+    uint8_t loaded[3];
+    uint8_t remaining;
+} RawTrayInventory;
+
+static uint8_t raw_colour_bit(uint8_t colour)
+{ return colour >= 1 && colour <= 6 ? (uint8_t)(1U << (colour-1)) : 0; }
+
+static uint8_t raw_colour_mask(const uint8_t colours[3])
+{ return raw_colour_bit(colours[0]) | raw_colour_bit(colours[1]) | raw_colour_bit(colours[2]); }
+
+static void raw_tray_begin(RawTrayInventory *tray,const uint8_t colours[3])
+{
+    uint8_t i;
+    for(i=0;i<3;++i) {tray->wanted[i]=colours[i];tray->loaded[i]=0;}
+    tray->remaining=raw_colour_mask(colours);
+}
+
+static uint8_t raw_tray_destination(const RawTrayInventory *tray,uint8_t colour)
+{
+    uint8_t i;
+    if(!(tray->remaining & raw_colour_bit(colour))) return 0;
+    for(i=0;i<3;++i) if(tray->wanted[i]==colour && !tray->loaded[i]) return i+1;
+    return 0;
+}
+
+/* 物块已松开放到车上后才提交槽位记录。 */
+static uint8_t raw_tray_commit(RawTrayInventory *tray,uint8_t colour)
+{
+    uint8_t slot=raw_tray_destination(tray,colour);
+    if(!slot) return 0;
+    tray->loaded[slot-1]=colour;
+    tray->remaining &= (uint8_t)~raw_colour_bit(colour);
+    return 1;
+}
+
+/* 无状态请求：&HH换行携带全部待取颜色位图；Jetson重启后无需恢复先前取料记录。 */
+static void raw_pending_request(uint8_t mask)
+{
+    static const char hex[]="0123456789ABCDEF";
+    Serial_SendByte('&');
+    Serial_SendByte((uint8_t)hex[(mask>>4)&15]);
+    Serial_SendByte((uint8_t)hex[mask&15]);
+    Serial_SendByte('\n');
+}
+#endif
+
+/* INLINE_END raw_color_first.h */
+
 static float nav_road_direction(void);
 static uint8_t station_acquire_position(uint8_t coarse_command,uint8_t *position_ready);
 
@@ -943,8 +1228,69 @@ static void station_decode_offset(uint8_t fine, float *x, float *y)
 #define STATION_FINE_RETRY_MAX 6
 #define STATION_PAIR_SEARCH_MAX 3
 #define STATION_PAIR_SEARCH_STEP_MM 80.0f
-#include "station_fine_geometry.h"
-#include "station_one_pass.h"
+
+/* INLINE_BEGIN station_fine_geometry.h */
+#ifndef STATION_FINE_GEOMETRY_H
+#define STATION_FINE_GEOMETRY_H
+
+/* 精定位1920×1080是原始3264×2464裁剪图；通过共用的640×480全幅视图换算像素位移，再使用粗定位毫米比例。 */
+#define STATION_COARSE_MM_PER_PIXEL 1.1805555f
+#define STATION_FINE_X_MM_PER_PIXEL (STATION_COARSE_MM_PER_PIXEL * 636.0f / 3264.0f)
+#define STATION_FINE_Y_MM_PER_PIXEL (STATION_COARSE_MM_PER_PIXEL * 480.0f / 2464.0f)
+
+static float station_fine_x_mm(float pixel_error)
+{
+    return pixel_error * STATION_FINE_X_MM_PER_PIXEL;
+}
+
+static float station_fine_y_mm(float pixel_error)
+{
+    return pixel_error * STATION_FINE_Y_MM_PER_PIXEL;
+}
+
+#endif
+
+/* INLINE_END station_fine_geometry.h */
+
+
+/* INLINE_BEGIN station_one_pass.h */
+#ifndef STATION_ONE_PASS_H
+#define STATION_ONE_PASS_H
+
+#include <math.h>
+
+/* 首次粗移使用保守增益；精移根据本轮粗移前后图像估计实际位移倍率。 */
+#define STATION_INITIAL_MOTION_GAIN 1.7f
+
+static float station_one_pass_limit(float value, float maximum)
+{
+    if (value > maximum) return maximum;
+    if (value < -maximum) return -maximum;
+    return value;
+}
+
+static float station_one_pass_command(float error_mm, float gain,
+                                      float tolerance_mm, float limit_mm)
+{
+    if (fabsf(error_mm) <= tolerance_mm) return 0.0f;
+    return station_one_pass_limit(error_mm / gain, limit_mm);
+}
+
+/* 小于10mm的试探不更新增益；较大且合理的读数只向实测倍率更新一半，异常读数触发重试。 */
+static float station_one_pass_gain(float before_mm, float after_mm,
+                                   float command_mm)
+{
+    float gain;
+    if (fabsf(command_mm) < 10.0f) return STATION_INITIAL_MOTION_GAIN;
+    gain = (before_mm - after_mm) / command_mm;
+    if (gain < 0.35f || gain > 3.0f || gain != gain) return 0.0f;
+    return 0.5f * STATION_INITIAL_MOTION_GAIN + 0.5f * gain;
+}
+
+#endif
+
+/* INLINE_END station_one_pass.h */
+
 
 static uint8_t nav_edge_index(uint8_t a,uint8_t b);
 static uint8_t nav_edge_open(uint32_t mask,uint8_t a,uint8_t b);
@@ -1095,7 +1441,7 @@ static const NavLeg *nav_cached_leg(uint8_t zone,uint32_t mask,uint8_t from,uint
 
 /* 底盘导航、旋转和工位到站；规划临时数据由本模块保存。 */
 /* 实车标定开关：地图路径可算出不代表实车已验证；需确认方向、航向、起点偏移、对位及车身扫过范围。 */
-/* 地图标定开关在robot_build_config.h设置。 */
+/* 地图标定开关在robot_config.h设置。 */
 static const NavPoint nav_node_trims[9] = NAV_TRIM_INITIALIZER;
 static const NavPoint nav_start_points[2] = NAV_START_INITIALIZER;
 static const float nav_station_yaw[5] = NAV_STATION_YAW_INITIALIZER;
@@ -2026,8 +2372,36 @@ static void nav_leave_station(void)
 
 /* ==================== 原料区抓取、车上转运与加工区抓放 ==================== */
 
-#include "raw_color_first.h"
-#include "rough_pickup_transition.h"
+/* raw_color_first.h 的实现已在前面定义。 */
+
+/* INLINE_BEGIN rough_pickup_transition.h */
+#ifndef ROUGH_PICKUP_TRANSITION_H
+#define ROUGH_PICKUP_TRANSITION_H
+
+/* 仅粗加工站内空爪过渡；升降数值向下增大，转臂和滑台移动前应高出最高物块20mm。 */
+static uint8_t arm_prepare_rough_pickup(const PlacementPose *released,
+                                      const PlacementPose *pickup)
+{
+    int clearance= released->lift_mm < pickup->lift_mm ?
+                   released->lift_mm : pickup->lift_mm;
+    if(released->push_mm<=ARM_PARALLEL_PUSH_MIN_MM ||
+       pickup->push_mm<=ARM_PARALLEL_PUSH_MIN_MM) return 0;
+    clearance-=ROUGH_TRANSFER_BLOCK_HEIGHT_MM+ROUGH_TRANSFER_CLEARANCE_MM;
+    if(clearance<0) clearance=0;
+    /* 上抬同时收滑台到21mm，在升降完成前不进入滑台≤20mm且升降≤30mm的禁止区域。 */
+    move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,ARM_PUSH_SPEED_RPM,200,
+             clearance,ARM_LIFT_SPEED_RPM,200,released->yaw_command_deg,13);
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,
+             clearance,ARM_LIFT_SPEED_RPM,200,released->yaw_command_deg,13);
+    /* 空爪已高于地面物块，可旋转与推出同步；夹着物块或转向车上时不能复用此路径。 */
+    move_all(pickup->push_mm,ARM_PUSH_SPEED_RPM,200,
+             clearance,ARM_LIFT_SPEED_RPM,200,pickup->yaw_command_deg,13);
+    return 1;
+}
+#endif
+
+/* INLINE_END rough_pickup_transition.h */
+
 static uint8_t rough_first_pickup_slot, rough_pickup_prepared_slot;
 static uint8_t rough_pickup_transition_pending;
 static uint8_t tray_platform_for_slot(const uint8_t ground_slots[3], uint8_t slot);
@@ -2048,9 +2422,151 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 static void na_impl(uint8_t task,uint8_t last,float next_yaw);
 static void na_last(uint8_t task);
 
-#include "arm_motion_async.h"
+
+/* INLINE_BEGIN arm_motion_async.h */
+#ifndef ARM_MOTION_ASYNC_H
+#define ARM_MOTION_ASYNC_H
+/* 步进轴是否到位依靠保守时间估算，不是编码器反馈；同一轴上一个动作完成后才能接收新目标。 */
+static void arm_retract_begin(float push,int lift,float yaw,float folded_yaw,
+                                uint16_t push_speed,uint16_t lift_speed)
+{
+    if(push>ARM_PARALLEL_PUSH_MIN_MM) {
+        int gate=lift>ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
+        /* 滑台全程不越过20mm边界，升降可直接到旋转允许高度，无需先停在31mm。 */
+        move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,gate,
+                    lift_speed,200,yaw,13);
+        arm_wait_lift();
+        /* 滑台收回时独立执行剩余升降；旋转仍须等待滑台让出空间，禁止在完全伸出时转臂。 */
+        move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
+                    lift_speed,200,yaw,13);
+        arm_wait_push();
+        move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
+                    lift_speed,200,folded_yaw,13);
+        arm_wait_lift();
+        /* 升降已回到软件零位，可在旋转期间继续收滑台。 */
+        move_all1(ARM_RETRACT_PUSH_MM,push_speed,200,0,
+                    lift_speed,200,folded_yaw,13);
+    } else {
+        /* 滑台和升降位于禁止并行的角落时，必须依次运动。 */
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,lift,
+                    lift_speed,200,yaw,13);
+        if(lift>ARM_YAW_START_LIFT_MM)
+            move_all(ARM_RETRACT_PUSH_MM,push_speed,200,ARM_YAW_START_LIFT_MM,
+                        lift_speed,200,yaw,13);
+        move_all1(ARM_RETRACT_PUSH_MM,push_speed,200,0,
+                    lift_speed,200,folded_yaw,13);
+    }
+    /* 离站前两步进轴应完成动作；机械臂抬起并收回后，可随底盘移动继续旋转，不能覆盖未完成的轴目标。 */
+    arm_wait_push();
+    arm_wait_lift();
+}
+static void arm_retract_overlap(float push,int lift,float yaw,float folded_yaw,
+                                uint16_t push_speed,uint16_t lift_speed)
+{
+    arm_retract_begin(push,lift,yaw,folded_yaw,push_speed,lift_speed);
+    move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,folded_yaw,13);
+}
+#endif
+
+/* INLINE_END arm_motion_async.h */
+
 #define ARM_RETRACT_ASYNC 1
-#include "arm_motion_boundary.h"
+
+/* INLINE_BEGIN arm_motion_boundary.h */
+#ifndef ARM_MOTION_BOUNDARY_H
+#define ARM_MOTION_BOUNDARY_H
+
+/* 调用前机械臂已转到目标角，滑台在起始位、升降为0；并行路径始终避开滑台≤20mm且升降≤30mm的区域，路点预留1mm余量。 */
+static void arm_approach_pose(float start_push, float push, int lift,
+                              float yaw, uint16_t push_speed,
+                              uint16_t lift_speed)
+{
+    if (push > ARM_PARALLEL_PUSH_MIN_MM)
+    {
+        if (start_push <= ARM_PARALLEL_PUSH_MIN_MM)
+            move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
+                     lift_speed,200,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+    }
+    else if (lift > ARM_PARALLEL_LIFT_MIN_MM)
+    {
+        move_all(start_push,push_speed,200,ARM_PARALLEL_LIFT_WAYPOINT_MM,
+                 lift_speed,200,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+    }
+    else
+    {
+        move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+    }
+}
+
+/* 升降回到0、滑台回到10mm；并行段在禁止区域外结束，最后一段分别运动。 */
+static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
+                                    float folded_yaw, uint16_t push_speed,
+                                    uint16_t lift_speed)
+{
+#ifdef ARM_RETRACT_ASYNC
+    arm_retract_overlap(push,lift,yaw,folded_yaw,push_speed,lift_speed);
+#else
+    if (push > ARM_PARALLEL_PUSH_MIN_MM)
+    {
+        int waypoint_lift = lift > ARM_PARALLEL_LIFT_MIN_MM ?
+                            ARM_PARALLEL_LIFT_WAYPOINT_MM : lift;
+        move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,
+                 waypoint_lift,lift_speed,200,yaw,13);
+        if (waypoint_lift > ARM_YAW_START_LIFT_MM)
+            move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,
+                     ARM_YAW_START_LIFT_MM,lift_speed,200,yaw,13);
+        /* 滑台停在让位路点，机械臂旋转与升降最后24mm同时进行，然后再收滑台。 */
+        move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
+                 lift_speed,200,folded_yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                 folded_yaw,13);
+    }
+    else if (lift > ARM_PARALLEL_LIFT_MIN_MM)
+    {
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,
+                 ARM_PARALLEL_LIFT_WAYPOINT_MM,lift_speed,200,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,
+                 ARM_YAW_START_LIFT_MM,lift_speed,200,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                 folded_yaw,13);
+    }
+    else
+    {
+        /* 短行程也可能靠近夹具，不能在任意滑台位置转臂；先收至10mm。 */
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,lift,
+                 lift_speed,200,yaw,13);
+        if (lift > ARM_YAW_START_LIFT_MM)
+            move_all(ARM_RETRACT_PUSH_MM,push_speed,200,ARM_YAW_START_LIFT_MM,
+                     lift_speed,200,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                 folded_yaw,13);
+    }
+#endif
+}
+
+/* 下层物块占据进入路径：先在升降最高位伸出，再竖直下降到对应物块上方。 */
+static void arm_stack_approach_pose(float push, int lift, float yaw,
+                                    uint16_t push_speed, uint16_t lift_speed)
+{
+    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
+    move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+}
+
+/* 松爪后先抬到码垛上方，再向内收回。 */
+static void arm_stack_retract_pose(float push, float yaw, float next_yaw,
+                                   uint16_t push_speed, uint16_t lift_speed)
+{
+    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
+    arm_retract_pose_to_yaw(push,0,yaw,next_yaw,push_speed,lift_speed);
+}
+
+#endif
+
+/* INLINE_END arm_motion_boundary.h */
+
 static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
     uint16_t waited = 0;
@@ -2113,7 +2629,214 @@ static uint8_t raw_position_failed(void)
 }
 
 #define RAW_HEIGHT_WAIT_TRAY() wait_tray_index()
-#include "raw_height_grasp.h"
+
+/* INLINE_BEGIN raw_height_grasp.h */
+#ifndef RAW_HEIGHT_GRASP_H
+#define RAW_HEIGHT_GRASP_H
+#include <math.h>
+#include <float.h>
+/* arm_motion_boundary.h 的实现已在前面定义。 */
+#ifndef RAW_HEIGHT_FIRST_POSITION_READY
+#define RAW_HEIGHT_FIRST_POSITION_READY(batch) 0
+#endif
+#ifndef RAW_HEIGHT_LAST_GRASP_COMPLETE
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) 0
+#endif
+static uint8_t raw_height_finite(float x) { return x==x && x<=FLT_MAX && x>=-FLT_MAX; }
+
+static uint8_t raw_height_solve(float u,float v,float *push,float *yaw,float *lift)
+{
+#if RAW_HEIGHT_CALIBRATED
+    float denominator,ground_x,ground_y,x,y;
+#if !defined(RAW_FULL_FRAME_FIT)
+    float cross,previous=0;
+    int i,j;
+#endif
+    if (!raw_height_finite(u)||!raw_height_finite(v)) return 0;
+#if defined(RAW_FULL_FRAME_FIT)
+    /* 使用实测地面单应映射外推整幅画面。 */
+    if (u<0.0f||u>639.0f||v<0.0f||v>479.0f) return 0;
+#else
+    for(i=0;i<
+#if defined(RAW_SAMPLED_HULL_POINTS)
+        RAW_SAMPLED_HULL_POINTS
+#else
+        4
+#endif
+        ;i++) {
+#if defined(RAW_SAMPLED_HULL_POINTS)
+        j=(i+1)%RAW_SAMPLED_HULL_POINTS;
+        cross=(raw_sampled_hull_uv[j*2]-raw_sampled_hull_uv[i*2])*(v-raw_sampled_hull_uv[i*2+1])-
+              (raw_sampled_hull_uv[j*2+1]-raw_sampled_hull_uv[i*2+1])*(u-raw_sampled_hull_uv[i*2]);
+#else
+        j=(i+1)%4;
+        cross=(raw_corner_uv[j*2]-raw_corner_uv[i*2])*(v-raw_corner_uv[i*2+1])-
+              (raw_corner_uv[j*2+1]-raw_corner_uv[i*2+1])*(u-raw_corner_uv[i*2]);
+#endif
+        if(cross!=0) { if(previous*cross<0) return 0; previous=cross; }
+    }
+#endif
+    denominator=raw_ground_h[6]*u+raw_ground_h[7]*v+raw_ground_h[8];
+    if(fabsf(denominator)<1e-9f) return 0;
+    ground_x=(raw_ground_h[0]*u+raw_ground_h[1]*v+raw_ground_h[2])/denominator;
+    ground_y=(raw_ground_h[3]*u+raw_ground_h[4]*v+raw_ground_h[5])/denominator;
+    x=RH_CAMERA_X_MM+(ground_x-RH_CAMERA_X_MM)*(RH_CAMERA_HEIGHT_MM-RH_TARGET_HEIGHT_MM)/RH_CAMERA_HEIGHT_MM-RH_PIVOT_X_MM;
+    y=RH_CAMERA_Y_MM+(ground_y-RH_CAMERA_Y_MM)*(RH_CAMERA_HEIGHT_MM-RH_TARGET_HEIGHT_MM)/RH_CAMERA_HEIGHT_MM-RH_PIVOT_Y_MM;
+    if(y<=0) return 0;
+    *push=(sqrtf(x*x+y*y)-RH_REACH_OFFSET_MM)/RH_REACH_PER_PUSH;
+    *yaw=fmodf(RH_YAW_CENTER_DEG+RH_YAW_SIGN*atan2f(x,y)*57.295779513f,360.0f);
+    if(*yaw<0) *yaw+=360.0f;
+#ifdef RH_GRASP_LIFT_MM
+    *lift=RH_GRASP_LIFT_MM;
+#else
+    *lift=(RH_LIFT_ZERO_HEIGHT_MM-RH_TARGET_HEIGHT_MM)*RH_LIFT_PER_MM;
+#endif
+    return raw_height_finite(*push)&&raw_height_finite(*yaw)&&raw_height_finite(*lift)&&
+        *push>=RH_PUSH_MIN_MM&&*push<=RH_PUSH_MAX_MM&&
+        *yaw>=RH_YAW_MIN_DEG&&*yaw<=RH_YAW_MAX_DEG&&*lift>=0&&*lift<=135;
+#else
+    (void)u;(void)v;(void)push;(void)yaw;(void)lift; return 0;
+#endif
+}
+
+/* 机械臂返回期间可接收下一坐标，但在准备好夹取前不要覆盖串口报文。 */
+static uint8_t raw_height_wait_prefetched(void)
+{
+    while(1) {
+        if(Serial_GetRxMessage(SERIAL_MSG_POSITION)) return 1;
+        if(Serial_RxFlag && Serial_RxType==SERIAL_MSG_ERROR) {
+            Serial_GetRxFlag();
+            hmi_show_vision_state("VIS ERROR");
+            return 0;
+        }
+        delay_ms1(10);
+    }
+}
+
+#if RAW_COLOR_FIRST_ENABLED
+/* raw_color_first.h 的实现已在前面定义。 */
+#ifndef RAW_HEIGHT_WAIT_TRAY
+#define RAW_HEIGHT_WAIT_TRAY() ((void)0)
+#endif
+static RawTrayInventory raw_tray_inventory;
+
+static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchStats *stats)
+{
+    uint8_t picked,i,colour,destination; float u,v,push,yaw,lift;
+    raw_tray_begin(&raw_tray_inventory,plan->color_order[batch]);
+    if(!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+    }
+    set_zhuashou_kai();
+    for(picked=0;picked<3;++picked) {
+        /* 转盘或机械臂动作前拒绝重复、错误颜色及不可达报文，并重新请求相同待取颜色集合。 */
+        while(1) {
+            if(!raw_height_wait_prefetched()) return 0;
+            colour=Serial_RxPacket[8]-'0';
+            destination=raw_tray_destination(&raw_tray_inventory,colour);
+            for(i=0;i<8;++i) if(Serial_RxPacket[i]<'0'||Serial_RxPacket[i]>'9') break;
+            if(destination && i==8 && Serial_RxPacket[9]=='F' && !raw_position_failed()) {
+                u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
+                v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
+                if(raw_height_solve(u,v,&push,&yaw,&lift)) break;
+            }
+            hmi_show_vision_state("RAW RETRY");
+            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+        }
+        /* 摄像头和机械臂已离开转盘，可同时转盘定位；下降到转盘前必须等转盘到位。 */
+        set_wukuaipingtai_weizhi(destination);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        grip_close_and_wait();
+        if(RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,picked,stats,push,lift,yaw)) {
+            raw_tray_commit(&raw_tray_inventory,colour);
+            return 1;
+        }
+        arm_retract_pose_to_yaw(push,(int)lift,yaw,placement_tray.yaw_command_deg,
+                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        RAW_HEIGHT_WAIT_TRAY();
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        set_zhuashou_kai();raw_tray_commit(&raw_tray_inventory,colour);
+        stats->grasp_ok++;hmi_show_stats(stats,0);
+        if(picked<2) {
+            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+                     placement_tray.yaw_command_deg,13);
+            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+        }
+    }
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+             placement_tray.yaw_command_deg,13);
+    set_wukuaipingtai_weizhi(1);
+    return 1;
+}
+#endif
+
+static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
+{
+    uint8_t slot,i,expected; float u,v,push,yaw,lift;
+    if(!RAW_HEIGHT_CALIBRATED) { hmi_show_vision_state("RAW NEED CAL");return 0; }
+    if (!placement_tray.confirmed || placement_tray.push_mm < 1.0f ||
+        placement_tray.push_mm > 190.0f ||
+        TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
+    { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
+#if RAW_COLOR_FIRST_ENABLED
+    return raw_height_collect_any(batch,plan,stats);
+#endif
+    /* 优先使用导航阶段预取坐标；未预取时先转到原料视野，再请求坐标。 */
+    if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        Serial_ClearRxPacket();
+        Serial_SendByte((uint8_t)('j'+batch*3));
+    }
+    set_zhuashou_kai();
+    for(slot=0;slot<3;slot++) {
+        /* j/k/l对应第一批任务颜色，m/n/o对应第二批。 */
+        set_wukuaipingtai_weizhi(slot+1);
+        if(!raw_height_wait_prefetched()) return 0;
+        if(raw_position_failed()) return 0;
+        for(i=0;i<8;i++) if(Serial_RxPacket[i]<'0'||Serial_RxPacket[i]>'9') return 0;
+        expected=plan->color_order[batch][slot];
+        if(Serial_RxPacket[8]!=(uint8_t)('0'+expected)) return 0;
+        u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
+        v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
+        if(!raw_height_solve(u,v,&push,&yaw,&lift)) { hmi_show_vision_state("RAW UNREACHABLE");return 0; }
+        /* 先在安全准备位转到目标角，再推进和升降。 */
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        grip_close_and_wait();
+        if (RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw)) return 1;
+        arm_retract_pose_to_yaw(push,(int)lift,yaw,
+                                placement_tray.yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,
+                 placement_tray.yaw_command_deg,13);
+        set_zhuashou_kai();stats->grasp_ok++;hmi_show_stats(stats,0);
+        if(slot<2) {
+            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+                     placement_tray.yaw_command_deg,13);
+            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            /* 机械臂及摄像头转稳后才请求新坐标，避免转盘或回转途中的画面误判为蓝色。 */
+            Serial_ClearRxPacket();
+            Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
+        }
+    }
+    /* 原料离站滑台收至10mm；最后放料已在车上角度，不再额外转回原料区。 */
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+             placement_tray.yaw_command_deg,13);
+    set_wukuaipingtai_weizhi(1);
+    return 1;
+}
+#endif
+
+
+/* INLINE_END raw_height_grasp.h */
+
 uint8_t collect_batch(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 {
     return raw_height_collect(batch,plan,stats);

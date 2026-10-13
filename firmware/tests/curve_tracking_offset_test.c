@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "../app/navigation_config.h"
+#include "../app/robot_config.h"
 #include "../drivers/board/route_feed_profile.h"
 
 static void check(float sign,float offset)

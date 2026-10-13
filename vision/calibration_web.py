@@ -97,7 +97,7 @@ class Panel(CameraPanel, MotionPanel):
                     pose['pickup_lift_mm']=self.state['lift_mm']
                     pose['dropoff_lift_mm']=data.get('dropoff_lift_mm')
             snapshot=self.placement.save_pose(data.get('group'),data.get('slot'),pose)
-            self.event('放置位实测值已保存：%s %s；下载 placement_parameters.c，替换 robot_parameters.c 的放置段并编译' %
+            self.event('放置位实测值已保存：%s %s；下载 placement_parameters.c，替换 robot_config.h 的放置段并编译' %
                        (data.get('group'),data.get('slot','')))
             return snapshot
         finally:
