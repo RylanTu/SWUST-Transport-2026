@@ -17,7 +17,7 @@ static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
     (void)push_speed; (void)push_accel; (void)lift_speed;
     (void)lift_accel; (void)yaw_speed;
     if (stack_mode && push != current_push)
-        assert(current_lift == 0 && lift == 0);
+        assert(current_lift <= ARM_YAW_START_LIFT_MM && lift <= ARM_YAW_START_LIFT_MM);
     if (yaw != current_yaw && current_yaw != 0.0f)
     {
         assert(current_push <= ARM_PARALLEL_PUSH_WAYPOINT_MM);
@@ -79,7 +79,7 @@ int main(void)
         current_yaw = pose->yaw_command_deg;
         arm_stack_approach_pose(pose->push_mm,pose->lift_mm,current_yaw,1600,3000);
         assert(current_lift == pose->lift_mm && current_push == pose->push_mm);
-        arm_stack_retract_pose(pose->push_mm,current_yaw,90.0f,1600,3000);
+        arm_stack_retract_pose(pose->push_mm,pose->lift_mm,current_yaw,90.0f,1600,3000);
         assert(current_lift == 0 && current_push == ARM_RETRACT_PUSH_MM);
     }
     puts("arm boundary: yaw begins below 25 mm while lift completes");

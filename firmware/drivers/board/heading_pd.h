@@ -30,4 +30,13 @@ static __inline float heading_pd_output_timed(HeadingPD *s,float error,float kp,
 /* 保留50ms调用兼容入口，正式控制使用实际帧间隔。 */
 static __inline float heading_pd_output(HeadingPD *s,float error,float kp,float kd,float limit)
 { return heading_pd_output_timed(s,error,kp,kd,limit,50); }
+
+static __inline float heading_integral_step(float integral,float error,float ki,
+                                            float active,float limit,uint32_t elapsed_ms)
+{
+    if(!elapsed_ms || elapsed_ms>250) return integral;
+    if(fabsf(error)>active) return 0;
+    integral+=ki*error*(float)elapsed_ms/1000.0f;
+    return fmaxf(-limit,fminf(limit,integral));
+}
 #endif

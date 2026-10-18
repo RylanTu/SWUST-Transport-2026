@@ -7,6 +7,7 @@
 #include "Emm_V5.h"
 #include <math.h>
 #include "robot_config.h"
+#include "nav_body_geometry.h"
 #include "uart6_ckp.h"
 #include "Serial.h"
 #include "yyb_move.h"
@@ -16,6 +17,15 @@
 #include "OLED.h"
 #include "swith.h"
 #include "pid.h"
+/* pid.h为历史编码文件；外圈随切线转向接口在此显式声明。 */
+uint8_t PID_car_move_path_facing_with_corner(const RoutePathPoint *points,unsigned count,
+                                   float radius,float angle,float speed,unsigned slow_corner,
+                                   int drive_direction,
+                                   void (*work)(void),void (*arrival)(void));
+uint8_t PID_car_move_path_facing_start_with_corner(const RoutePathPoint *points,unsigned count,
+                                   float radius,float angle,float speed,unsigned slow_corner,
+                                   int drive_direction,
+                                   void (*work)(void),void (*arrival)(void));
 #include "usart5.h"
 #include "wit_c_sdk.h"
 #include "exti.h"
@@ -147,7 +157,7 @@ void placement_calibration_run(void);
 /* ==================== 比赛流程与公共状态 ==================== */
 
 
-RouteConfig route_config = {1, 0, 0};
+RouteConfig route_config = {2, 0, 0};
 TaskPlan task_plan;
 MatchStats match_stats;
 Station current_station = ST_START;
@@ -367,6 +377,22 @@ void robot_run(void)
     {
         safe_stop(&match_stats, "CONFIG ERR");
     }
+#if BASIC_MOTION_ONLY
+    /* 纯跑图只允许起点2无障碍配置，不连接视觉，也不执行抓放动作。 */
+    if (route_config.start_zone != 2 || route_config.obstacle_mask != 0)
+        safe_stop(&match_stats, "ROUTE TEST CFG");
+    mypid.integral = 0;
+    hmi_show_vision_state("MOTION ONLY");
+    if (!navigate_start_to_qr(&route_config))
+        navigate_qr_to_raw(&route_config);
+    navigate_raw_to_rough(&route_config);
+    navigate_rough_to_temp(&route_config);
+    navigate_temp_to_raw(&route_config);
+    navigate_raw_to_rough(&route_config);
+    navigate_rough_to_temp(&route_config);
+    navigate_temp_to_start(&route_config);
+    safe_stop(&match_stats, "ROUTE TEST DONE");
+#else
     if (!vision_online)
     {
         safe_stop(&match_stats, "VISION OFFLINE");
@@ -429,6 +455,7 @@ void robot_run(void)
     navigate_temp_to_start(&route_config);
     hmi_command("click b36,1"); /* 任务结束后显示任务码和统计信息。 */
     safe_stop(&match_stats, "FINISHED");
+#endif
 
     return;
 }
@@ -453,7 +480,7 @@ void robot_init_2026(void)
 	OLED_Init();
 	Timer6_Init();
 	PWM_Init();
-	uart5_init(9600);
+	uart5_init(FLOW_UART_BAUD);
 	uart6_init(9600);
 	Serial_Init();
 	Swith_Init();
@@ -996,7 +1023,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 #endif
     memset(&state,0,sizeof(state));
     memset(&calibration,0,sizeof(calibration));
-    state.current.start_zone=1;state.valid=1;
+    state.current.start_zone=2;state.valid=1;
 #if !BASIC_MOTION_ONLY
 	Serial_ClearRxPacket();
 	Serial_SendByte('h');
@@ -1303,8 +1330,12 @@ static void nav_road_delta(const NavLeg *leg,uint8_t index,uint8_t shorten,
                            float extra,float *dx,float *dy);
 static void nav_require_motion(void);
 static void nav_world_translate(float x,float y,int speed);
+static void nav_path_axes(float x,float y,uint8_t keep_station_heading,
+                          float *forward,float *lateral);
 static void nav_start_diagonal(float x,float y);
 static void nav_compensate_raw_arrival(Station target,float *dx,float *dy);
+static uint8_t nav_outer_leg_reversed(const RouteConfig *config,Station from,Station to);
+static float nav_leg_heading(const NavLeg *leg,uint8_t finish);
 static void nav_undo_node_trim(void);
 static void nav_apply_node_trim(uint8_t node);
 static uint8_t nav_turn_checked(float yaw);
@@ -1327,7 +1358,7 @@ static float nav_raw_lateral_extra(uint8_t zone,Station from,Station target,uint
 static void nav_prepare_arrival(void);
 static void nav_go_path(const RouteConfig *config, Station target,
                         uint8_t target_node, const NavLeg *joined,
-                        uint8_t consumed_legs);
+                        uint8_t consumed_legs,uint8_t start_connector);
 static void nav_go(const RouteConfig *config, Station target, uint8_t target_node);
 static uint8_t nav_join_qr_route(const RouteConfig *config, NavLeg *joined);
 
@@ -1344,6 +1375,20 @@ NavMission nav_mission;
 /* 临时数组使用静态内存，避免占用嵌入式小栈。 */
 static uint16_t nav_dist[9][9];
 static uint8_t nav_next[9][9];
+
+#include "outer_right_arm_route.h"
+
+static uint16_t nav_leg_distance(const NavLeg *leg)
+{
+    uint8_t i;
+    uint32_t total=0;
+    for(i=1;i<leg->count;++i) {
+        int dx=nav_points[leg->nodes[i]].x-nav_points[leg->nodes[i-1]].x;
+        int dy=nav_points[leg->nodes[i]].y-nav_points[leg->nodes[i-1]].y;
+        total+=(uint32_t)(dx<0?-dx:dx)+(uint32_t)(dy<0?-dy:dy);
+    }
+    return total>NAV_INF ? NAV_INF:(uint16_t)total;
+}
 
 static uint8_t nav_edge_index(uint8_t a,uint8_t b)
 {
@@ -1408,8 +1453,13 @@ uint8_t nav_prepare_mission(uint8_t zone,uint32_t mask,uint16_t sequence)
     for(i=0;i<NAV_LEG_COUNT;++i)
     {
         to=i<7?stops[i]:(zone==1?2:8);
-        if(!nav_extract(from,to,&nav_mission.legs[i])) return 0;
-        nav_mission.total_mm+=nav_dist[from][to];
+        if(nav_outer_right_arm_active(zone,mask)) {
+            NavLeg *leg=&nav_mission.legs[i];
+            leg->count=nav_outer_zone2_count[i];
+            for(j=0;j<leg->count;++j) leg->nodes[j]=nav_outer_zone2_nodes[i][j];
+            if(leg->nodes[0]!=from || leg->nodes[leg->count-1]!=to) return 0;
+        } else if(!nav_extract(from,to,&nav_mission.legs[i])) return 0;
+        nav_mission.total_mm+=nav_leg_distance(&nav_mission.legs[i]);
         for(j=0;j<nav_mission.legs[i].count;++j)
         {
             uint8_t node=nav_mission.legs[i].nodes[j];
@@ -1521,18 +1571,51 @@ static void nav_require_motion(void)
             error==MOTION_POSITION_FEEDBACK ? "NAV POS NO FB":"NAV POS TIMEOUT");
 }
 
+/* 将世界坐标位移转换为当前车身的前进/右移量；支持外圈转弯后的任意90°航向。 */
+static void nav_road_axes(float x,float y,float *forward,float *lateral)
+{
+    nav_world_to_body(x,y,nav_heading_target,NAV_WORLD_X_SIGN,NAV_WORLD_Y_SIGN,
+                      forward,lateral);
+}
+
 static void nav_world_translate(float x,float y,int speed)
 {
-    if (x != 0) { PID_car_move_distance(0,-nav_road_direction()*NAV_WORLD_X_SIGN*x,nav_heading_target,speed); nav_require_motion(); }
-    if (y != 0) { PID_car_move_distance(-nav_road_direction()*NAV_WORLD_Y_SIGN*y,0,nav_heading_target,speed); nav_require_motion(); }
+    float forward,lateral;
+    if(x!=0) {
+        nav_road_axes(x,0,&forward,&lateral);
+        PID_car_move_distance(forward,lateral,nav_heading_target,speed);
+        nav_require_motion();
+    }
+    if(y!=0) {
+        nav_road_axes(0,y,&forward,&lateral);
+        PID_car_move_distance(forward,lateral,nav_heading_target,speed);
+        nav_require_motion();
+    }
+}
+
+/* Convert a map vector into path forward/lateral coordinates.  Ordinary and
+ * tangent-facing routes use the historical heading-0 map frame; the center
+ * crossing keeps the raw-station heading so N2->N5->N8 is a pure strafe. */
+static void nav_path_axes(float x,float y,uint8_t keep_station_heading,
+                          float *forward,float *lateral)
+{
+    float direction=nav_road_direction();
+    if(keep_station_heading) {
+        nav_world_to_body(direction*x,direction*y,nav_heading_target,
+                          NAV_WORLD_X_SIGN,NAV_WORLD_Y_SIGN,forward,lateral);
+    } else {
+        *forward=-direction*NAV_WORLD_Y_SIGN*y;
+        *lateral=-direction*NAV_WORLD_X_SIGN*x;
+    }
 }
 
 static void nav_start_diagonal(float x,float y)
 {
+    float forward,lateral;
     /* 发车中心与道路节点间用一次双轴同步移动；航向PID持续工作，缓启停通过积分保留行程。 */
+    nav_road_axes(x,y,&forward,&lateral);
     if(x!=0 || y!=0)
-        PID_car_move_distance(-nav_road_direction()*NAV_WORLD_Y_SIGN*y,-nav_road_direction()*NAV_WORLD_X_SIGN*x,
-                              nav_heading_target,NAV_START_SPEED);
+        PID_car_move_distance(forward,lateral,nav_heading_target,NAV_START_SPEED);
     nav_require_motion();
 }
 
@@ -1707,7 +1790,7 @@ void raw_request_first(uint8_t batch)
     }
     Serial_ClearRxPacket();
 #if RAW_COLOR_FIRST_ENABLED
-    raw_pending_request(raw_colour_mask(task_plan.color_order[batch]));
+    raw_pending_request(raw_colour_bit(task_plan.color_order[batch][0]));
 #else
     Serial_SendByte((uint8_t)('j'+3U*batch));
 #endif
@@ -1791,15 +1874,43 @@ static void nav_travel_delta(const NavLeg *leg,uint8_t index,uint8_t longitudina
         }
     }
 }
+
 /* NAV_LATERAL_ROUTE_END */
+
+static uint8_t nav_outer_leg_reversed(const RouteConfig *config,Station from,Station to)
+{
+    if(nav_outer_right_arm_active(config->start_zone,config->obstacle_mask))
+        return (from==ST_ROUGH && to==ST_TEMP) ||
+               (from==ST_TEMP && to==ST_RAW);
+    return NAV_TEMP_REVERSE_DEPARTURE_ENABLED && from==ST_TEMP;
+}
+
+/* 路径点已按正向/倒车映射到道路基准坐标；切线角就是车头应保持的航向。 */
+static float nav_leg_heading(const NavLeg *leg,uint8_t finish)
+{
+    uint8_t a,b;
+    float dx,dy,forward,lateral,heading;
+    if(!leg || leg->count<2) return nav_heading_target;
+    if(finish) { a=leg->count-2;b=leg->count-1; }
+    else { a=0;b=1; }
+    dx=nav_points[leg->nodes[b]].x-nav_points[leg->nodes[a]].x;
+    dy=nav_points[leg->nodes[b]].y-nav_points[leg->nodes[a]].y;
+    forward=-nav_road_direction()*NAV_WORLD_Y_SIGN*dy;
+    lateral=-nav_road_direction()*NAV_WORLD_X_SIGN*dx;
+    heading=-atan2f(lateral,forward)*57.2957795f;
+    if(heading>179.999f) heading=-180.0f;
+    return heading;
+}
 
 static void nav_go_path(const RouteConfig *config, Station target,
                         uint8_t target_node, const NavLeg *joined,
-                        uint8_t consumed_legs)
+                        uint8_t consumed_legs,uint8_t start_connector)
 {
     const NavLeg *leg;
     uint8_t i,j,k,shorten,center_corner=0,qr_vertex=0;
-    float longitudinal_extra,lateral_extra=0;
+    uint8_t path_heading=0,center_through=0;
+    float longitudinal_extra,lateral_extra=0,path_speed,path_radius;
+    float road_start_heading=0,road_finish_heading=0;
     uint8_t lateral_leg;
     const char *stages[5]={"RETURN","TO QR","TO RAW","TO ROUGH","TO TEMP"};
     hmi_show_stats(&match_stats,stages[target]);
@@ -1816,14 +1927,32 @@ static void nav_go_path(const RouteConfig *config, Station target,
         if(leg->nodes[k]==4) { center_corner=k; break; }
     shorten=nav_raw_longitudinal_leg(leg,current_station,target);
     longitudinal_extra=nav_raw_longitudinal_extra(current_station,target);
-#if !BASIC_MOTION_ONLY
     lateral_extra=nav_raw_lateral_extra(config->start_zone,current_station,target,raw_visit_count);
-#endif
     lateral_leg=nav_raw_lateral_leg(leg,lateral_extra);
     if (tray_clearance_pending) PID_set_overlap_work(finish_empty_tray_clearance);
     nav_arrival_target=target;
     nav_arm_prepared=0;
-    nav_road_reversed=NAV_TEMP_REVERSE_DEPARTURE_ENABLED && current_station==ST_TEMP;
+    nav_road_reversed=nav_outer_leg_reversed(config,current_station,target);
+    center_through=nav_outer_right_arm_active(config->start_zone,config->obstacle_mask) &&
+                   current_station==ST_RAW && target==ST_ROUGH;
+    path_speed=center_through ? NAV_CENTER_CROSS_SPEED:NAV_ROUTE_SPEED;
+    path_radius=(current_station==ST_ROUGH && target==ST_TEMP) ?
+                NAV_ROUGH_TO_TEMP_CURVE_RADIUS_MM:NAV_CURVE_RADIUS_MM;
+    /* 中心直线保持原料区航向并横移；外圈圆角使用切线航向，避免横移过弯。 */
+    path_heading=NAV_OUTER_PATH_HEADING_ENABLED &&
+                 nav_outer_right_arm_active(config->start_zone,config->obstacle_mask) &&
+                 !center_through;
+    if(path_heading) {
+        float error;
+        road_start_heading=nav_leg_heading(leg,0);
+        road_finish_heading=nav_leg_heading(leg,1);
+        if(target!=ST_START) {
+            error=road_finish_heading-nav_station_yaw[target];
+            while(error>180.0f) error-=360.0f;
+            while(error<-180.0f) error+=360.0f;
+            if(fabsf(error)>0.5f) safe_stop(&match_stats,"ARM SIDE ROUTE");
+        }
+    }
     if(target==ST_RAW) {
         char diagnostic[64];
         unsigned used;
@@ -1844,7 +1973,8 @@ static void nav_go_path(const RouteConfig *config, Station target,
     {
         if (current_station != ST_START && !nav_departed_early)
             nav_leave_station();
-        if(!nav_road_reversed) nav_turn(0);
+        if(path_heading) nav_turn(road_start_heading);
+        else if(!nav_road_reversed && !center_through) nav_turn(0);
     }
     nav_departed_early = 0;
     if(target==ST_QR || (current_station==ST_START && joined)) {
@@ -1860,14 +1990,21 @@ static void nav_go_path(const RouteConfig *config, Station target,
         for(k=0;k<leg->count;++k) {
             uint8_t node=leg->nodes[k];
             if(k==0) {
-                points[k].x=-nav_road_direction()*NAV_WORLD_Y_SIGN*nav_points[node].y;
-                points[k].y=-nav_road_direction()*NAV_WORLD_X_SIGN*nav_points[node].x;
+                float x=start_connector ? nav_start_points[config->start_zone-1].x:nav_points[node].x;
+                float y=start_connector ? nav_start_points[config->start_zone-1].y:nav_points[node].y;
+                nav_path_axes(x,y,center_through,
+                              &points[k].x,&points[k].y);
             } else {
-                float dx,dy;
-                nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
+                float dx,dy,forward,lateral;
+                if(start_connector && k==1) {
+                    dx=nav_points[node].x-nav_start_points[config->start_zone-1].x;
+                    dy=nav_points[node].y-nav_start_points[config->start_zone-1].y;
+                } else
+                    nav_travel_delta(leg,k,shorten,longitudinal_extra,lateral_leg,lateral_extra,&dx,&dy);
                 /* 按向量累加路线，缩短纵向段不能改变下一横向段方向或距离。 */
-                points[k].x=points[k-1].x-nav_road_direction()*NAV_WORLD_Y_SIGN*dy;
-                points[k].y=points[k-1].y-nav_road_direction()*NAV_WORLD_X_SIGN*dx;
+                nav_path_axes(dx,dy,center_through,&forward,&lateral);
+                points[k].x=points[k-1].x+forward;
+                points[k].y=points[k-1].y+lateral;
             }
             if(nav_node_trims[node].x!=0 || nav_node_trims[node].y!=0)
                 eligible=0;
@@ -1881,17 +2018,30 @@ static void nav_go_path(const RouteConfig *config, Station target,
         }
         /* 沿用道路几何与积分缓启停；掉头使用原有回退路径。 */
         if(eligible) PID_set_scan_vertex(qr_vertex);
-        if(eligible && PID_car_move_path_with_corner(points,leg->count,
-                  NAV_CURVE_RADIUS_MM,nav_heading_target,NAV_ROUTE_SPEED,center_corner,
-                  0,
-                  nav_prepare_arrival)) {
+        if(path_heading && !eligible) safe_stop(&match_stats,"FACE PATH INVALID");
+        if(eligible &&
+           (path_heading ?
+            (start_connector ?
+             PID_car_move_path_facing_start_with_corner(points,leg->count,
+                  path_radius,nav_heading_target,path_speed,center_corner,
+                  nav_road_reversed ? -1:1,0,nav_prepare_arrival):
+             PID_car_move_path_facing_with_corner(points,leg->count,
+                  path_radius,nav_heading_target,path_speed,center_corner,
+                  nav_road_reversed ? -1:1,0,nav_prepare_arrival)):
+            PID_car_move_path_with_corner(points,leg->count,
+                  path_radius,nav_heading_target,path_speed,center_corner,
+                  0,nav_prepare_arrival))) {
             for(k=1;k<leg->count;++k) {
                 uint8_t edge=nav_edge_index(leg->nodes[k-1],leg->nodes[k]);
                 snprintf(hmi_navigation_buffer,sizeof(hmi_navigation_buffer),"b%u.bco=9227",(unsigned)edge+12);
                 hmi_command(hmi_navigation_buffer);
             }
             nav_current_node=leg->nodes[leg->count-1];
+            if(path_heading) nav_heading_target=road_finish_heading;
             i=leg->count;
+        } else if(path_heading) {
+            nav_require_motion();
+            safe_stop(&match_stats,"FACE PATH INVALID");
         }
     }
 #endif
@@ -1900,7 +2050,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
     {
         float dx,dy;
         unsigned segment_scan=0;
-        float segment_speed=NAV_ROUTE_SPEED;
+        float segment_speed=path_speed;
         /* 进入扫码点的边终止于局部顶点1，离开扫码点从顶点0开始。 */
         if(qr_vertex && i==qr_vertex) segment_scan=1;
         else if(qr_vertex && ((qr_vertex==NAV_QR_AT_START_VERTEX && i==1) ||
@@ -1959,9 +2109,9 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 }
                 /* 内部扫码拐角保留给下一弯，避免被前一个弯提前占用。 */
                 if (!(joined && end + 1 < leg->count && leg->nodes[end] == 5) &&
-                    sqrtf(dx*dx + dy*dy) >= 2.0f * NAV_CURVE_RADIUS_MM &&
+                    sqrtf(dx*dx + dy*dy) >= 2.0f * path_radius &&
                     sqrtf(curve_dx*curve_dx + curve_dy*curve_dy) >=
-                        2.0f * NAV_CURVE_RADIUS_MM)
+                        2.0f * path_radius)
                 {
                     slow_corner = leg->nodes[j]==4 ? 1:0;
                     j = end;
@@ -1989,13 +2139,16 @@ static void nav_go_path(const RouteConfig *config, Station target,
         if (curved)
         {
             RoutePathPoint corner_points[3];
+            float first_forward,first_lateral,second_forward,second_lateral;
+            nav_path_axes(dx,dy,center_through,&first_forward,&first_lateral);
+            nav_path_axes(curve_dx,curve_dy,center_through,&second_forward,&second_lateral);
             corner_points[0].x=corner_points[0].y=0;
-            corner_points[1].x=-nav_road_direction()*NAV_WORLD_Y_SIGN*dy;
-            corner_points[1].y=-nav_road_direction()*NAV_WORLD_X_SIGN*dx;
-            corner_points[2].x=corner_points[1].x-nav_road_direction()*NAV_WORLD_Y_SIGN*curve_dy;
-            corner_points[2].y=corner_points[1].y-nav_road_direction()*NAV_WORLD_X_SIGN*curve_dx;
+            corner_points[1].x=first_forward;
+            corner_points[1].y=first_lateral;
+            corner_points[2].x=first_forward+second_forward;
+            corner_points[2].y=first_lateral+second_lateral;
             PID_set_scan_vertex(segment_scan);
-            if (!PID_car_move_path_with_corner(corner_points,3,NAV_CURVE_RADIUS_MM,
+            if (!PID_car_move_path_with_corner(corner_points,3,path_radius,
                     nav_heading_target,segment_speed,
                     slow_corner,0,
                     j+1==leg->count ? nav_prepare_arrival:0))
@@ -2005,20 +2158,22 @@ static void nav_go_path(const RouteConfig *config, Station target,
 #endif
         if (segment_scan && (dx!=0 || dy!=0)) {
             RoutePathPoint scan_points[2];
+            float forward,lateral;
+            nav_path_axes(dx,dy,center_through,&forward,&lateral);
             scan_points[0].x=scan_points[0].y=0;
-            scan_points[1].x=-nav_road_direction()*NAV_WORLD_Y_SIGN*dy;
-            scan_points[1].y=-nav_road_direction()*NAV_WORLD_X_SIGN*dx;
+            scan_points[1].x=forward;
+            scan_points[1].y=lateral;
             PID_set_scan_vertex(segment_scan);
             if(!PID_car_move_path_with_corner(scan_points,2,0,nav_heading_target,
                     segment_speed,0,0,j+1==leg->count ? nav_prepare_arrival:0))
                 { nav_require_motion(); safe_stop(&match_stats,"SCAN PATH INVALID"); }
         }
-        else if (dx != 0 || dy != 0)
-            PID_car_move_distance_with_work(-nav_road_direction()*NAV_WORLD_Y_SIGN * dy,
-                                             -nav_road_direction()*NAV_WORLD_X_SIGN * dx,
-                                             nav_heading_target,
-                                             segment_speed,
-                                             0);
+        else if (dx != 0 || dy != 0) {
+            float forward,lateral;
+            nav_path_axes(dx,dy,center_through,&forward,&lateral);
+            PID_car_move_distance_with_work(forward,lateral,nav_heading_target,
+                                            segment_speed,0);
+        }
         nav_require_motion();
         for (k = i; k <= j; ++k)
         {
@@ -2089,7 +2244,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
 
 static void nav_go(const RouteConfig *config, Station target, uint8_t target_node)
 {
-    nav_go_path(config,target,target_node,0,1);
+    nav_go_path(config,target,target_node,0,1,0);
 }
 
 /* 满足条件时连续直行穿过扫码点或走90°圆角；掉头仍停车，图路线边保持不变。 */
@@ -2155,21 +2310,23 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
     nav_apply_node_trim(nav_current_node);
     nav_point_calibration_pause(nav_current_node);
 #endif
-    /* 靠近扫码路点的全过程持续采集。 */
+    /* 视觉关闭时仍合并扫码前后两段，使纯跑图轨迹与正式比赛一致。 */
 #if !BASIC_MOTION_ONLY
     Serial_SendByte('q');
+#endif
 #if !NAV_POINT_CALIBRATION_MODE
     if (nav_join_qr_route(config,&joined))
     {
         /* 经过扫码点时Jetson仍解码采样窗口，离开任务板前请求首个有效任务。 */
+#if !BASIC_MOTION_ONLY
         Serial_ClearRxPacket();
         Serial_SendByte('1');
         qr_request_inflight = 1;
         hmi_show_stats(&match_stats,"QR SCANNING");
-        nav_go_path(config,ST_RAW,1,&joined,2);
+#endif
+        nav_go_path(config,ST_RAW,1,&joined,2,0);
         return 1;
     }
-#endif
 #endif
     nav_go(config, ST_QR, 5);
     return 0;
@@ -2212,8 +2369,9 @@ void navigate_temp_to_start(const RouteConfig *config)
     dx=nav_start_points[config->start_zone-1].x-nav_points[nav_current_node].x;
     dy=nav_start_points[config->start_zone-1].y-nav_points[nav_current_node].y;
     /* 先换算默认停车路径，再加车头方向的前进和左移补偿；反向离站不能翻转停车补偿。 */
-    forward=-nav_road_direction()*NAV_WORLD_Y_SIGN*dy+NAV_PARK_FORWARD_EXTRA_MM;
-    lateral=-nav_road_direction()*NAV_WORLD_X_SIGN*dx-NAV_PARK_LEFT_EXTRA_MM;
+    nav_road_axes(dx,dy,&forward,&lateral);
+    forward+=NAV_PARK_FORWARD_EXTRA_MM;
+    lateral-=NAV_PARK_LEFT_EXTRA_MM;
     PID_car_move_distance(forward,lateral,nav_heading_target,NAV_START_SPEED);
     nav_require_motion();
     nav_road_reversed=0; /* 进入启停区后才清除任务状态。 */
@@ -2360,6 +2518,21 @@ static void nav_leave_station(void)
 {
     /* 视觉微调在本工位结束；下一道路段按配置距离走，不反向撤销微调量。 */
     nav_camera_x = nav_camera_y = 0;
+    /* 外圈随动模式保留工位航向；下一段在起步前选择正向或倒车并核对首切线。
+     * 四个工位航向本身已经保证右侧机械臂朝外，不能在这里先转回0°。 */
+    if(nav_mission.valid &&
+       nav_outer_right_arm_active(nav_mission.zone,nav_mission.mask)) {
+        /* nav_go_path已按“当前工位→目标工位”选好正向/倒车。这里不能清零：
+         * 粗加工→暂存区需要保留倒车映射，否则车在完成180°到站转向后，
+         * 路径首切线会被重新解释为正向并在起步时跑偏。 */
+#if !NAV_POINT_CALIBRATION_MODE
+        PID_car_move_distance(nav_dock_mm[current_station],0,
+                              nav_heading_target,NAV_DOCK_SPEED);
+        nav_require_motion();
+#endif
+        nav_undo_node_trim();
+        return;
+    }
     nav_road_reversed=NAV_TEMP_REVERSE_DEPARTURE_ENABLED && current_station==ST_TEMP;
 #if !NAV_POINT_CALIBRATION_MODE
     PID_car_move_distance(nav_dock_mm[current_station], 0, nav_heading_target, NAV_DOCK_SPEED);
@@ -2386,12 +2559,15 @@ static uint8_t arm_prepare_rough_pickup(const PlacementPose *released,
                    released->lift_mm : pickup->lift_mm;
     if(released->push_mm<=ARM_PARALLEL_PUSH_MIN_MM ||
        pickup->push_mm<=ARM_PARALLEL_PUSH_MIN_MM) return 0;
+    /* 只对当前车前方120～240度的地面槽位直达；自定义到车后方的标定角仍走收臂路径。 */
+    if(released->yaw_command_deg<120.0f || released->yaw_command_deg>240.0f ||
+       pickup->yaw_command_deg<120.0f || pickup->yaw_command_deg>240.0f) return 0;
     clearance-=ROUGH_TRANSFER_BLOCK_HEIGHT_MM+ROUGH_TRANSFER_CLEARANCE_MM;
     if(clearance<0) clearance=0;
-    /* 上抬同时收滑台到21mm，在升降完成前不进入滑台≤20mm且升降≤30mm的禁止区域。 */
-    move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,ARM_PUSH_SPEED_RPM,200,
-             clearance,ARM_LIFT_SPEED_RPM,200,released->yaw_command_deg,13);
-    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,
+    /* 先竖直抬离刚放下的物块，避免张开的环形爪横收时拖动物块。
+     * 保留原有80mm抬升净空；不降低高度，不走穿过中间物块的直线。
+     * 两端都是地面工位，空爪随后沿旋转轴圆弧转移，无需先缩到10mm。 */
+    move_all(released->push_mm,ARM_PUSH_SPEED_RPM,200,
              clearance,ARM_LIFT_SPEED_RPM,200,released->yaw_command_deg,13);
     /* 空爪已高于地面物块，可旋转与推出同步；夹着物块或转向车上时不能复用此路径。 */
     move_all(pickup->push_mm,ARM_PUSH_SPEED_RPM,200,
@@ -2556,11 +2732,15 @@ static void arm_stack_approach_pose(float push, int lift, float yaw,
 }
 
 /* 松爪后先抬到码垛上方，再向内收回。 */
-static void arm_stack_retract_pose(float push, float yaw, float next_yaw,
+static void arm_stack_retract_pose(float push, int lift, float yaw, float next_yaw,
                                    uint16_t push_speed, uint16_t lift_speed)
 {
-    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
-    arm_retract_pose_to_yaw(push,0,yaw,next_yaw,push_speed,lift_speed);
+    /* 先竖直抬44mm（当前码垛68→24），脱离上层物块；
+     * 到旋转允许高度后，余下上抬与收滑台重叠，旋转仍等滑台让位。
+     * 对更高的放置面不额外向下运动。 */
+    int gate=lift>ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM:lift;
+    move_all(push,push_speed,200,gate,lift_speed,200,yaw,13);
+    arm_retract_pose_to_yaw(push,gate,yaw,next_yaw,push_speed,lift_speed);
 }
 
 #endif
@@ -2720,29 +2900,29 @@ static uint8_t raw_height_wait_prefetched(void)
 #endif
 static RawTrayInventory raw_tray_inventory;
 
-static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchStats *stats)
+static uint8_t raw_height_collect_ordered(uint8_t batch,const TaskPlan *plan,MatchStats *stats)
 {
     uint8_t picked,i,colour,destination; float u,v,push,yaw,lift;
     raw_tray_begin(&raw_tray_inventory,plan->color_order[batch]);
     if(!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
         move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
-        Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+        Serial_ClearRxPacket();raw_pending_request(raw_colour_bit(plan->color_order[batch][0]));
     }
     set_zhuashou_kai();
     for(picked=0;picked<3;++picked) {
-        /* 转盘或机械臂动作前拒绝重复、错误颜色及不可达报文，并重新请求相同待取颜色集合。 */
+        /* 每次只请求任务码当前颜色；错误颜色或不可达坐标只能重试，不能跳到后续颜色。 */
         while(1) {
             if(!raw_height_wait_prefetched()) return 0;
             colour=Serial_RxPacket[8]-'0';
             destination=raw_tray_destination(&raw_tray_inventory,colour);
             for(i=0;i<8;++i) if(Serial_RxPacket[i]<'0'||Serial_RxPacket[i]>'9') break;
-            if(destination && i==8 && Serial_RxPacket[9]=='F' && !raw_position_failed()) {
+            if(colour==plan->color_order[batch][picked] && destination==picked+1 && i==8 && Serial_RxPacket[9]=='F' && !raw_position_failed()) {
                 u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
                 v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
                 if(raw_height_solve(u,v,&push,&yaw,&lift)) break;
             }
             hmi_show_vision_state("RAW RETRY");
-            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+            Serial_ClearRxPacket();raw_pending_request(raw_colour_bit(plan->color_order[batch][picked]));
         }
         /* 摄像头和机械臂已离开转盘，可同时转盘定位；下降到转盘前必须等转盘到位。 */
         set_wukuaipingtai_weizhi(destination);
@@ -2766,7 +2946,7 @@ static uint8_t raw_height_collect_any(uint8_t batch,const TaskPlan *plan,MatchSt
             move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
                      placement_tray.yaw_command_deg,13);
             move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
-            Serial_ClearRxPacket();raw_pending_request(raw_tray_inventory.remaining);
+            Serial_ClearRxPacket();raw_pending_request(raw_colour_bit(plan->color_order[batch][picked+1]));
         }
     }
     move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
@@ -2785,7 +2965,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
     { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
 #if RAW_COLOR_FIRST_ENABLED
-    return raw_height_collect_any(batch,plan,stats);
+    return raw_height_collect_ordered(batch,plan,stats);
 #endif
     /* 优先使用导航阶段预取坐标；未预取时先转到原料视野，再请求坐标。 */
     if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
@@ -2890,7 +3070,7 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 	move_all(ARM_RETRACT_PUSH_MM, 1000, 200, 0, 1000, 200,
 	         YAW_PROCESS_CENTER_ANGLE_DEG, 13);
 #endif
-	rough_first_pickup_slot=station_slot_order[0];
+	rough_first_pickup_slot=plan->rough_slot[batch][0];
 	rough_pickup_prepared_slot=0;
     rough_pickup_transition_pending=0;
 	/* 自动运行前，槽位姿态必须已实测确认。 */
@@ -2898,14 +3078,14 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 	{ hmi_show_vision_state("ROUGH POSE UNSET"); return 0; }
 	for (i = 0; i < 3; i ++)
 	{
-		uint8_t slot=station_slot_order[i];
+		uint8_t slot=plan->rough_slot[batch][i];
 		uint8_t platform=tray_platform_for_slot(plan->rough_slot[batch],slot);
 		float next_yaw = i == 2 ?
 			placement_rough_pickup[rough_first_pickup_slot - 1].yaw_command_deg :
 			placement_tray.yaw_command_deg;
         uint8_t next_platform = i == 2 ?
             tray_platform_for_slot(plan->rough_slot[batch],rough_first_pickup_slot) :
-            tray_platform_for_slot(plan->rough_slot[batch],station_slot_order[i+1]);
+            tray_platform_for_slot(plan->rough_slot[batch],plan->rough_slot[batch][i+1]);
         rough_pickup_transition_pending = i == 2;
 		place_from_platform(platform, slot,
 		                    PLACE_STAGE_ROUGH, next_yaw, next_platform);
@@ -2914,10 +3094,10 @@ uint8_t process_rough(uint8_t batch, const TaskPlan *plan, MatchStats *stats)
 	}
 	for (i = 0; i < 3; i ++)
 	{
-        uint8_t slot=station_slot_order[i];
+        uint8_t slot=plan->rough_slot[batch][i];
         uint8_t platform=tray_platform_for_slot(plan->rough_slot[batch],slot);
 		float next_yaw = i < 2 ?
-			placement_rough_pickup[station_slot_order[i + 1] - 1].yaw_command_deg :
+			placement_rough_pickup[plan->rough_slot[batch][i + 1] - 1].yaw_command_deg :
 			placement_tray.yaw_command_deg;
 		retrieve_to_platform(platform, slot, i == 2, next_yaw);
 		stats->grasp_ok ++;
@@ -2937,10 +3117,10 @@ uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 	if (align_station('7', '8') == 0) return 0;
 	for (i = 0; i < 3; i ++)
 	{
-		uint8_t slot=station_slot_order[i];
+		uint8_t slot=plan->temp_slot[i];
 		uint8_t platform=tray_platform_for_slot(plan->temp_slot,slot);
 		uint8_t next_platform=i==2 ? 1 :
-			tray_platform_for_slot(plan->temp_slot,station_slot_order[i+1]);
+			tray_platform_for_slot(plan->temp_slot,plan->temp_slot[i+1]);
 		place_from_platform(platform, slot, PLACE_STAGE_TEMP_FLAT,
 		                    i == 2 ? YAW_HOME_ANGLE_DEG : placement_tray.yaw_command_deg,
 		                    next_platform);
@@ -2965,10 +3145,10 @@ uint8_t stack_second_batch(const TaskPlan *plan, MatchStats *stats)
 		ground_slots[i]=plan->temp_slot_by_color[plan->color_order[1][i]];
 	for (i = 0; i < 3; i ++)
 	{
-		uint8_t slot=station_slot_order[i];
+		uint8_t slot=ground_slots[i];
 		uint8_t platform=tray_platform_for_slot(ground_slots,slot);
 		uint8_t next_platform=i==2 ? 1 :
-			tray_platform_for_slot(ground_slots,station_slot_order[i+1]);
+			tray_platform_for_slot(ground_slots,ground_slots[i+1]);
 		place_from_platform(platform, slot, PLACE_STAGE_TEMP_STACK,
 		                    i == 2 ? YAW_HOME_ANGLE_DEG : placement_tray.yaw_command_deg,
 		                    next_platform);
@@ -3059,31 +3239,57 @@ static uint8_t placement_stage_ready(uint8_t stage)
 	return 1;
 }
 
+/* 抬离车上物块后转向工位；转出120度且升降回0，才提前推出。
+ * 平放只提前到21mm，让后续推出和下降仍可并行；码垛先在最高位伸到目标，
+ * 避免带料掠过已放好的上层物块。最终下降仍等旋转插值结束。 */
+static float arm_turn_to_place(const PlacementPose *pose,uint8_t stage)
+{
+    uint16_t waited=0;
+    float ready_push=stage==PLACE_STAGE_TEMP_STACK ? pose->push_mm :
+        (pose->push_mm>ARM_PARALLEL_PUSH_MIN_MM ? fminf(pose->push_mm,ARM_PARALLEL_PUSH_WAYPOINT_MM) : placement_tray.push_mm);
+    /* 自定义标定角不经过120度时沿用原串行动作，不套用提前推出。 */
+    if(pose->yaw_command_deg<TRAY_INDEX_ARM_CLEAR_YAW_DEG) {
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,
+                 ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+        return placement_tray.push_mm;
+    }
+    move_all1(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,
+              ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+    arm_wait_lift();
+    while(!arm_yaw_outside_tray() && !yuantai_motion_done() && waited<1500) {
+        delay_ms1(2); waited+=2;
+    }
+    if(!arm_yaw_outside_tray()) safe_stop(&match_stats,"ARM YAW CLEAR ERR");
+    move_all(ready_push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+             pose->yaw_command_deg,13);
+    return ready_push;
+}
+
 static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
                        uint8_t next_platform)
 {
 	const PlacementPose *poses = placement_slots(stage);
 	const PlacementPose *pose;
+    int turn_lift;
+    float prepared_push;
 	if (!poses || slot < 1 || slot > 3 || !placement_stage_ready(stage))
 		safe_stop(&match_stats, "PLACE POSE UNSET");
 	pose = &poses[slot - 1];
-	/* 从车上取料后先上抬8mm再旋转，其余升降可并行；到位依靠时间估算。 */
-	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_PICKUP_TURN_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
+	/* 35→24一次上抬11mm，合并原35→27→24两个短段；至少抬离8mm后才旋转。 */
+    turn_lift=TRAY_PICKUP_TURN_LIFT_MM < ARM_YAW_START_LIFT_MM ?
+                  TRAY_PICKUP_TURN_LIFT_MM : ARM_YAW_START_LIFT_MM;
+	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,turn_lift,ARM_LIFT_SPEED_RPM,200,
 	         placement_tray.yaw_command_deg,13);
 	/* 机械臂向外转到实际120°后，TIM2才启动转盘，避免已抓物块撞上下一物块。 */
 	if (next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,
                                       TRAY_INDEX_ARM_CLEAR_YAW_DEG);
-    /* 保持车上滑台1mm取料位，不在夹着物块时先到10mm地面收回路点。 */
-    if (TRAY_PICKUP_TURN_LIFT_MM > ARM_YAW_START_LIFT_MM)
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,ARM_YAW_START_LIFT_MM,
-                 ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
-             pose->yaw_command_deg,13);
+    /* 车上取料位保持1mm，转出车盘范围后把准备推出藏在剩余旋转中。 */
+    prepared_push=arm_turn_to_place(pose,stage);
 	if (stage == PLACE_STAGE_TEMP_STACK)
 		arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
 		                        ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	else
-		arm_approach_pose(placement_tray.push_mm,pose->push_mm,pose->lift_mm,
+		arm_approach_pose(prepared_push,pose->push_mm,pose->lift_mm,
 		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	set_zhuashou_kai();
 	/* 粗加工最后放置直接过渡到第一次地面取回；其他放置和暂存松爪仍正常收臂。 */
@@ -3097,7 +3303,7 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
     }
 	/* 松爪插值完成后立即收回。 */
     if (stage == PLACE_STAGE_TEMP_STACK)
-        arm_stack_retract_pose(pose->push_mm,pose->yaw_command_deg,next_yaw,
+        arm_stack_retract_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,next_yaw,
                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
     else
         arm_retract_pose_to_yaw(pose->push_mm,pose->lift_mm,

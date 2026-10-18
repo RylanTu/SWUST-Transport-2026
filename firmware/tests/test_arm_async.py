@@ -119,5 +119,5 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror',
                     '-I', str(ROOT / 'firmware/app'),
                     '-I', str(ROOT / 'firmware/drivers/board'),
-                    str(source), '-lm', '-o', str(binary)], check=True)
+                    str(source), str(ROOT / 'firmware/app/robot_parameters.c'), '-lm', '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

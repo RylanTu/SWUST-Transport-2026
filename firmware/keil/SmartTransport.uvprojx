@@ -734,6 +734,9 @@
                 <FileType>5</FileType>
                 <FilePath>..\drivers\board\route_path_profile.h</FilePath>
               </File>
+            <File><FileName>nav_body_geometry.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\nav_body_geometry.h</FilePath></File>
+            <File><FileName>outer_right_arm_route.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\outer_right_arm_route.h</FilePath></File>
+            <File><FileName>route_facing_profile.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\route_facing_profile.h</FilePath></File>
               <File>
                 <FileName>route_curve_profile.h</FileName>
                 <FileType>5</FileType>
@@ -853,6 +856,11 @@
               <FileName>usart5.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\drivers\hmi_uart\usart5.h</FilePath>
+            </File>
+            <File>
+              <FileName>optical_flow.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\hmi_uart\optical_flow.h</FilePath>
             </File>
           </Files>
         </Group>

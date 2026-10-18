@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <math.h>
 #include "../motor/can.h"
+#include "../hmi_uart/optical_flow.h"
 
 /* 连续更新四轮绝对目标并预览未来路径；原点只读取不重置，航向PID合入位置目标，不再竞争速度指令。 */
 static const uint8_t stream_address[4]={2,1,3,4};
@@ -20,6 +21,72 @@ static volatile unsigned stream_feedback_stale;
 static unsigned stream_finish_feedback_mask,stream_finish_ready_mask;
 static int stream_finish_heading_ready;
 static double stream_finish_error[4];
+/* 光流只修正本段位置目标，不反写下一段路线长度。 */
+static FlowSample stream_flow_origin;
+static FlowCorrection stream_flow_velocity;
+static float stream_flow_plan_x,stream_flow_plan_y;
+static float stream_flow_fix_x,stream_flow_fix_y,stream_flow_error_mm;
+static uint32_t stream_flow_tick,stream_flow_stable_tick;
+static uint8_t stream_flow_enabled,stream_flow_degraded;
+static double stream_flow_last_wheel[4];
+static uint8_t stream_flow_limited;
+static void stream_flow_begin(void)
+{
+    optical_flow_snapshot(&stream_flow_origin);
+    stream_flow_tick=pwm_sample_millis(); stream_flow_stable_tick=0;
+    stream_flow_plan_x=stream_flow_plan_y=0;
+    stream_flow_fix_x=stream_flow_fix_y=stream_flow_error_mm=0;
+    stream_flow_velocity.vx=stream_flow_velocity.vy=0;
+    memset(stream_flow_last_wheel,0,sizeof(stream_flow_last_wheel));
+    stream_flow_limited=0;
+    stream_flow_enabled=NAV_OPTICAL_FLOW_MODE==2 &&
+        flow_sample_fresh(&stream_flow_origin,stream_flow_tick,FLOW_MAX_AGE_MS);
+    stream_flow_degraded=NAV_OPTICAL_FLOW_MODE==2 && !stream_flow_enabled;
+}
+static void stream_flow_update(float forward_mm,float lateral_mm,float path_heading,
+                                float *fix_forward,float *fix_lateral)
+{
+    FlowSample s; uint32_t now=pwm_sample_millis();
+    float angle=path_heading*FLOW_YAW_SIGN*.01745329252f,co=cosf(angle),si=sinf(angle);
+    float dt=(now-stream_flow_tick)*.001f,ex,ey,dx,dy;
+    stream_flow_tick=now;
+    stream_flow_plan_x+=lateral_mm*co-forward_mm*si;
+    stream_flow_plan_y+=lateral_mm*si+forward_mm*co;
+    if(stream_flow_enabled) {
+        optical_flow_snapshot(&s);
+        if(!flow_sample_fresh(&s,now,FLOW_MAX_AGE_MS) || dt>.1f) {
+            /* 缺失反馈时本段冻结修正，仍执行位置模式，并记录退化。 */
+            stream_flow_enabled=0; stream_flow_degraded=1;
+            stream_flow_velocity.vx=stream_flow_velocity.vy=0;
+        } else if(dt>0) {
+            ex=stream_flow_plan_x-(s.world_x_mm-stream_flow_origin.world_x_mm);
+            ey=stream_flow_plan_y-(s.world_y_mm-stream_flow_origin.world_y_mm);
+            stream_flow_error_mm=sqrtf(ex*ex+ey*ey);
+            flow_correction_step(&stream_flow_velocity,ex,ey,dt,FLOW_POSITION_KP,
+                FLOW_CORRECTION_SPEED_MM_S,FLOW_CORRECTION_ACCEL_MM_S2,
+                FLOW_POSITION_DEADBAND_MM,&dx,&dy);
+            stream_flow_fix_x+=dx; stream_flow_fix_y+=dy;
+            if(fabsf(stream_flow_fix_x)>FLOW_CORRECTION_MAX_MM ||
+               fabsf(stream_flow_fix_y)>FLOW_CORRECTION_MAX_MM) stream_flow_limited=1;
+            stream_flow_fix_x=fmaxf(-FLOW_CORRECTION_MAX_MM,fminf(FLOW_CORRECTION_MAX_MM,stream_flow_fix_x));
+            stream_flow_fix_y=fmaxf(-FLOW_CORRECTION_MAX_MM,fminf(FLOW_CORRECTION_MAX_MM,stream_flow_fix_y));
+            if(stream_flow_error_mm<=FLOW_POSITION_TOLERANCE_MM &&
+               sqrtf(s.vx_mm_s*s.vx_mm_s+s.vy_mm_s*s.vy_mm_s)<=FLOW_SETTLE_SPEED_MM_S) {
+                if(!stream_flow_stable_tick) stream_flow_stable_tick=now;
+            } else stream_flow_stable_tick=0;
+        }
+    }
+    *fix_lateral=stream_flow_fix_x*co+stream_flow_fix_y*si;
+    *fix_forward=-stream_flow_fix_x*si+stream_flow_fix_y*co;
+}
+static int stream_flow_ready(void)
+{
+    FlowSample s;
+    if(!stream_flow_enabled) return 1;
+    optical_flow_snapshot(&s);
+    return flow_sample_fresh(&s,pwm_sample_millis(),FLOW_MAX_AGE_MS) &&
+           stream_flow_stable_tick && pwm_sample_millis()-stream_flow_stable_tick>=100U;
+}
 
 /* 反馈与请求时刻的计划位置比较，不与未来预览位置比较，避免把正常预览误当永久落后。 */
 static void stream_update_feedback(uint32_t elapsed)
@@ -63,6 +130,7 @@ static int chassis_stream_begin(void)
                 stream_sample_tick[i]=0;
             }
             stream_active=1;
+            stream_flow_begin();
             stream_poll_wheel=0;
             return 1;
         }
@@ -74,7 +142,7 @@ static int chassis_stream_begin(void)
 
 static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
                                  uint32_t elapsed,uint32_t total,
-                                 float preview_forward_mm,float preview_lateral_mm)
+                                 float preview_forward_mm,float preview_lateral_mm,float path_heading)
 {
     double dt=elapsed<total ? fmin((double)NAV_HEADING_CONTROL_PERIOD_MS,(double)(total-elapsed)):0;
     /* 路线已应用轴倍率，只按基准脉冲比例积分，避免重复乘系数。 */
@@ -86,8 +154,18 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
     double pf=preview_forward_mm*NAV_POSITION_FORWARD_PULSES_PER_MM;
     double pl=preview_lateral_mm*NAV_POSITION_LATERAL_PULSES_PER_MM;
     double preview[4]={pf+pl,pf-pl,pf-pl,pf+pl};
+    float ff=0,fl=0;
+    double flow_wheel[4]={0,0,0,0};
     unsigned i;
     stream_update_feedback(elapsed);
+    if(NAV_OPTICAL_FLOW_MODE==2) {
+        stream_flow_update((float)(forward/CAR_Y_PULSES_PER_MM),
+                           (float)(lateral/CAR_X_PULSES_PER_MM),path_heading,&ff,&fl);
+        pf=ff*CAR_Y_PULSES_PER_MM; pl=fl*CAR_X_PULSES_PER_MM;
+        flow_wheel[0]=pf+pl; flow_wheel[1]=pf-pl;
+        flow_wheel[2]=pf-pl; flow_wheel[3]=pf+pl;
+        for(i=0;i<4;i++) preview[i]+=flow_wheel[i];
+    }
     /* 预览取实际未来路径位移，不用当前速度外推制动或弯道，也不预测未测得的航向修正。 */
     for(i=0;i<4;i++) {
         double target;
@@ -97,9 +175,10 @@ static void chassis_stream_output(int lateral_rpm,int forward_rpm,float yaw_rpm,
         target=stream_origin[i]+stream_sign[i]*(stream_travel[i]+preview[i]);
         value=(int32_t)round(target);
         /* 转速根据脉冲需求计算，不使用时间标定倍率。 */
-        speed=(uint16_t)fmin(1000.0,fmax(1.0,ceil(fabs(step[i])*60000.0/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV)));
-        if(fabs(step[i])>.001) stream_speed[i]=speed;
+        speed=(uint16_t)fmin(1000.0,fmax(1.0,ceil(fabs(step[i]+flow_wheel[i]-stream_flow_last_wheel[i])*60000.0/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV)));
+        if(fabs(step[i]+flow_wheel[i]-stream_flow_last_wheel[i])>.001) stream_speed[i]=speed;
         else speed=stream_speed[i];
+        stream_flow_last_wheel[i]=flow_wheel[i];
         if(elapsed-stream_sample_tick[i]<=NAV_POSITION_FEEDBACK_STALE_MS) {
             double direction=stream_sign[i]*step[i];
             double lag=direction>=0 ? stream_follow_error[i]:-stream_follow_error[i];
@@ -166,7 +245,7 @@ static int chassis_stream_finish(void)
         stream_finish_feedback_mask=fresh_mask;
         stream_finish_ready_mask=ready_mask;
         stream_finish_heading_ready=heading_ready;
-        if(ready==4 && heading_ready) { stream_active=0;return 1; }
+        if(ready==4 && heading_ready && stream_flow_ready()) { stream_active=0;return 1; }
     }
     ++stream_finish_timeouts;
     stream_active=0;

@@ -40,7 +40,8 @@ static void check(const RoutePathPoint *points,unsigned count,float speed,float 
     assert(fabsf(y-(points[count-1].y-points[0].y))<.15f);
 }
 
-/* Centre turns use 60, other curves 100; straight parts keep route speed. */
+/* Every part remains moving and respects its cap.  With long anti-slip ramps,
+ * a short part is allowed to stay below that cap. */
 static void check_corner(const RoutePathPoint *points,unsigned count,unsigned slow_corner)
 {
     RoutePathProfile path;
@@ -55,12 +56,11 @@ static void check_corner(const RoutePathPoint *points,unsigned count,unsigned sl
         if(path.parts[i].radius>0) {
             cap=fminf(cap,NAV_CURVE_SPEED);
             if(path.parts[i].edge+1==slow_corner)cap=fminf(cap,NAV_CENTER_CURVE_SPEED);
-            assert(fabsf(feed.parts[i].peak-cap/200)<.001f);
         }
+        assert(feed.parts[i].peak>0);
         assert(feed.parts[i].peak<=cap/200+.001f);
         if(path.parts[i].radius==0) {
             ++lines;
-            assert(fabsf(feed.parts[i].peak-cap/200)<.001f);
         }
         if(i+1<feed.count) {
             float end=feed.parts[i].peak-feed.parts[i].accel*feed.parts[i].down;

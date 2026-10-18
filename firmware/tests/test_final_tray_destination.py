@@ -13,6 +13,7 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#define ROBOT_CONFIG_DEFINE_PARAMETERS
 #include "robot_config.h"
 static float current_push,current_yaw;
 static int current_lift,match_stats;

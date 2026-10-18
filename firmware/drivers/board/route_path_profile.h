@@ -18,8 +18,8 @@ typedef struct {
 } RoutePathProfile;
 
 /* 整条道路折线编译为连续路径；每个弯占用两侧半径长度，相邻弯共用中间直线，同向节点直接通过，掉头需原地转向。 */
-static int route_path_build(RoutePathProfile *path,const RoutePathPoint *p,
-                            unsigned count,float radius)
+static int route_path_build_mode(RoutePathProfile *path,const RoutePathPoint *p,
+                                 unsigned count,float radius,uint8_t allow_shallow_join)
 {
     float dx[ROUTE_PATH_MAX_POINTS],dy[ROUTE_PATH_MAX_POINTS];
     float lengths[ROUTE_PATH_MAX_POINTS];
@@ -36,7 +36,7 @@ static int route_path_build(RoutePathProfile *path,const RoutePathPoint *p,
     for(i=1;i+1<count;++i) {
         float dot=dx[i-1]*dx[i]+dy[i-1]*dy[i];
         if (fabsf(dot)<0.001f) corners[i]=1;
-        else if (dot<0.999f) return 0;
+        else if (dot<0.999f && !(allow_shallow_join && dot>0.98f)) return 0;
     }
     for(i=0;i+1<count;++i) {
         RoutePathPart *part;
@@ -58,6 +58,16 @@ static int route_path_build(RoutePathProfile *path,const RoutePathPoint *p,
     }
     return path->count>0;
 }
+
+static int route_path_build(RoutePathProfile *path,const RoutePathPoint *p,
+                            unsigned count,float radius)
+{ return route_path_build_mode(path,p,count,radius,0); }
+
+/* The zone-2 start connector meets the outer road at a shallow angle.  Keep
+ * that small join continuous while retaining normal rounded 90-degree turns. */
+static int route_path_build_start(RoutePathProfile *path,const RoutePathPoint *p,
+                                  unsigned count,float radius)
+{ return route_path_build_mode(path,p,count,radius,1); }
 
 static void route_path_tangent(const RoutePathProfile *path,float s,
                                 float *x,float *y)

@@ -1,204 +1,82 @@
 #include "usart5.h"
-#include "hmi.h"
-#include "LED.h"
+#include "optical_flow.h"
+#include "robot_config.h"
+#include "imu.h"
+#include "PWM.h"
 #include "Serial.h"
-#include "swith.h"
-#include "LED.h"
-#include "delay.h"
-
-static u8 RxCounter1=0;
-static u8 RxBuffer1[10];
-static u8 RxState1 = 0;	
-static u8 RxFlag1 = 0;
-u16 USART5_RX_STA=0;
-int i;
-char test[10];
-
+/* UART5ä»…æ¥å…‰æµï¼›å±å¹•USART6å’Œè§†è§‰USART1ä¿æŒåŸè¿æ¥ã€‚ */
+static FlowDecoder flow_decoder;
+static volatile FlowSample flow_published;
+static const FlowConfig flow_config={FLOW_HEIGHT_MM,FLOW_AXIS_XX,FLOW_AXIS_XY,
+    FLOW_AXIS_YX,FLOW_AXIS_YY,FLOW_OFFSET_X_MM,FLOW_OFFSET_Y_MM,
+    FLOW_YAW_SIGN,FLOW_MIN_QUALITY};
 void uart5_init(u32 bound)
-{  	 
-	GPIO_InitTypeDef GPIO_InitStructure;
-	USART_InitTypeDef USART_InitStructure;
-	NVIC_InitTypeDef NVIC_InitStructure;
-
-	RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOC, ENABLE);	 //¸ù¾İĞ¾Æ¬Çé¿öÑ¡Ôñ¶Ë¿Ú
-	RCC_APB1PeriphClockCmd(RCC_APB1Periph_UART5, ENABLE); //Ê¹ÄÜUART5Ê±ÖÓ
-	RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOD, ENABLE);
-	
-	GPIO_PinAFConfig(GPIOC, GPIO_PinSource12, GPIO_AF_UART5);	
-	GPIO_PinAFConfig(GPIOD, GPIO_PinSource2, GPIO_AF_UART5);	 
-
-	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_12;
-	GPIO_InitStructure.GPIO_Mode=GPIO_Mode_AF;
-	GPIO_InitStructure.GPIO_OType=GPIO_OType_PP;
-	GPIO_InitStructure.GPIO_Speed=GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_PuPd=GPIO_PuPd_UP;
-	GPIO_Init(GPIOC, &GPIO_InitStructure); 
-
-	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_2;
-	GPIO_Init(GPIOD, &GPIO_InitStructure); 
-
-	//USART NVICÅäÖÃ
-	NVIC_InitStructure.NVIC_IRQChannel = UART5_IRQn;
-	NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority=1;
-	NVIC_InitStructure.NVIC_IRQChannelSubPriority = 0;	
-	NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
-	NVIC_Init(&NVIC_InitStructure);	
-	
-	//USART ³õÊ¼»¯ÉèÖÃ
-	USART_InitStructure.USART_BaudRate = bound;
-	USART_InitStructure.USART_WordLength = USART_WordLength_8b;
-	USART_InitStructure.USART_StopBits = USART_StopBits_1;
-	USART_InitStructure.USART_Parity = USART_Parity_No;
-	USART_InitStructure.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
-	USART_InitStructure.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
-	USART_Init(UART5, &USART_InitStructure);      
-	
-	USART_ITConfig(UART5, USART_IT_RXNE, ENABLE); 
-	USART_Cmd(UART5, ENABLE);                     
-}
-
-/**
-  ******************************************************************************
-  * @brief  UART5ÖĞ¶Ï·şÎñ³ÌĞò£¨½ÓÊÕÖ¡¸ñÊ½Êı¾İ´¦Àí£©
-  * @note   ½ÓÊÕÖ¡¸ñÊ½Îª£º0x04£¨ÆğÊ¼×Ö½Ú1£©+ 0x05£¨ÆğÊ¼×Ö½Ú2£©+ Êı¾İ£¨6×Ö½Ú£©+ 0x06£¨½áÊø×Ö½Ú£©
-  *         ¹²9¸ö×Ö½Ú£¬ÆäÖĞµÚ1¡¢2×Ö½ÚÎªÖ¡Í·£¬µÚ9×Ö½ÚÎªÖ¡Î²¡£
-  *         µ±½ÓÊÕÍêÕûÖ¡ºó£¬ÉèÖÃRxFlag1Îª1£¬ÓÃ»§¿ÉÔÚÖ÷³ÌĞòÖĞ¶ÁÈ¡RxBuffer1´¦ÀíÊı¾İ¡£
-  * @param  ÎŞ
-  * @retval ÎŞ
-  ******************************************************************************
-  */
-void UART5_IRQHandler(void)                 
 {
-    // ÅĞ¶ÏÊÇ·ñ½ÓÊÕµ½Êı¾İ£¨½ÓÊÕ»º³å·Ç¿ÕÖĞ¶Ï±êÖ¾Î»ÊÇ·ñÖÃÎ»£©
-    if(USART_GetITStatus(UART5, USART_IT_RXNE) != RESET)
-    {
-        u8 r;
-        // ¶ÁÈ¡½ÓÊÕµ½µÄÊı¾İ
-        r = USART_ReceiveData(UART5);
-        // Èç¹û»¹Î´½ÓÊÕÍê³É
-        if((USART5_RX_STA & 0x8000) == 0)
-        {
-            // µÚÒ»²½£ºµÈ´ıÖ¡Í·0x04
-            if(RxState1 == 0 && r == 0x04)
-            {
-                RxState1 = 1;                     // ×´Ì¬×ªÒÆ
-                RxBuffer1[RxCounter1++] = r;      // ´æ´¢Êı¾İ
-            }
-            // µÚ¶ş²½£ºµÈ´ıÖ¡Í·0x05
-            else if(RxState1 == 1 && r == 0x05)
-            {
-                RxState1 = 2;
-                RxBuffer1[RxCounter1++] = r;
-            }
-            // µÚÈı²½£º½ÓÊÕÖĞ¼äÊı¾İ£¨6×Ö½Ú£©
-            else if(RxState1 == 2)
-            {
-                RxBuffer1[RxCounter1++] = r;
-                if(RxCounter1 >= 9)
-                {
-                    RxState1 = 3;     // ×ªÈë½áÊø±êÖ¾ÅĞ¶Ï×´Ì¬
-                    RxFlag1 = 1;      // ±ê¼Ç½ÓÊÕÍê³É
-                }
-            }
-            // µÚËÄ²½£º¼ì²é×îºóÒ»¸ö×Ö½ÚÊÇ·ñÎª0x06£¨Ö¡Î²£©
-            else if(RxState1 == 3)
-            {
-                if(RxBuffer1[RxCounter1 - 1] == 0x06)
-                {
-                    // ³É¹¦½ÓÊÕÒ»Ö¡Êı¾İ£¬¹Ø±ÕÖĞ¶Ï´¦Àí
-                    USART_ITConfig(UART5, USART_IT_RXNE, DISABLE);
-                    if(RxFlag1)
-                    {
-                        // ¿ÉÒÔÔÚÕâÀï´¦Àí½ÓÊÕµ½µÄÊı¾İ£¬Èç´¥·¢ÊÂ¼ş¡¢ÉèÖÃ±êÖ¾Î»µÈ
-						UART5_SendArray(RxBuffer1,6);
-                    }
-
-                    // Çå³ı×´Ì¬£¬×¼±¸½ÓÊÕÏÂÒ»Ö¡
-                    RxFlag1 = 0;
-                    RxCounter1 = 0;
-                    RxState1 = 0;
-                    USART_ITConfig(UART5, USART_IT_RXNE, ENABLE);
-                }
-            }
-            // Èô½ÓÊÕÖĞ³öÏÖ´íÎó×Ö½Ú»òË³Ğò´íÎó£¬ÖØÖÃ×´Ì¬
-            else
-            {
-                RxState1 = 0;
-                RxCounter1 = 0;
-                for(i = 0; i < 9; i++)
-                    RxBuffer1[i] = 0x00;
-            }
+    GPIO_InitTypeDef gpio; USART_InitTypeDef uart; NVIC_InitTypeDef irq;
+    memset(&flow_decoder,0,sizeof(flow_decoder));
+    memset((void *)&flow_published,0,sizeof(flow_published));
+    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOC|RCC_AHB1Periph_GPIOD,ENABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_UART5,ENABLE);
+    GPIO_PinAFConfig(GPIOC,GPIO_PinSource12,GPIO_AF_UART5);
+    GPIO_PinAFConfig(GPIOD,GPIO_PinSource2,GPIO_AF_UART5);
+    GPIO_StructInit(&gpio); gpio.GPIO_Mode=GPIO_Mode_AF;
+    gpio.GPIO_Speed=GPIO_Speed_50MHz; gpio.GPIO_PuPd=GPIO_PuPd_UP;
+    gpio.GPIO_Pin=GPIO_Pin_12; GPIO_Init(GPIOC,&gpio);
+    gpio.GPIO_Pin=GPIO_Pin_2; GPIO_Init(GPIOD,&gpio);
+    USART_StructInit(&uart); uart.USART_BaudRate=bound;
+    uart.USART_Mode=USART_Mode_Rx|USART_Mode_Tx; USART_Init(UART5,&uart);
+    irq.NVIC_IRQChannel=UART5_IRQn; irq.NVIC_IRQChannelPreemptionPriority=3;
+    irq.NVIC_IRQChannelSubPriority=0; irq.NVIC_IRQChannelCmd=ENABLE;
+    NVIC_Init(&irq); USART_ITConfig(UART5,USART_IT_RXNE,ENABLE); USART_Cmd(UART5,ENABLE);
+}
+void UART5_IRQHandler(void)
+{
+    uint32_t status=UART5->SR;
+    if(status&(USART_SR_RXNE|USART_SR_ORE|USART_SR_FE|USART_SR_NE)) {
+        uint8_t byte=(uint8_t)UART5->DR;
+        if(status&(USART_SR_ORE|USART_SR_FE|USART_SR_NE)) {
+            flow_decoder.count=0; flow_decoder.previous_valid=0;
+            flow_decoder.sample.valid=0; ++flow_decoder.sample.invalid_packets;
+        } else if(NAV_OPTICAL_FLOW_MODE) {
+            float yaw; uint32_t seq,stamp,now=pwm_sample_millis();
+            imu_yaw_sample(&yaw,&seq,&stamp);
+            flow_decode_byte(&flow_decoder,&flow_config,byte,now,yaw,
+                             seq && now-stamp<=FLOW_MAX_AGE_MS);
         }
-        // ½ÓÊÕÒì³££¨ÈçÖ¡ÒÑ±ê¼ÇÍê³Éµ«ÈÔÓĞÊı¾İ½øÀ´£©£¬ÖØÖÃ
-        else
         {
-            RxState1 = 0;
-            RxCounter1 = 0;
-            for(i = 0; i < 9; i++)
-                RxBuffer1[i] = 0x00;
+            uint32_t mask=__get_PRIMASK();
+            __disable_irq(); flow_published=flow_decoder.sample; __set_PRIMASK(mask);
         }
     }
 }
-
-
-void UART5_SendString(char *str) 
+void optical_flow_snapshot(FlowSample *sample)
 {
-	while (*str != '\0') {
-		while (USART_GetFlagStatus(UART5, USART_FLAG_TXE) == RESET);
-		USART_SendData(UART5, (uint8_t)*str);
-		str++;
-	}
+    uint32_t mask=__get_PRIMASK();
+    __disable_irq(); *sample=flow_published; __set_PRIMASK(mask);
 }
-
-void UART5_SendArray(uint8_t *data, uint16_t len)
+/* åªåœ¨å‰å°è¾“å‡ºï¼Œæ¥æ”¶ä¸­æ–­ä¸æ‰“å°ã€ä¸æ§åˆ¶ç”µæœºã€‚ */
+void optical_flow_diagnostics(void)
 {
-    uint16_t i;
-    for(i = 0; i < len; i++)
-    {
-        // µÈ´ı·¢ËÍ»º³åÇøÎª¿Õ
-        while (USART_GetFlagStatus(UART5, USART_FLAG_TXE) == RESET);
-        // ·¢ËÍÒ»¸ö×Ö½Ú
-        USART_SendData(UART5, data[i]);
+#if NAV_OPTICAL_FLOW_MODE && FLOW_SERIAL_LOG_ENABLED
+    FlowSample s;
+    char text[128];
+    optical_flow_snapshot(&s);
+    snprintf(text,sizeof(text),"~FLOW n=%lu ok=%u status=%02X dt=%u raw=%d,%d\n",
+        (unsigned long)s.sequence,s.valid,s.status,s.dt_us,s.raw_x,s.raw_y);
+    Serial_SendString(text);
+    snprintf(text,sizeof(text),"~FLOW xy=%.2f,%.2f v=%.1f,%.1f crc=%lu bad=%lu\n",
+        (double)s.world_x_mm,(double)s.world_y_mm,(double)s.vx_mm_s,(double)s.vy_mm_s,
+        (unsigned long)s.crc_errors,(unsigned long)s.invalid_packets);
+    Serial_SendString(text);
+#endif
+}
+void UART5_SendArray(uint8_t *data,uint16_t length)
+{
+    unsigned i;
+    for(i=0;i<length;i++) {
+        while(USART_GetFlagStatus(UART5,USART_FLAG_TXE)==RESET) {}
+        USART_SendData(UART5,data[i]);
     }
-    // µÈ´ıËùÓĞÊı¾İ·¢ËÍÍê³É
-    while (USART_GetFlagStatus(UART5, USART_FLAG_TC) == RESET);
 }
-
-void find_congji()
-{
-	UART5_SendString("AT+NAME=STM32_Master\r\n");//ÉèÖÃÀ¶ÑÀÄ£¿éÃû³Æ
-	delay_ms(1000);
-	// ËÑË÷Éè±¸ 
-	UART5_SendString("AT+PSWD=1234\r\n");//Á½¸öÒª¶ÔÓ¦µÄpinÖµ
-	delay_ms(1000);
-	UART5_SendString("AT+ROLE=1\r\n");//ÉèÖÃÎªÖ÷»úÄ£Ê½£¨Ö÷¶¯Á¬½Ó±ğÈË£¬²»ÄÜ±»Ö÷¶¯Á¬½Ó£©
-	delay_ms(1000);	
-	UART5_SendString("AT+BIND=98:DA:20:07:6D:F5\r\n");//Ğ´ÉÏ´Ó»úµÄÀ¶ÑÀµØÖ·
-}
-
-
-void fasong_task_code(void)
-{
-	Serial_SendByte(0x72);
-	uint8_t task_code[7];
-//	task_code[0] = RxBuffer1[2];
-//	task_code[1] = RxBuffer1[3];
-//	task_code[2] = RxBuffer1[4];
-//	task_code[3] = 0x2B;
-//	task_code[4] = RxBuffer1[5];
-//	task_code[5] = RxBuffer1[6];
-//	task_code[6] = RxBuffer1[7];
-	delay_ms1(500);
-//	while(swith_out() == 1){		
-//		LED_Toggle2();
-//		delay_ms1(50);
-//	}
-	task_code[0] = 0x31;
-	task_code[1] = 0x32;
-	task_code[2] = 0x33;
-	task_code[3] = 0x2B;
-	task_code[4] = 0x33;
-	task_code[5] = 0x32;
-	task_code[6] = 0x31;
-	Serial_SendArray(task_code,7);
-}
+void UART5_SendString(char *text)
+{ UART5_SendArray((uint8_t *)text,(uint16_t)strlen(text)); }

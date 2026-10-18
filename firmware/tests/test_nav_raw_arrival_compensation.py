@@ -54,5 +54,5 @@ with tempfile.TemporaryDirectory() as directory:
     code=Path(directory)/'arrival.c';binary=Path(directory)/'arrival.exe'
     code.write_text(harness+function+suite,encoding='utf-8')
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(ROOT/'firmware/app'),
-                    '-I',str(ROOT/'firmware/drivers/board'),str(code),'-lm','-o',str(binary)],check=True)
+                    '-I',str(ROOT/'firmware/drivers/board'),str(code),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

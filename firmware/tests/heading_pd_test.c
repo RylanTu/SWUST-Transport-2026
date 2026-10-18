@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include "../drivers/board/heading_pd.h"
 int main(void) {
- HeadingPD state;float filtered,raw;
+ HeadingPD state;float filtered,raw,integral=0;
  heading_pd_reset(&state,5);
  assert(heading_pd_output(&state,5,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT)==5*NAV_HEADING_KP); /* First D is zero. */
  heading_pd_reset(&state,0);
@@ -18,5 +18,11 @@ int main(void) {
  assert(heading_pd_output(&state,90,NAV_HEADING_KP,NAV_HEADING_KD,NAV_HEADING_MAX_OUTPUT)==NAV_HEADING_MAX_OUTPUT);
  heading_pd_reset(&state,0);
  assert(!state.derivative && state.previous_error==0);
+ for(unsigned i=0;i<100;i++)
+  integral=heading_integral_step(integral,1,NAV_HEADING_KI,
+      NAV_HEADING_I_ACTIVE_DEG,NAV_HEADING_I_MAX_OUTPUT,25);
+ assert(integral>0 && integral<=NAV_HEADING_I_MAX_OUTPUT);
+ assert(heading_integral_step(integral,4,NAV_HEADING_KI,
+      NAV_HEADING_I_ACTIVE_DEG,NAV_HEADING_I_MAX_OUTPUT,25)==0);
  puts("heading filter: fresh reset, noise attenuation, braking sign and output cap passed");
 }

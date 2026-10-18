@@ -15,6 +15,7 @@
 #include "route_curve_profile.h"
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
+#include "route_facing_profile.h"
 #include "turn_settle.h"
 #include "turn_pd.h"
 #include "motion_status.h"
@@ -48,7 +49,8 @@ static void (*pid_overlap_work)(void) = 0;
 void PID_set_overlap_work(void (*work)(void)) { pid_overlap_work=work; }
 static void (*pid_arrival_work)(void) = 0;
 static uint32_t pid_arrival_lead_ms;
-static volatile uint8_t route_path_active=0, turn_early_finish=0;
+static volatile uint8_t route_path_active=0,route_path_face_heading=0,turn_early_finish=0;
+static volatile int route_path_drive_direction=1;
 static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
 static float path_x_round_error,path_y_round_error;
@@ -72,7 +74,15 @@ static void navigation_preview(float *forward,float *lateral)
                                     NAV_CURVE_TRACK_OFFSET_MM,&x0,&y0);
         route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,b),
                                     NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
-        *forward=x1-x0; *lateral=(y1-y0);
+        if(route_path_face_heading) {
+            /* 随切线转向时四轮累计的是车体前后行程，不再把世界坐标弯道当作横移。 */
+            *forward=route_facing_step_mm(&route_path,
+                route_feed_distance(&route_feed,a),route_feed_distance(&route_feed,b),
+                NAV_CURVE_TRACK_OFFSET_MM,route_path_drive_direction);
+            *lateral=0;
+        } else {
+            *forward=x1-x0; *lateral=(y1-y0);
+        }
     } else if(route_curve_active) {
         float x0,y0,x1,y1;
         float scale=curve_total_mm/(curve_total_ms-curve_ramp_ms);
@@ -100,7 +110,7 @@ static void navigation_wheel_output(int lateral,int forward,float yaw)
     if(stream_active) {
         float pf,pl;
         navigation_preview(&pf,&pl);
-        chassis_stream_output(lateral,forward,yaw,real_time,delay_time,pf,pl);
+        chassis_stream_output(lateral,forward,yaw,real_time,delay_time,pf,pl,targetValue);
         return;
     }
     /* 位置流未启动时禁止下发速度平移指令。 */
@@ -197,9 +207,28 @@ static TurnPD rotation_pd;
 static uint8_t rotation_pd_active;
 static uint32_t rotation_sample_stamp;
 static HeadingPD translation_pd;
+static float translation_heading_integral;
 static volatile unsigned translation_imu_stale_ticks;
 static uint32_t heading_pid_sequence;
 unsigned PID_motion_error(void) { return motion_error; }
+
+/* 固定航向平移加入小积分，抵消麦轮负载不均造成的持续偏航。
+ * 随切线圆角清空积分，避免上一段偏差拖着车头过修正。 */
+static float translation_heading_output(float error,uint32_t elapsed_ms)
+{
+    float output=heading_pd_output_timed(&translation_pd,error,
+        heading_pid.kp,heading_pid.kd,heading_pid.maxOutput,elapsed_ms);
+    if(route_path_face_heading) {
+        translation_heading_integral=0;
+    } else if(elapsed_ms && elapsed_ms<=250) {
+        translation_heading_integral=heading_integral_step(translation_heading_integral,
+            error,NAV_HEADING_KI,NAV_HEADING_I_ACTIVE_DEG,
+            NAV_HEADING_I_MAX_OUTPUT,elapsed_ms);
+        output=fmaxf(-heading_pid.maxOutput,
+            fminf(heading_pid.maxOutput,output+translation_heading_integral));
+    }
+    return output;
+}
 static int translation_heading_valid(void)
 {
     uint32_t sequence,stamp;
@@ -230,13 +259,18 @@ static int navigation_finish_heading(void)
     }
     if(heading_pid_sequence!=translation_imu_sequence) {
         PID_Calc(&heading_pid,targetValue,fAngle[2]);
-        heading_pid.output=heading_pd_output_timed(&translation_pd,heading_pid.error,
-            heading_pid.kp,heading_pid.kd,heading_pid.maxOutput,heading_sample_elapsed_ms);
+        heading_pid.output=translation_heading_output(heading_pid.error,
+                                                       heading_sample_elapsed_ms);
         heading_pid_sequence=translation_imu_sequence;
     }
-    if(fabsf(heading_pid.error)<=NAV_ROAD_HEADING_TOLERANCE_DEG) return 1;
+    if(fabsf(heading_pid.error)<=NAV_ROAD_HEADING_TOLERANCE_DEG) {
+        /* 航向已到位，光流位置外环仍需更新。 */
+        if(NAV_OPTICAL_FLOW_MODE==2)
+            chassis_stream_output(0,0,0,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0,targetValue);
+        return 1;
+    }
     /* 保持最终平移坐标，只叠加实测航向修正；TIM4停后在前台执行，仍有等待上限。 */
-    chassis_stream_output(0,0,heading_pid.output,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0);
+    chassis_stream_output(0,0,heading_pid.output,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0,targetValue);
     return 0;
 }
 #endif
@@ -262,7 +296,9 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
 		pid->kp = NAV_HEADING_KP;
 		pid->ki = 0.00;
 		pid->kd = NAV_HEADING_KD;
-		pid->maxOutput = NAV_HEADING_MAX_OUTPUT;
+		/* 固定航向只需小修正；外圈切线航向需要在圆角内连续完成90°转向。 */
+		pid->maxOutput = route_path_face_heading ? NAV_TURN_MAX_OUTPUT:
+		                                         NAV_HEADING_MAX_OUTPUT;
 	}else if(pid_choose == 2){
 		pid->kp = 5;
 		pid->ki = 0.00;
@@ -315,6 +351,7 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
         pid->integral=0;
         pid->output=0; /* 本周期前不沿用上一段的修正输出。 */
         heading_pd_reset(&translation_pd,pid->error);
+        translation_heading_integral=0;
         heading_pid_sequence=translation_imu_sequence;
         heading_sample_elapsed_ms=0;
     }
@@ -366,7 +403,12 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
         }
 #endif
     }
-    if(v_x!=0 || v_y!=0) car_move(0,0,0);
+    if(v_x!=0 || v_y!=0) {
+        car_move(0,0,0);
+        optical_flow_diagnostics();
+        if(NAV_OPTICAL_FLOW_MODE==2 && (stream_flow_degraded || stream_flow_limited))
+            Serial_SendString("~WARN:FLOW DEGRADED OR LIMITED\n");
+    }
 #endif
 	flag = 0;
 	turn_early_finish=0;
@@ -408,11 +450,17 @@ void TIM4_IRQHandler(void)
                 angle_sequence=translation_imu_sequence;
                 feedbackValue=fAngle[2];
             }
+            if(route_path_active && route_path_face_heading) {
+                float heading_time=fminf((float)real_time+0.5f*motion_tick_ms,
+                                         (float)delay_time);
+                targetValue=route_facing_heading(&route_path,
+                    route_feed_distance(&route_feed,heading_time));
+            }
             /* 两阶段旋转都用新鲜完整IMU角度；阶段切换重置微分，不继承前段制动历史。 */
             if((vx==0 && vy==0 && !rotation_pd_active) || heading_pid_sequence!=angle_sequence) {
                 PID_Calc(pid, targetValue, feedbackValue);
                 if(pid==&heading_pid)
-                    pid->output=heading_pd_output_timed(&translation_pd,pid->error,pid->kp,pid->kd,pid->maxOutput,heading_sample_elapsed_ms);
+					pid->output=translation_heading_output(pid->error,heading_sample_elapsed_ms);
                 if(rotation_pd_active && !NAV_TURN_LEGACY_PROFILE)
                     pid->output=turn_pd_output(&rotation_pd,pid->error,pid->kp,pid->kd,
                                                pid->maxOutput,rotation_sample_stamp);
@@ -422,7 +470,8 @@ void TIM4_IRQHandler(void)
                angle_sequence==imu_angle_sequence() &&
                turn_settle_update_limit(&turn_settle,angle_sequence,pwm_millis(),
                                         feedbackValue,pid->error,turn_finish_tolerance)) {
-                car_move(0,0,0); flag=1;
+                car_move(0,0,0);
+                flag=1;
                 TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
                 return;
             }
@@ -438,12 +487,26 @@ void TIM4_IRQHandler(void)
                 route_path_position_adjusted(&route_path,route_feed_distance(&route_feed,(float)real_time+motion_tick_ms),
                                              NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
                 /* 对每周期积分，不只取起点切线；累计小数转速，避免系统性少走。 */
-                x_command=(x1-x0)*200.0f/(float)motion_tick_ms*NAV_FORWARD_DISTANCE_SCALE/2.5f+path_x_round_error;
-                y_command=(y1-y0)*200.0f/(float)motion_tick_ms*NAV_LATERAL_DISTANCE_SCALE/2.5f+path_y_round_error;
-                x_rpm=(int)roundf(x_command); y_rpm=(int)roundf(y_command);
-                path_x_round_error=x_command-(float)x_rpm;
-                path_y_round_error=y_command-(float)y_rpm;
-                navigation_wheel_output(y_rpm,x_rpm,pid->output);
+                if(route_path_face_heading) {
+                    /* 车头沿切线旋转，弯道只使用前后轮速；倒车路线保持负前进速度。 */
+                    x_command=route_facing_step_mm(&route_path,
+                              route_feed_distance(&route_feed,(float)real_time),
+                              route_feed_distance(&route_feed,(float)real_time+motion_tick_ms),
+                              NAV_CURVE_TRACK_OFFSET_MM,route_path_drive_direction)*
+                              200.0f/(float)motion_tick_ms*NAV_FORWARD_DISTANCE_SCALE/2.5f+
+                              path_x_round_error;
+                    x_rpm=(int)roundf(x_command);
+                    path_x_round_error=x_command-(float)x_rpm;
+                    path_y_round_error=0;
+                    navigation_wheel_output(0,x_rpm,pid->output);
+                } else {
+                    x_command=(x1-x0)*200.0f/(float)motion_tick_ms*NAV_FORWARD_DISTANCE_SCALE/2.5f+path_x_round_error;
+                    y_command=(y1-y0)*200.0f/(float)motion_tick_ms*NAV_LATERAL_DISTANCE_SCALE/2.5f+path_y_round_error;
+                    x_rpm=(int)roundf(x_command); y_rpm=(int)roundf(y_command);
+                    path_x_round_error=x_command-(float)x_rpm;
+                    path_y_round_error=y_command-(float)y_rpm;
+                    navigation_wheel_output(y_rpm,x_rpm,pid->output);
+                }
             } else if (route_curve_active) {
                 float tx, ty;
                 float scale = route_curve_speed_scale((float)real_time,
@@ -498,15 +561,19 @@ void PID_set_arrival_work(void (*work)(void),uint32_t lead_ms)
     pid_arrival_work=work; pid_arrival_lead_ms=lead_ms;
 }
 
-uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned count,
+static uint8_t pid_car_move_path(const RoutePathPoint *points,unsigned count,
                                    float radius,float angle,float speed,unsigned slow_corner,
-                                   void (*work)(void),void (*arrival)(void))
+                                   uint8_t face_heading,int drive_direction,
+                                   void (*work)(void),void (*arrival)(void),
+                                   uint8_t allow_shallow_join)
 {
     uint8_t result;
     unsigned scan=scan_vertex;
     motion_error=MOTION_OK;
     scan_vertex=0;
-    if(speed<=0 || !route_path_build(&route_path,points,count,radius)) return 0;
+    if(speed<=0 || (drive_direction!=1 && drive_direction!=-1) ||
+       !(allow_shallow_join ? route_path_build_start(&route_path,points,count,radius):
+                             route_path_build(&route_path,points,count,radius))) return 0;
     if(!route_feed_build_scan_corner_soft(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
                              NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED,
                              scan,NAV_QR_SPEED,NAV_ROUTE_BRAKE_MS,NAV_CENTER_CURVE_BRAKE_MS,
@@ -515,12 +582,43 @@ uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned coun
     curve_speed=speed;
     curve_total_ms=(uint32_t)ceilf(route_feed.total_ms);
     path_x_round_error=path_y_round_error=0;
-    route_ramp_ms=0; route_path_active=1;
+    route_ramp_ms=0;
+    route_path_face_heading=face_heading;
+    route_path_drive_direction=drive_direction;
+    route_path_active=1;
     if(work) pid_overlap_work=work;
     PID_set_arrival_work(arrival,900);
     result=PID_move(1,1,0,curve_total_ms,angle,1);
     route_path_active=0;
+    route_path_face_heading=0;
+    route_path_drive_direction=1;
     return result;
+}
+
+uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned count,
+                                   float radius,float angle,float speed,unsigned slow_corner,
+                                   void (*work)(void),void (*arrival)(void))
+{
+    return pid_car_move_path(points,count,radius,angle,speed,slow_corner,0,1,
+                             work,arrival,0);
+}
+
+uint8_t PID_car_move_path_facing_with_corner(const RoutePathPoint *points,unsigned count,
+                                   float radius,float angle,float speed,unsigned slow_corner,
+                                   int drive_direction,
+                                   void (*work)(void),void (*arrival)(void))
+{
+    return pid_car_move_path(points,count,radius,angle,speed,slow_corner,1,
+                             drive_direction,work,arrival,0);
+}
+
+uint8_t PID_car_move_path_facing_start_with_corner(const RoutePathPoint *points,unsigned count,
+                                   float radius,float angle,float speed,unsigned slow_corner,
+                                   int drive_direction,
+                                   void (*work)(void),void (*arrival)(void))
+{
+    return pid_car_move_path(points,count,radius,angle,speed,slow_corner,1,
+                             drive_direction,work,arrival,1);
 }
 
 

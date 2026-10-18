@@ -4,8 +4,8 @@ import subprocess
 import tempfile
 root=Path(__file__).resolve().parents[2]
 source=(root/'firmware/drivers/motor/yyb_move.c').read_text(encoding='utf-8')
-start=source.index('void car_move_xy_position(')
-function=source[start:source.index('//当y>0',start)]
+from source_for_tests import c_function
+function=c_function(source,'car_move_xy_position')
 harness=r'''
 #include <stdint.h>
 #include <stdbool.h>
@@ -28,7 +28,6 @@ static void Emm_V5_Pos_Control(uint8_t a,uint8_t dir,uint16_t speed,uint8_t acce
     ++staged;
 }
 static void delay_ms(unsigned n) {assert(n==5);}
-static void delay_ms1(unsigned n) {assert(n==100);}
 static void Emm_V5_Synchronous_motion(unsigned a) {assert(a==0 && staged==4);++triggered;}
 static double car_move_delay(float mm,uint16_t a,uint16_t speed,uint8_t dir) {
     assert(mm>0 && a==230 && speed==requested_speed && dir==1);return 0;

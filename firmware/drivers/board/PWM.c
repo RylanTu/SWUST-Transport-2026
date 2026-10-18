@@ -193,6 +193,13 @@ int yuantai_motion_done(void)
     return yuantai.moving_flag == 0;
 }
 
+/* 当前PWM规划角，不是舵机实测反馈；只用于保持既有120度让位次序。 */
+int arm_yaw_outside_tray(void)
+{
+    return yuantai.current_angle >= TRAY_INDEX_ARM_CLEAR_YAW_DEG &&
+           yuantai.target_angle >= TRAY_INDEX_ARM_CLEAR_YAW_DEG;
+}
+
 int wukuaipingtai_motion_done(void)
 {
     return tray_yaw_gate.slot == 0 && wukuaipingtai.moving_flag == 0;
