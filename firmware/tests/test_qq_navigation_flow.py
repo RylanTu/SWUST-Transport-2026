@@ -55,6 +55,17 @@ int main(void){
   stream_flow_update(1,0,yaw,&ff,&fl);
   assert(fabsf(ff)<.001f && fabsf(fl)<.001f);
  }
+ /* A large slip must accumulate beyond the old +/-100 mm cap,
+    while each update still respects the correction speed limit. */
+ begin();now+=25;sample.stamp_ms=now;
+ stream_flow_update(150,-150,0,&ff,&fl);
+ for(unsigned i=0;i<200;i++){
+  float old_ff=ff,old_fl=fl;
+  now+=25;sample.stamp_ms=now;sample.sequence++;
+  stream_flow_update(0,0,0,&ff,&fl);
+  assert(hypotf(ff-old_ff,fl-old_fl)<=FLOW_CORRECTION_SPEED_MM_S*.025f+.001f);
+ }
+ assert(ff>100 && fl< -100);
  sample.valid=0;now+=25;stream_flow_update(1,0,-90,&ff,&fl);
  assert(stream_flow_degraded && !stream_flow_enabled);
  puts("PASS: PI/D straight hold, curve integral reset, forward/reverse optical axes, curved no-slip path, feedback-loss degradation");

@@ -29,7 +29,6 @@ static float stream_flow_fix_x,stream_flow_fix_y,stream_flow_error_mm;
 static uint32_t stream_flow_tick,stream_flow_stable_tick;
 static uint8_t stream_flow_enabled,stream_flow_degraded;
 static double stream_flow_last_wheel[4];
-static uint8_t stream_flow_limited;
 static void stream_flow_begin(void)
 {
     optical_flow_snapshot(&stream_flow_origin);
@@ -38,7 +37,6 @@ static void stream_flow_begin(void)
     stream_flow_fix_x=stream_flow_fix_y=stream_flow_error_mm=0;
     stream_flow_velocity.vx=stream_flow_velocity.vy=0;
     memset(stream_flow_last_wheel,0,sizeof(stream_flow_last_wheel));
-    stream_flow_limited=0;
     stream_flow_enabled=NAV_OPTICAL_FLOW_MODE==2 &&
         flow_sample_fresh(&stream_flow_origin,stream_flow_tick,FLOW_MAX_AGE_MS);
     stream_flow_degraded=NAV_OPTICAL_FLOW_MODE==2 && !stream_flow_enabled;
@@ -66,10 +64,6 @@ static void stream_flow_update(float forward_mm,float lateral_mm,float path_head
                 FLOW_CORRECTION_SPEED_MM_S,FLOW_CORRECTION_ACCEL_MM_S2,
                 FLOW_POSITION_DEADBAND_MM,&dx,&dy);
             stream_flow_fix_x+=dx; stream_flow_fix_y+=dy;
-            if(fabsf(stream_flow_fix_x)>FLOW_CORRECTION_MAX_MM ||
-               fabsf(stream_flow_fix_y)>FLOW_CORRECTION_MAX_MM) stream_flow_limited=1;
-            stream_flow_fix_x=fmaxf(-FLOW_CORRECTION_MAX_MM,fminf(FLOW_CORRECTION_MAX_MM,stream_flow_fix_x));
-            stream_flow_fix_y=fmaxf(-FLOW_CORRECTION_MAX_MM,fminf(FLOW_CORRECTION_MAX_MM,stream_flow_fix_y));
             if(stream_flow_error_mm<=FLOW_POSITION_TOLERANCE_MM &&
                sqrtf(s.vx_mm_s*s.vx_mm_s+s.vy_mm_s*s.vy_mm_s)<=FLOW_SETTLE_SPEED_MM_S) {
                 if(!stream_flow_stable_tick) stream_flow_stable_tick=now;

@@ -406,8 +406,8 @@ uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose
     if(v_x!=0 || v_y!=0) {
         car_move(0,0,0);
         optical_flow_diagnostics();
-        if(NAV_OPTICAL_FLOW_MODE==2 && (stream_flow_degraded || stream_flow_limited))
-            Serial_SendString("~WARN:FLOW DEGRADED OR LIMITED\n");
+        if(NAV_OPTICAL_FLOW_MODE==2 && stream_flow_degraded)
+            Serial_SendString("~WARN:FLOW DEGRADED\n");
     }
 #endif
 	flag = 0;
