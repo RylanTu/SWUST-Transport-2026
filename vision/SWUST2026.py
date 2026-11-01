@@ -1,12 +1,19 @@
 """Jetson串口服务入口，分派扫码、物块和工位定位；导入不打开设备，运动仍由STM32控制。"""
+
 import os
 import sys
 import time
 import subprocess
 from pathlib import Path
 import cv2
-from recognition import (COLOR_CALIBRATION, KINDS, RecognitionError,
-                         scan_camera, archive_result, make_frame)
+from recognition import (
+    COLOR_CALIBRATION,
+    KINDS,
+    RecognitionError,
+    scan_camera,
+    archive_result,
+    make_frame,
+)
 from vision_capture import Cameras
 from vision_protocol import VisionSerial, MSG_TASK, MSG_POSITION, MSG_STATUS, MSG_ERROR
 from vision_qr import MovingTaskScanner
@@ -50,33 +57,43 @@ class VisionService:
 
     def locate_material(self, command):
         if self.task is None:
-            raise RecognitionError('TASK NOT READY')
-        index = ord(command) - ord('j')
+            raise RecognitionError("TASK NOT READY")
+        index = ord(command) - ord("j")
         # 任务格式为颜色+槽位+颜色+槽位；第二批颜色从索引8开始。
         task_index = index if index < 3 else index + 5
-        print('RAW waiting:', command, flush=True)
+        print("RAW waiting:", command, flush=True)
         run_height_grasp_target(self.cameras, self.serial.send, self.task[task_index])
 
     def recognize(self, command):
         self.cameras.close_positioning()
-        roi_text = os.getenv('SWUST_RECOGNITION_ROI', '')
-        roi = tuple(int(v) for v in roi_text.split(',')) if roi_text else None
+        roi_text = os.getenv("SWUST_RECOGNITION_ROI", "")
+        roi = tuple(int(v) for v in roi_text.split(",")) if roi_text else None
         if roi is not None and len(roi) != 4:
-            raise RecognitionError('ROI ERROR')
-        camera = os.getenv('SWUST_RECOGNITION_CAMERA', '/dev/video1')
-        found, frame = scan_camera(command, int(camera) if camera.isdigit() else camera, roi,
-                                   model_config=os.getenv('SWUST_3D_MODEL_CONFIG'),
-                                   language=os.getenv('SWUST_OCR_LANGUAGE', 'eng+chi_sim'))
-        archive_result(found, frame, os.getenv('SWUST_RECOGNITION_ARCHIVE',
-                       str(Path(__file__).resolve().parent / 'recognition_runs')))
-        self.serial.port.write(make_frame(command, found['value']))
+            raise RecognitionError("ROI ERROR")
+        camera = os.getenv("SWUST_RECOGNITION_CAMERA", "/dev/video1")
+        found, frame = scan_camera(
+            command,
+            int(camera) if camera.isdigit() else camera,
+            roi,
+            model_config=os.getenv("SWUST_3D_MODEL_CONFIG"),
+            language=os.getenv("SWUST_OCR_LANGUAGE", "eng+chi_sim"),
+        )
+        archive_result(
+            found,
+            frame,
+            os.getenv(
+                "SWUST_RECOGNITION_ARCHIVE",
+                str(Path(__file__).resolve().parent / "recognition_runs"),
+            ),
+        )
+        self.serial.port.write(make_frame(command, found["value"]))
 
     def handle_command(self, command):
         command = command.strip()
         self.last_command_time = time.monotonic()
-        print('接收到:', command, flush=True)
+        print("接收到:", command, flush=True)
         try:
-            if command.startswith('~'):
+            if command.startswith("~"):
                 if command != self.last_calibration_request:
                     reply = handle_color_calibration(self.cameras, command)
                     if reply is not None:
@@ -86,73 +103,98 @@ class VisionService:
                     reply = self.last_calibration_reply
                 if reply is not None:
                     self.serial.port.write(reply)
-            elif command == '!':
+            elif command == "!":
                 self.reboot_jetson()
-            elif command == 'h':
-                self.serial.send('ready', MSG_STATUS)
-            elif command == 'q':
+            elif command == "h":
+                self.serial.send("ready", MSG_STATUS)
+            elif command == "q":
                 self.task_retries = 0
                 self.start_task_scan()
-            elif command == 'g':
+            elif command == "g":
                 self.scanner.close()
                 self.cameras.close()
-                self.serial.send('RAW PAUSED', MSG_STATUS)
+                self.serial.send("RAW PAUSED", MSG_STATUS)
                 self.serial.port.flush()
                 self.serial.port.close()
                 self.paused = True
-            elif command == 'p':
+            elif command == "p":
                 if not COLOR_CALIBRATION.active:
                     try:
                         self.cameras.material()
-                    except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
-                        print('CAM warmup:', exc, flush=True)
-            elif command == 'end':
+                    except (
+                        RecognitionError,
+                        OSError,
+                        ValueError,
+                        TypeError,
+                        cv2.error,
+                    ) as exc:
+                        print("CAM warmup:", exc, flush=True)
+            elif command == "end":
                 self.running = False
-            elif command == 'r':
+            elif command == "r":
                 self.close()
                 time.sleep(20)
                 os.execl(sys.executable, sys.executable, *sys.argv)
             elif COLOR_CALIBRATION.active:
-                self.serial.send('CAL ACTIVE', MSG_ERROR)
-            elif command == '1':
+                self.serial.send("CAL ACTIVE", MSG_ERROR)
+            elif command == "1":
                 value, _ = self.scanner.snapshot()
                 if value is None and not self.scanner.running():
                     self.start_task_scan()
                 self.task_requested = True
                 self.deliver_task_if_ready()
-            elif command.startswith('&'):
+            elif command.startswith("&"):
                 from raw_color_first import pending_colours
+
                 colours = pending_colours(command)
-                run_height_grasp_target(self.cameras, self.serial.send, colours[0],
-                                        allowed_colors=colours)
-            elif command in ('j', 'k', 'l', 'm', 'n', 'o'):
+                run_height_grasp_target(
+                    self.cameras, self.serial.send, colours[0], allowed_colors=colours
+                )
+            elif command in ("j", "k", "l", "m", "n", "o"):
                 self.locate_material(command)
-            elif command in ('7', '8', '9', '0'):
-                fine = command in ('8', '0')
-                run_station_center(self.cameras, self.serial.send, 'fine' if fine else 'coarse',
-                                   archive=command in ('9', '0'))
-                if (fine and self.cameras.ring_capture is not None and
-                        self.cameras.ring_capture is not self.cameras.material_capture):
+            elif command in ("7", "8", "9", "0"):
+                fine = command in ("8", "0")
+                run_station_center(
+                    self.cameras,
+                    self.serial.send,
+                    "fine" if fine else "coarse",
+                    archive=command in ("9", "0"),
+                )
+                if (
+                    fine
+                    and self.cameras.ring_capture is not None
+                    and self.cameras.ring_capture is not self.cameras.material_capture
+                ):
                     self.cameras.ring_capture.release()
-            elif command == 'd':
-                self.serial.send('000000000', MSG_POSITION)
+            elif command == "d":
+                self.serial.send("000000000", MSG_POSITION)
             elif command in KINDS:
                 self.recognize(command)
             else:
-                self.serial.send('UNKNOWN COMMAND', MSG_ERROR)
-        except (RecognitionError, OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
-            print('Vision error:', command, exc, flush=True)
-            self.serial.send(str(exc) if isinstance(exc, RecognitionError) else 'VISION ERROR', MSG_ERROR)
+                self.serial.send("UNKNOWN COMMAND", MSG_ERROR)
+        except (
+            RecognitionError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            cv2.error,
+        ) as exc:
+            print("Vision error:", command, exc, flush=True)
+            self.serial.send(
+                str(exc) if isinstance(exc, RecognitionError) else "VISION ERROR",
+                MSG_ERROR,
+            )
             self.cameras.close_positioning()
 
     def reboot_jetson(self):
         try:
-            self.serial.send('rebooting', MSG_STATUS)
+            self.serial.send("rebooting", MSG_STATUS)
             self.serial.port.flush()
-            subprocess.run(['/bin/systemctl', 'reboot'], check=True, timeout=10)
+            subprocess.run(["/bin/systemctl", "reboot"], check=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as exc:
-            print('Jetson重启失败:', exc, flush=True)
-            self.serial.send('REBOOT FAILED', MSG_ERROR)
+            print("Jetson重启失败:", exc, flush=True)
+            self.serial.send("REBOOT FAILED", MSG_ERROR)
 
     def close(self):
         self.scanner.close()
@@ -161,13 +203,23 @@ class VisionService:
 
     def run(self):
         try:
-            if os.name == 'posix':
+            if os.name == "posix":
                 for prepare in (self.cameras.prepare_task, self.cameras.material):
                     try:
                         prepare()
-                    except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
-                        print('Camera prewarm failed; will retry on request:', exc, flush=True)
-            self.serial.send('ready', MSG_STATUS)
+                    except (
+                        RecognitionError,
+                        OSError,
+                        ValueError,
+                        TypeError,
+                        cv2.error,
+                    ) as exc:
+                        print(
+                            "Camera prewarm failed; will retry on request:",
+                            exc,
+                            flush=True,
+                        )
+            self.serial.send("ready", MSG_STATUS)
             while self.running:
                 if self.paused:
                     # 暂停后进程保持存活，防止systemd重新占用维护串口。
@@ -180,20 +232,27 @@ class VisionService:
                     time.sleep(0.01)
                 self.deliver_task_if_ready()
                 if time.monotonic() - self.last_command_time > 300:
-                    print('警告: 300秒未收到任何数据，检查连接...', flush=True)
+                    print("警告: 300秒未收到任何数据，检查连接...", flush=True)
                     self.last_command_time = time.monotonic()
         except KeyboardInterrupt:
-            print('程序被用户终止', flush=True)
+            print("程序被用户终止", flush=True)
         finally:
             self.close()
 
 
 def main():
     import serial
-    port = serial.Serial('/dev/ttyUSB0', 9600, bytesize=serial.EIGHTBITS,
-                         stopbits=serial.STOPBITS_ONE, parity=serial.PARITY_NONE, timeout=0.1)
+
+    port = serial.Serial(
+        "/dev/ttyUSB0",
+        9600,
+        bytesize=serial.EIGHTBITS,
+        stopbits=serial.STOPBITS_ONE,
+        parity=serial.PARITY_NONE,
+        timeout=0.1,
+    )
     VisionService(port).run()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

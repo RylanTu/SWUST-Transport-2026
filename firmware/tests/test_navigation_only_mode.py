@@ -26,10 +26,10 @@ static int joined=1;
 static jmp_buf done;
 static void robot_init_2026(void){}
 static void start_projection_prepare(void){}
-static int wait_route_config(RouteConfig *cfg,int start){assert(cfg->start_zone==2 && start);return 1;}
+static int wait_route_config(RouteConfig *cfg,int start){assert((cfg->start_zone==1 || cfg->start_zone==2) && start);return 1;}
 static void hmi_show_vision_state(const char *s){assert(strcmp(s,"MOTION ONLY")==0);}
 static void safe_stop(MatchStats *s,const char *msg){(void)s;assert(strcmp(msg,"ROUTE TEST DONE")==0);longjmp(done,1);}
-static int navigate_start_to_qr(const RouteConfig *cfg){assert(cfg->start_zone==2 && count++==0);return joined;}
+static int navigate_start_to_qr(const RouteConfig *cfg){assert((cfg->start_zone==1 || cfg->start_zone==2) && count++==0);return joined;}
 static void navigate_qr_to_raw(const RouteConfig *cfg){(void)cfg;assert(!joined && count==1);}
 static void navigate_raw_to_rough(const RouteConfig *cfg){(void)cfg;assert(count==1 || count==4);++count;}
 static void navigate_rough_to_temp(const RouteConfig *cfg){(void)cfg;assert(count==2 || count==5);++count;}
@@ -38,6 +38,8 @@ static void navigate_temp_to_start(const RouteConfig *cfg){(void)cfg;assert(coun
 '''
 suite=r'''
 int main(void){
+ for(route_config.start_zone=1;route_config.start_zone<=2;route_config.start_zone++)
+ for(route_config.obstacle_mask=0;route_config.obstacle_mask<=512;route_config.obstacle_mask+=512)
  for(joined=0;joined<=1;joined++){
   count=0;if(!setjmp(done))robot_run();assert(count==7);
  }

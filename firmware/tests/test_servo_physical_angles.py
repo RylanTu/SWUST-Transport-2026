@@ -12,7 +12,10 @@ for name in ('set_yuantai_Angle','set_zhuashou_Angle','set_wukuaipingtai_Angle')
  assert '-=' not in function(name),name
 harness=r"""
 #include <assert.h>
-typedef struct {float target_angle,time;int moving_flag;} Servo_t;
+#include <math.h>
+#include "servo_motion_profile.h"
+#define ARM_SERVO_RATE_DEG_S 400.0f
+typedef struct {float target_angle,time,current_angle,start_angle,t;int moving_flag;} Servo_t;
 static Servo_t yuantai;
 """
 suite=r"""
@@ -20,14 +23,14 @@ int main(void) {
  float cases[]={0,25.8f,30,54.9f,134,182,229,360};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
   set_yuantai_Angle(cases[i],100);
-  assert(yuantai.target_angle==cases[i] && yuantai.time==100);
+  assert(yuantai.target_angle==cases[i] && fabsf(yuantai.time-servo_profile_duration(fabsf(cases[i]),400,100))<.01f);
  }
  return 0;
 }
 """
 with tempfile.TemporaryDirectory() as d:
  c=Path(d)/'servo.c';exe=Path(d)/'servo.exe';c.write_text(harness+yaw+suite,encoding="utf-8")
- subprocess.run(['gcc',str(c),'-o',str(exe)],check=True)
+ subprocess.run(['gcc','-I'+str(ROOT/'firmware/drivers/board'),'-I'+str(ROOT/'firmware/app'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 if (ROOT/'vision/placement_calibration.py').exists():
  sys.path.insert(0,str(ROOT/'vision'))

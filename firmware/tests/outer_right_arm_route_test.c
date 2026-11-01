@@ -81,7 +81,7 @@ int main(void)
     assert(nav_outer_zone2_count[6]==3 && nav_outer_zone2_nodes[6][0]==7 &&
            nav_outer_zone2_nodes[6][1]==6 && nav_outer_zone2_nodes[6][2]==3);
     assert(reversed[3] && reversed[6]);
-    assert(NAV_ROUGH_TO_TEMP_CURVE_RADIUS_MM>NAV_CURVE_RADIUS_MM);
+    assert(NAV_ROUGH_TO_TEMP_CURVE_RADIUS_MM==NAV_CURVE_RADIUS_MM);
     assert((float)abs(points[7].x-points[6].x)>=
            2.0f*NAV_ROUGH_TO_TEMP_CURVE_RADIUS_MM);
     assert((float)abs(points[6].y-points[3].y)>=

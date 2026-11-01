@@ -21,10 +21,10 @@ extern PID mypid;
 extern volatile uint8_t dianji_move_flag;
 extern volatile uint8_t PID_control_flag;
 extern float fAcc[3], fGyro[3], fAngle[3];
-void PID_DIL(int v_x,int v_y,int w,uint32_t time,float target);
+void PID_DIL(float v_x,float v_y,int w,uint32_t time,float target);
 
 void PIDInit(void);
-uint8_t PID_move(int v_x,int v_y,int w,uint32_t time,float target,int pid_choose);
+uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_choose);
 //µ¥Î»ÊÇmm
 void car_move_distance(float x,float y,int a_in,int speed_in);
 void PID_car_move_distance(float x,float y,float angel,float speed);
@@ -43,6 +43,11 @@ uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned coun
                                    float radius,float angle,float speed,unsigned slow_corner,
                                    void (*work)(void),void (*arrival)(void));
 void PID_set_scan_vertex(unsigned vertex);
+/* One-shot physical calibration direction, independent of motor travel sign. */
+void PID_set_path_calibration_direction(int direction);
+void PID_set_path_cancel_forward_right_exit(unsigned cancel);
+void PID_set_path_distance_adjustment(float entry_mm,float exit_mm);
+
 void PID_set_overlap_work(void (*work)(void));
 void PID_set_arrival_work(void (*work)(void),uint32_t lead_ms);
 uint8_t PID_car_move_path_with_work(const RoutePathPoint *points,unsigned count,
@@ -50,3 +55,8 @@ uint8_t PID_car_move_path_with_work(const RoutePathPoint *points,unsigned count,
                                    void (*work)(void),void (*arrival)(void));
 
 #endif
+void PID_flow_test_status(float *x,float *y,unsigned *degraded);
+
+void PID_stop_trace_dump(void);
+
+void PID_test_log(const char *format,...);

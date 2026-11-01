@@ -93,6 +93,17 @@ static int route_feed_build_scan_corner_soft(RouteFeedProfile *feed,const RouteP
     s=0;
     bounds[0]=bounds[n]=0;
     for(i=1;i<n;++i) bounds[i]=fminf(feed->parts[i-1].peak,feed->parts[i].peak);
+    /* Preserve the original diagonal connector speed profile, but cap its
+     * nonzero N9 boundary speed only when the two lines really change direction.
+     * A collinear center crossing such as N2->N5->N8 must not slow at N5. */
+    for(i=0;i+1<n;++i) {
+        const RoutePathPart *geometry=&path->parts[source[i]];
+        const RoutePathPart *next=&path->parts[source[i+1]];
+        if(slow_corner && geometry->radius==0 && next->radius==0 &&
+           geometry->edge+1==slow_corner && next->edge==slow_corner &&
+           geometry->ax*next->ax+geometry->ay*next->ay<0.999f)
+            bounds[i+1]=fminf(bounds[i+1],slow_corner_rpm/200.0f);
+    }
     for(i=0;i<n;++i)
         bounds[i+1]=fminf(bounds[i+1],sqrtf(bounds[i]*bounds[i]+2*feed->parts[i].accel*feed->parts[i].length));
     for(i=n;i>0;--i)
@@ -190,7 +201,11 @@ static void route_path_position(const RoutePathProfile *path,float s,float *x,fl
     for(i=0;i<path->count && s>0;++i) {
         const RoutePathPart *p=&path->parts[i];
         float step=fminf(s,p->length);
-        if(p->radius>0) {
+        if(p->smooth) {
+            float a,b;route_smooth_integral(step/p->length,&a,&b);
+            *x+=p->length*(a*p->ax+b*p->bx);
+            *y+=p->length*(a*p->ay+b*p->by);
+        } else if(p->radius>0) {
             float angle=step/p->radius;
             *x+=p->radius*(sinf(angle)*p->ax+(1-cosf(angle))*p->bx);
             *y+=p->radius*(sinf(angle)*p->ay+(1-cosf(angle))*p->by);
@@ -208,7 +223,7 @@ static void route_path_position_adjusted(const RoutePathProfile *path,float s,
     for(i=0;i<path->count;i++) {
         const RoutePathPart *p=&path->parts[i];
         if(s>p->length) { s-=p->length;continue; }
-        if(p->radius>0) {
+        if(p->radius>0 && !p->smooth) {
             float angle=s/p->radius;
             float fade=sinf(2*angle);
             float amount=offset*fade*fade;

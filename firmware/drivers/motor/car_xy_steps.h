@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <math.h>
 
-/* 按1000mm底盘实测标定；PID距离函数第一参数前后，第二参数左右。 */
+/* 使用car_xy_scale.h中的轮脉冲/mm；第一参数前后，第二参数左右。 */
 #include "car_xy_scale.h"
 
 typedef struct {

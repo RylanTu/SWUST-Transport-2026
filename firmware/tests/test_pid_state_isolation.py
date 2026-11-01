@@ -3,8 +3,8 @@ from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 s=(ROOT/'firmware/drivers/board/pid.c').read_text(encoding='utf-8')
-a=s.index('uint8_t PID_move(');b=s.index('void PID_move1(',a)
-function=s[a:b]
+from source_for_tests import c_function
+function=c_function(s,'PID_move')
 prefix=r'''
 #include <stdint.h>
 #include <assert.h>
@@ -28,7 +28,7 @@ static HeadingPD translation_pd;
 static unsigned flag,motion_error,heading_pid_sequence,translation_imu_sequence;
 static unsigned translation_imu_stamp,delay_time,real_time,turn_early_finish;
 static TurnSettle turn_settle;
-static float fAcc[3],fGyro[3],fAngle[3];
+static float fAngle[3];
 static void (*pid_overlap_work)(void),(*pid_arrival_work)(void);
 static unsigned pid_arrival_lead_ms;
 static void TIM_Cmd(int timer,int enable) {(void)timer;if(enable)flag=1;}
@@ -36,10 +36,28 @@ static void TIM_SetCounter(int timer,int value) {(void)timer;(void)value;}
 static void TIM_ClearITPendingBit(int timer,int value) {(void)timer;(void)value;}
 static void USART_ITConfig(int port,int bit,int enable) {(void)port;(void)bit;(void)enable;}
 static void change_A(int a) {(void)a;}
-static void PID_DIL(int x,int y,int w,uint32_t time,float target) {(void)x;(void)y;(void)w;(void)target;delay_time=time;real_time=0;}
+static void PID_DIL(float x,float y,int w,uint32_t time,float target) {(void)x;(void)y;(void)w;(void)target;delay_time=time;real_time=0;}
 static void imu_scan(float *a,float *g,float *angle) {(void)a;(void)g;(void)angle;}
 static unsigned imu_angle_sequence(void) {return 1;}
 static unsigned pwm_millis(void) {return 0;}
+'''
+prefix+=r'''
+#include "turn_pd.h"
+static TurnPD rotation_pd;
+static unsigned route_path_face_heading,rotation_pd_active,rotation_sample_stamp,heading_sample_elapsed_ms;
+static float translation_pd_target,translation_heading_integral,turn_finish_tolerance;
+static int stream_active,route_path_active,stream_flow_degraded;
+static unsigned translation_imu_stale_ticks,rotation_imu_stale_ticks,translation_imu_recover,rotation_imu_recover,stream_feedback_stale,motion_imu_degraded;
+static void motion_transport_report(void){}
+static void PID_test_log(const char*s,...){(void)s;}
+static void car_move(int a,int b,int c){assert(a==0 && b==0 && c==0);}
+static void optical_flow_diagnostics(void){}
+static void Serial_SendString(const char*s){(void)s;}
+static void (*stream_hold_heading)(void);
+static void navigation_finish_heading(void){}
+static unsigned chassis_stream_begin(void){return 1;}
+static unsigned chassis_stream_finish(void){return 1;}
+static void imu_yaw_sample(float*a,uint32_t*s,uint32_t*t){(void)a;*s=1;*t=0;}
 '''
 suite=r'''
 int main(void) {
@@ -62,5 +80,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as folder:
  c=Path(folder)/'isolate.c';exe=Path(folder)/'isolate.exe';c.write_text(prefix+function+suite,encoding='utf-8')
- subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-DNAV_TRANSLATION_CONTROL_MODE=0','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(c),'-lm','-o',str(exe)],check=True)
+ subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

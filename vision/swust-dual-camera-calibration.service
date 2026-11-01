@@ -1,0 +1,16 @@
+[Unit]
+Description=SWUST A4 dual-camera calibration endpoint
+After=network-online.target
+Wants=network-online.target
+Conflicts=swust-station-motion-test.service swust-vision.service swust-stop-trace-test.service
+
+[Service]
+Type=simple
+User=rylantu
+SupplementaryGroups=dialout
+WorkingDirectory=/home/rylantu/vision/dual-camera-calibration
+ExecStart=/usr/bin/python3 /home/rylantu/vision/dual-camera-calibration/dual_camera_agent.py --token-file /home/rylantu/vision/dual-camera-calibration/token.txt
+Restart=on-failure
+RestartSec=3
+StandardOutput=null
+StandardError=journal

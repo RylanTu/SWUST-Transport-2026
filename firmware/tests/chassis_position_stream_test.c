@@ -32,6 +32,10 @@ static void Emm_V5_Pos_Control(uint8_t addr,uint8_t dir,uint16_t speed,uint8_t a
 }
 static void Emm_V5_Synchronous_motion(unsigned addr)
 { assert(addr==0);assert(commands==4*(syncs+1));++syncs; }
+#include <string.h>
+#include "../drivers/hmi_uart/optical_flow.h"
+void optical_flow_snapshot(FlowSample *s) {memset(s,0,sizeof(*s));}
+static uint32_t pwm_sample_millis(void) {return waited_ms;}
 #include "../drivers/board/chassis_position_stream.h"
 
 int main(void)
@@ -39,11 +43,12 @@ int main(void)
     unsigned i;
     for(i=0;i<4;i++) actual[i]=65536; /* Existing nonzero motor coordinates. */
     assert(chassis_stream_begin());
-    chassis_stream_output(0,200,0,0,1000,100,0);
-    /* First target looks ahead three ticks, not a 50 ms stop waypoint. */
-    assert(target[1]>3200+1400 && target[0]<3200-1400);
-    for(unsigned t=50;t<1000;t+=50) chassis_stream_output(0,200,0,t,1000,fminf(100,1000-t-50),0);
-    chassis_stream_output(0,0,0,1000,1000,0,0);
+    chassis_stream_output(0,200,0,0,1000,100,0,0);
+    /* The first target contains both the current interval and future preview. */
+    double first=NAV_HEADING_CONTROL_PERIOD_MS*CAR_Y_PULSES_PER_MM+100*NAV_POSITION_FORWARD_PULSES_PER_MM;
+    assert(fabs(target[1]-(3200+first))<.51 && fabs(target[0]-(3200-first))<.51);
+    for(unsigned t=NAV_HEADING_CONTROL_PERIOD_MS;t<1000;t+=NAV_HEADING_CONTROL_PERIOD_MS) chassis_stream_output(0,200,0,t,1000,fminf(100,1000-t-NAV_HEADING_CONTROL_PERIOD_MS),0,0);
+    chassis_stream_output(0,0,0,1000,1000,0,0,0);
     for(i=0;i<4;i++) {
         double pulses=200*50/200.0*CAR_Y_PULSES_PER_MM*20;
         assert(fabs(stream_travel[i]-pulses)<.01);
@@ -53,23 +58,23 @@ int main(void)
     }
     assert(chassis_stream_finish());assert(!stream_active && !stream_finish_timeouts);
     assert(chassis_stream_begin());
-    chassis_stream_output(0,0,12,0,50,0,0);
+    for(unsigned t=0;t<50;t+=NAV_HEADING_CONTROL_PERIOD_MS) chassis_stream_output(0,0,12,t,50,0,0,0);
     assert(stream_travel[0]==-32 && stream_travel[1]==32);
     assert(stream_travel[2]==-32 && stream_travel[3]==32);
-    chassis_stream_output(0,0,12,50,50,0,0); /* No PID pulse beyond total duration. */
+    chassis_stream_output(0,0,12,50,50,0,0,0); /* No PID pulse beyond total duration. */
     assert(stream_travel[0]==-32);
     respond=0;
     assert(!chassis_stream_finish());assert(stream_finish_timeouts==1);
-    assert(!chassis_stream_begin() && !stream_active && stream_feedback_fallbacks==1);
+    assert(!chassis_stream_begin() && !stream_active && stream_feedback_start_timeouts==1);
     respond=1;
     assert(chassis_stream_begin());
     {
         /* Catch-up is optional; default preserves wheel speed ratios. */
-        double pulse=200*50/200.0*CAR_Y_PULSES_PER_MM;
-        unsigned base=(unsigned)ceil(pulse*1200/NAV_POSITION_PULSES_PER_REV);
+        double pulse=NAV_HEADING_CONTROL_PERIOD_MS*CAR_Y_PULSES_PER_MM;
+        unsigned base=(unsigned)ceil(pulse*60000/NAV_HEADING_CONTROL_PERIOD_MS/NAV_POSITION_PULSES_PER_REV);
         unsigned wheel=0;
         stream_follow_error[wheel]=1000; /* Physical direction of wheel 2. */
-        chassis_stream_output(0,200,0,0,1000,100,0);
+        chassis_stream_output(0,200,0,0,1000,100,0,0);
         if(NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED)
             assert(commanded_speed[1]>base && commanded_speed[1]<=base+60);
         else assert(commanded_speed[1]==base);

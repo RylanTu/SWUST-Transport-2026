@@ -19,7 +19,7 @@ static const uint8_t nav_outer_zone2_nodes[NAV_LEG_COUNT][5]={
 
 static uint8_t nav_outer_right_arm_active(uint8_t zone,uint32_t mask)
 {
-    return NAV_OUTER_RIGHT_ARM_ROUTE_ENABLED && zone==2 && mask==0;
+    return NAV_OUTER_RIGHT_ARM_ROUTE_ENABLED && (zone==1 || zone==2) && mask==0;
 }
 
 #endif

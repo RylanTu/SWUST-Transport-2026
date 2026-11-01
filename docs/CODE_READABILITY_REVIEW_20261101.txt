@@ -1,0 +1,36 @@
+代码可读性检查与维护说明（2026-11-01）
+
+检查范围
+扫描 firmware/app、firmware/drivers、firmware/system、vision、tools、hmi 下的 171 个可解码源码文件，检查长行和紧凑写法；人工重点阅读运动执行、路线规划、视觉通信、标定与上位机链路。这不是对全部文件逐行完成的功能正确性证明。第三方库、生成产物、历史分支、备份和目录内其他独立项目不作批量重写。
+
+本次整理
+1. 41 个 Python 文件展开复合语句和长表达式，保留注释、函数名、协议字段与执行顺序。
+2. 三个运动算法头文件展开结构体、循环和分支：nav_heading_planner.h、heading_pd.h、station_visual_servo.h。
+3. 两套标定界面 JavaScript 展开超长行，标注原图像素、冻结帧和动作提交的关系。
+4. 三圆定位桥把总期限、电脑超时、恢复冷却、帧龄、稳定窗口及稳定帧数提取为具名常量，数值不变。
+5. 核心模块补中文说明：职责、坐标和单位、不可重入约束、串口事务、超时不重发、回退不混用旧帧、规划耗时与实测耗时的区别。
+6. main.c 和 pid.c 保留现有入口与控制顺序，增加阅读路径说明。它们仍较大；本次没有为了拆文件而改变硬件初始化、共享状态和控制周期。
+
+推荐阅读顺序
+固件：robot_config.h → main.c 中任务与路线入口 → nav_heading_planner.h → route_path_profile.h / route_feed_profile.h → pid.c → chassis_position_stream.h → can_tx_ordered.h。
+视觉运行：station_motion_bridge.py → station_precision_worker.py / station_precision.py → calibration_runtime.py。
+标定：dual_camera_calibration.js → dual_camera_web.py → dual_camera_model.py → dual_camera_agent.py。
+部署：start_vision.ps1 → prepare_vision_release.py → deploy_dual_camera_calibration.py。
+
+维护约定
+中文注释重点写“为什么”和调用约束，不逐句翻译赋值语句。
+单位写在变量后缀或说明中：mm、deg、px、ms、s。地图坐标、车体坐标、去畸变像素不能互相冒用。
+协议字段、服务名、既有外部函数名保持稳定，不为中文化而修改接口。
+一行只表达一个动作，复杂条件分行；状态变量说明由谁写、何时清空。
+车辆动作超时表示执行结果未知，不能直接重发；图像识别重试也必须检查新鲜度。
+测试优先验证行为，不用源码中的空格、行号或整段字符串作为主要断言。
+
+验证与已知限制
+除三圆定位桥的等值常量提取外，40 个 Python 文件的可执行 AST 与整理前一致（忽略文档字符串）。三个 C 头文件和两个 JS 文件去注释后的词法标记一致；两份 JS 通过 node --check。
+核心视觉 87 项测试通过。运动航向、视觉平移闭环、路线规划测试通过；穷举对照 4165 个路段一致。
+Keil 本地重新编译通过：0 错误、29 警告；生成 SmartTransport.hex，未烧录。
+视觉全量运行 215 项：存在 1 项失败和 9 项错误。反光顶面样本误差约 12.17 px；旧重启测试引用已移除的接口；部分 C 测试源码抽取器缺失依赖；环境缺 qrcode。不能宣称全量测试通过。
+HMI 全量测试存在 4 项加载/执行错误，涉及缺少 usarthmi 工具链和旧源码定位标记。这些不通过项单独保留，不删除断言或修改精度阈值来制造通过结果。
+格式与注释整理没有修改运动路线、补偿、标定值，也没有部署 Jetson 或烧录车辆。
+
+测试原始日志：tmp/readability-core-tests.log、tmp/readability-vision-tests.log、tmp/readability-hmi-tests.log、tmp/readability-firmware-build.log。

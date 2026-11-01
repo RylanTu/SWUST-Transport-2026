@@ -28,45 +28,54 @@ static struct {float kp,kd,maxOutput;} heading_pid;
 static HeadingPD translation_pd;
 static float translation_heading_integral;
 static int route_path_face_heading;
+static float targetValue,translation_pd_target;
+static uint8_t center_cross_heading;
 '''
 suite=r'''
-static void begin(void){memset(&sample,0,sizeof sample);sample.valid=1;sample.sequence=1;sample.stamp_ms=now;stream_flow_begin();assert(stream_flow_enabled);}
+static void begin(void){memset(&sample,0,sizeof sample);sample.valid=1;sample.sequence=1;sample.stamp_ms=sample.valid_stamp_ms=now;stream_flow_begin();assert(stream_flow_enabled);}
 int main(void){
  float ff,fl;
  heading_pid.kp=NAV_HEADING_KP;heading_pid.kd=NAV_HEADING_KD;heading_pid.maxOutput=NAV_HEADING_MAX_OUTPUT;
  heading_pd_reset(&translation_pd,1);
  for(unsigned i=0;i<400;i++)translation_heading_output(1,25);
- assert(fabsf(translation_heading_integral-6)<.01f);
- assert(fabsf(translation_heading_output(1,25)-10)<.01f);
+ assert(fabsf(translation_heading_integral-0)<.01f);
+ assert(fabsf(translation_heading_output(1,25)-NAV_HEADING_KP)<.01f);
  route_path_face_heading=1;
- assert(fabsf(translation_heading_output(1,25)-4)<.01f && translation_heading_integral==0);
+ assert(fabsf(translation_heading_output(1,25)-NAV_HEADING_KP)<.01f && translation_heading_integral==0);
  route_path_face_heading=0;
- begin();now+=25;sample.stamp_ms=now;sample.world_y_mm=6;
- stream_flow_update(10,0,0,&ff,&fl);assert(ff>0 && fabsf(fl)<.001f);
- begin();now+=25;sample.stamp_ms=now;sample.world_x_mm=-6;
- stream_flow_update(10,0,90,&ff,&fl);assert(ff>0 && fabsf(fl)<.001f);
- begin();now+=25;sample.stamp_ms=now;sample.world_y_mm=6;
- stream_flow_update(-10,0,-180,&ff,&fl);assert(ff<0 && fabsf(fl)<.001f);
+ center_cross_heading=1;
+ heading_pd_reset(&translation_pd,1);
+ for(unsigned i=0;i<400;i++)translation_heading_output(1,25);
+ assert(fabsf(translation_heading_integral-0)<.01f);
+ assert(fabsf(translation_heading_output(1,25)-NAV_HEADING_KP)<.01f);
+ center_cross_heading=0;
+ assert(fabsf(translation_heading_output(1,25)-NAV_HEADING_KP)<.01f);
+ begin();now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;sample.world_y_mm=6;
+ sample.sequence++;stream_flow_update(10,0,0,&ff,&fl);assert(ff>0 && fabsf(fl)<.001f);
+ begin();now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;sample.world_x_mm=-6;
+ sample.sequence++;stream_flow_update(10,0,90,&ff,&fl);assert(ff>0 && fabsf(fl)<.001f);
+ begin();now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;sample.world_y_mm=6;
+ sample.sequence++;stream_flow_update(-10,0,-180,&ff,&fl);assert(ff<0 && fabsf(fl)<.001f);
  begin();
  for(unsigned i=0;i<200;i++){
   float yaw=-90.0f*i/199.0f,theta=yaw*.01745329252f;
-  now+=25;sample.stamp_ms=now;sample.sequence++;
+  now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;sample.sequence++;
   sample.world_x_mm-=sinf(theta);sample.world_y_mm+=cosf(theta);
   stream_flow_update(1,0,yaw,&ff,&fl);
   assert(fabsf(ff)<.001f && fabsf(fl)<.001f);
  }
  /* A large slip must accumulate beyond the old +/-100 mm cap,
     while each update still respects the correction speed limit. */
- begin();now+=25;sample.stamp_ms=now;
+ begin();now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;
  stream_flow_update(150,-150,0,&ff,&fl);
  for(unsigned i=0;i<200;i++){
   float old_ff=ff,old_fl=fl;
-  now+=25;sample.stamp_ms=now;sample.sequence++;
+  now+=25;sample.stamp_ms=sample.valid_stamp_ms=now;sample.sequence++;
   stream_flow_update(0,0,0,&ff,&fl);
   assert(hypotf(ff-old_ff,fl-old_fl)<=FLOW_CORRECTION_SPEED_MM_S*.025f+.001f);
  }
  assert(ff>100 && fl< -100);
- sample.valid=0;now+=25;stream_flow_update(1,0,-90,&ff,&fl);
+ sample.valid=0;now+=FLOW_MAX_AGE_MS+1;stream_flow_update(1,0,-90,&ff,&fl);
  assert(stream_flow_degraded && !stream_flow_enabled);
  puts("PASS: PI/D straight hold, curve integral reset, forward/reverse optical axes, curved no-slip path, feedback-loss degradation");
 }

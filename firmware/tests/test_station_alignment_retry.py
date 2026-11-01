@@ -13,6 +13,9 @@ harness = r'''
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include "robot_config.h"
+#define YAW_PROCESS_CENTER_ANGLE_DEG 180
+static void move_all(float p,int ps,int pa,float l,int ls,int la,float y,int ys) {(void)p;(void)ps;(void)pa;(void)l;(void)ls;(void)la;(void)y;(void)ys;}
 static unsigned calls,retries,skips;
 static uint8_t results[2],expected_coarse,expected_fine;
 static uint8_t align_station_once(uint8_t coarse,uint8_t fine) {
@@ -49,5 +52,5 @@ with tempfile.TemporaryDirectory() as directory:
     binary = Path(directory) / 'retry.exe'
     source.write_text(harness + wrapper + suite, encoding='utf-8')
     subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror',
-                    str(source), '-o', str(binary)], check=True)
+                    '-I'+str(ROOT/'firmware/app'),str(source),str(ROOT/'firmware/app/robot_parameters.c'), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

@@ -29,7 +29,7 @@ void car_move(int v_x,int v_y,int w)
         int value=wheel_speed[i];
         uint8_t direction=value<0 ? 1-positive_direction[i]:positive_direction[i];
         Emm_V5_Vel_Control(address[i],direction,value<0 ? -value:value,a,true);
-        delay_ms(1);
+        /* CAN scheduler enforces command spacing without blocking TIM4. */
     }
     Emm_V5_Synchronous_motion(0);
 }

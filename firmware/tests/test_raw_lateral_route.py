@@ -72,5 +72,5 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory() as directory:
  p=Path(directory);c=p/'test.c';exe=p/'test.exe';c.write_text(harness+helpers+suite)
- subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(ROOT/'firmware/app'),str(c),'-lm','-o',str(exe)],check=True)
+ subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(ROOT/'firmware/app'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

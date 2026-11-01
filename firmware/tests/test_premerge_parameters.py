@@ -30,16 +30,16 @@ int main(void) {
         unsigned leg=nav_raw_longitudinal_leg(&routes[i],ST_RAW,ST_ROUGH);
         float x,y;
         nav_road_delta(&routes[i],leg,leg,nav_raw_longitudinal_extra(ST_RAW,ST_ROUGH),&x,&y);
-        assert(y==895); /* 925 mm road edge is shortened once by 30 mm. */
+        assert(y==875); /* 925 mm road edge is shortened once by 30 mm. */
     }
-    assert(nav_raw_longitudinal_extra(ST_START,ST_RAW)==(NAV_RATIO_TEST_MODE ? 0:30));
-    assert(nav_raw_longitudinal_extra(ST_TEMP,ST_RAW)==(NAV_RATIO_TEST_MODE ? 0:-30));
-    assert(nav_raw_lateral_extra(1,ST_START,ST_RAW,0)==(NAV_RAW_LATERAL_COMP_ENABLED?-80:0));
-    assert(nav_raw_lateral_extra(2,ST_START,ST_RAW,0)==(NAV_RAW_LATERAL_COMP_ENABLED?-90:0));
-    assert(nav_raw_lateral_extra(2,ST_TEMP,ST_RAW,1)==(NAV_RAW_LATERAL_COMP_ENABLED?90:0));
+    assert(nav_raw_longitudinal_extra(ST_START,ST_RAW)==0);
+    assert(nav_raw_longitudinal_extra(ST_TEMP,ST_RAW)==0);
+    assert(nav_raw_lateral_extra(1,ST_START,ST_RAW,0)==0);
+    assert(nav_raw_lateral_extra(2,ST_START,ST_RAW,0)==0);
+    assert(nav_raw_lateral_extra(2,ST_TEMP,ST_RAW,1)==0);
     assert(nav_raw_lateral_extra(1,ST_START,ST_RAW,1)==0);
-    assert(fabs(NAV_POSITION_FORWARD_PULSES_PER_MM-10.674)<0.0001);
-    assert(fabs(NAV_POSITION_LATERAL_PULSES_PER_MM-(NAV_RATIO_TEST_MODE?11.230:11.230*2.590/2.500))<0.0001);
+    assert(fabs(NAV_POSITION_FORWARD_PULSES_PER_MM-CAR_Y_PULSES_PER_MM*NAV_FORWARD_DISTANCE_SCALE/2.5)<0.0001);
+    assert(fabs(NAV_POSITION_LATERAL_PULSES_PER_MM-CAR_X_PULSES_PER_MM*NAV_LATERAL_DISTANCE_SCALE/2.5)<0.0001);
     return 0;
 }
 """

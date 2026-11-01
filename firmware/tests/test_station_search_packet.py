@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 p=ROOT/'firmware/app/main.c'
-s=p.read_text(encoding='utf-8');a=s.index('static uint8_t station_search_distance(');b=s.index('static uint8_t station_align_line(',a)
+from source_for_tests import c_function
+s=c_function(p.read_text(encoding='utf-8'),'station_search_distance');a=0;b=len(s)
 fixture=r'''
 #include <assert.h>
 #include <stdint.h>

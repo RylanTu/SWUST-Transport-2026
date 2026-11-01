@@ -117,10 +117,36 @@ void can_init(void)
 	*	@param		нч
 	*	@retval		нч
 	*/
+static void can_scheduler_init(void)
+{
+    RCC_ClocksTypeDef clocks;
+    TIM_TimeBaseInitTypeDef timer;
+    NVIC_InitTypeDef nvic;
+    uint32_t timer_clock;
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    RCC_GetClocksFreq(&clocks);
+    timer_clock=clocks.PCLK1_Frequency;
+    if(clocks.HCLK_Frequency!=clocks.PCLK1_Frequency) timer_clock*=2U;
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM7,ENABLE);
+    TIM_TimeBaseStructInit(&timer);
+    timer.TIM_Prescaler=(uint16_t)(timer_clock/1000000U-1U);
+    timer.TIM_Period=249; /* 250 us bounded service; motor command gaps stay 1 ms. */
+    TIM_TimeBaseInit(TIM7,&timer);
+    TIM_ClearITPendingBit(TIM7,TIM_IT_Update);
+    nvic.NVIC_IRQChannel=TIM7_IRQn;
+    nvic.NVIC_IRQChannelPreemptionPriority=2;
+    nvic.NVIC_IRQChannelSubPriority=0;
+    nvic.NVIC_IRQChannelCmd=ENABLE;
+    NVIC_Init(&nvic);
+    TIM_ITConfig(TIM7,TIM_IT_Update,ENABLE);
+    TIM_Cmd(TIM7,ENABLE);
+}
 void board_init(void)
 {
 	nvic_init();
 	clock_init();
 	can_init();
+    can_scheduler_init();
 }
 

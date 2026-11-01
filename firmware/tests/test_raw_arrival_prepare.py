@@ -1,5 +1,5 @@
 """Exercise the production station preparation before any QR/task response."""
-from source_for_tests import read_main
+from source_for_tests import read_main,c_function
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,12 +7,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = read_main(ROOT / 'firmware/app/main.c')
 START = MAIN.index('static Station nav_arrival_target;')
-PREP = MAIN[START:MAIN.index('/* Called only after the last workpiece', START)]
+PREP = 'static Station nav_arrival_target;static uint8_t nav_arm_prepared;\n'+c_function(MAIN,'nav_prepare_arrival')
 HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "robot_config.h"
+#undef BASIC_MOTION_ONLY
 #define BASIC_MOTION_ONLY 0
 #define NAV_POINT_CALIBRATION_MODE 0
 #define YAW_RAW_CENTER_ANGLE_DEG 187.9f
@@ -45,13 +46,13 @@ int main(void)
     assert(push_commands==1 && yaw_commands==1); /* Do not restart motion. */
     nav_arm_prepared=0; nav_arrival_target=ST_ROUGH;
     nav_prepare_arrival();
-    assert(push_commands==1 && yaw_commands==2); /* Only raw extends to 40. */
+    assert(push_commands==2 && yaw_commands==2); /* Only raw extends to 40. */
     nav_arm_prepared=0; nav_arrival_target=ST_RAW; tray_clearance_pending=1;
     nav_prepare_arrival();
-    assert(!nav_arm_prepared && push_commands==1);
+    assert(!nav_arm_prepared && push_commands==2);
     tray_clearance_pending=0;
     nav_prepare_arrival();
-    assert(nav_arm_prepared && push_commands==2);
+    assert(nav_arm_prepared && push_commands==3);
     puts("raw arrival: 40 mm preparation starts before QR, without restart");
     return 0;
 }
@@ -61,5 +62,5 @@ with tempfile.TemporaryDirectory() as directory:
     binary = Path(directory) / 'prepare.exe'
     source.write_text(HARNESS + PREP + SUITE, encoding='utf-8')
     subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror',
-                    '-I', str(ROOT / 'firmware/app'), str(source), '-o', str(binary)], check=True)
+                    '-I', str(ROOT / 'firmware/app'), str(source),str(ROOT/'firmware/app/robot_parameters.c'), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

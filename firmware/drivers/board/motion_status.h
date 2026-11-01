@@ -7,5 +7,6 @@ enum {
     MOTION_POSITION_FEEDBACK=3
 };
 unsigned PID_motion_error(void);
+unsigned PID_motion_feedback_degraded(void);
 void PID_motion_diagnostics(void);
 #endif

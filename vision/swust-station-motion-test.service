@@ -1,0 +1,20 @@
+[Unit]
+Description=SWUST fixed-camera station alignment for motion-only firmware
+After=network-online.target
+Wants=network-online.target
+Conflicts=swust-dual-camera-calibration.service swust-vision.service
+
+[Service]
+Type=simple
+EnvironmentFile=/home/rylantu/vision/station-motion-test/cameras-fixed.env
+User=rylantu
+SupplementaryGroups=dialout
+WorkingDirectory=/home/rylantu/vision/station-motion-test
+ExecStart=/usr/bin/python3 /home/rylantu/vision/station-motion-test/station_motion_bridge.py --config /home/rylantu/vision/station-motion-test/config.json
+Restart=on-failure
+RestartSec=3
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

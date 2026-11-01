@@ -2,6 +2,8 @@
 
 使用和维护说明请先阅读 [PREMERGE_README.md](PREMERGE_README.md)。
 
+核心代码阅读顺序、中文注释约定与本次检查结果见 [代码维护说明](docs/CODE_READABILITY_REVIEW_20261101.txt)。
+
 # SWUST 智能搬运校赛
 ## 目录
 

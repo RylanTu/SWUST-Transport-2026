@@ -215,8 +215,8 @@ class HeightGraspTests(unittest.TestCase):
         # A fleeting first sighting must not pin the search to its old pixel.
         # The requested colour may reappear over ten seconds later elsewhere.
         sent=[]; frames=iter(range(35))
-        seconds=__import__('itertools').count()
-        scope=dict(np=np,time=SimpleNamespace(monotonic=lambda:next(seconds)),
+        seconds=__import__('itertools').count(step=.05)
+        scope=dict(np=np,RecognitionError=RuntimeError,time=SimpleNamespace(monotonic=lambda:next(seconds)),
                    cv2=SimpleNamespace(initUndistortRectifyMap=lambda *args:(None,None),
                                        remap=lambda frame,*args:frame,CV_16SC2=0,INTER_LINEAR=1),
                    cap=object(),prepare_raw_camera=lambda:None,
@@ -240,6 +240,13 @@ class HeightGraspTests(unittest.TestCase):
         with patch('raw_color_first.RAW_CENTER_FALLBACK_ENABLED', 0):
             scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']), scope['send_data'], '2',140)
         self.assertEqual(sent,[('0401020220',80)])
+        # A new request past its deadline must fail without sending a fake center.
+        sent.clear();ticks=iter((0.,21.))
+        scope['time']=SimpleNamespace(monotonic=lambda:next(ticks))
+        with self.assertRaisesRegex(RuntimeError,'RAW TARGET TIMEOUT'):
+            scope['run_height_grasp_target'](SimpleNamespace(material=lambda:scope['cap']),scope['send_data'],'2',140)
+        self.assertEqual(sent,[])
+
 
     def test_black_target_enables_black_top_detection(self):
         tree=ast.parse(Path(__file__).with_name('vision_targets.py').read_text(encoding='utf-8'))

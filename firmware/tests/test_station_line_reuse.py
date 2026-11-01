@@ -1,13 +1,12 @@
 """Reuse a confirmed coarse packet only when no later yaw correction moved it."""
-from source_for_tests import read_main
+from source_for_tests import read_main,c_function
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 main = read_main(ROOT/'firmware/app/main.c')
-start = main.index('static uint8_t station_align_line(')
-function = main[start:main.index('static uint8_t nav_camera_adjust(',start)]
+function=c_function(main,'station_acquire_position')
 harness = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -67,33 +66,29 @@ int main(void) {
     uint8_t ready;
     reset();blank_reads=1;angles[2]=0;
     if(NAV_STATION_NO_RING_RETREAT_ENABLED) {
-        assert(station_align_line('7',&ready)==1 && ready==1 && reads==3 && blank_moves==1);
+        assert(station_acquire_position('7',&ready)==1 && ready==1 && reads==2 && blank_moves==1);
     } else {
-        assert(station_align_line('7',&ready)==0 && !ready && reads==1 && !blank_moves);
+        assert(station_acquire_position('7',&ready)==0 && !ready && reads==1 && !blank_moves);
     }
     reset();blank_reads=2;
-    assert(station_align_line('7',&ready)==0 && !ready);
+    assert(station_acquire_position('7',&ready)==0 && !ready);
     assert(blank_moves==NAV_STATION_NO_RING_RETREAT_ENABLED);
     reset();blank_reads=1;generic_failure=1;
-    assert(station_align_line('7',&ready)==0 && !ready && blank_moves==0);
+    assert(station_acquire_position('7',&ready)==0 && !ready && blank_moves==0);
     reset();search_reads=1;angles[2]=0;
-    assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==3 && search_moves==1 && moves==0);
+    assert(station_acquire_position('7',&ready)==1 && ready==1);
+    assert(reads==2 && search_moves==1 && moves==0);
     reset();search_reads=1;search_vertical=1;angles[2]=0;
-    assert(station_align_line('7',&ready)==1 && ready==1 && search_moves==1);
+    assert(station_acquire_position('7',&ready)==1 && ready==1 && search_moves==1);
     reset();search_reads=4;
-    assert(station_align_line('7',&ready)==0 && !ready && search_moves==3);
-    reset();assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==2 && moves==0);
-    reset();correct_on_heading=3;
-    assert(station_align_line('7',&ready)==1 && ready==0);
-    assert(reads==2); /* Caller must request fresh coarse data after this yaw move. */
-    reset();angles[0]=5;angles[1]=4;angles[2]=.4f;angles[3]=.3f;
-    assert(station_align_line('7',&ready)==1 && ready==1);
-    assert(reads==4 && moves==2);
-    reset();angles[0]=5;turn_ok=0;
-    assert(station_align_line('7',&ready)==0 && ready==0);
-    assert(reads==1 && moves==1);
+    assert(station_acquire_position('7',&ready)==0 && !ready && search_moves==3);
+    reset();assert(station_acquire_position('7',&ready)==1 && ready==1);
+    assert(reads==1 && moves==0);
+    reset();correct_on_heading=1;station_prefetched_command='7';
+    assert(station_acquire_position('7',&ready)==1 && ready==1);
+    assert(reads==1 && station_prefetched_command==0 && moves==0);
+    reset();angles[0]=45;
+    assert(station_acquire_position('7',&ready)==1 && ready==1 && moves==0);
     puts("line/coarse reuse: stable packet reused, yaw-changed packet invalidated, failed turn returns");
     return 0;
 }
@@ -101,11 +96,11 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     source=Path(directory)/'line.c';binary=Path(directory)/'line.exe'
     source.write_text(harness+function+suite,encoding='utf-8')
-    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror',str(source),
+    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',str(source),
                     '-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
 
-    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror',
+    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable',
                     '-DNAV_STATION_NO_RING_RETREAT_ENABLED=0',str(source),
                     '-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

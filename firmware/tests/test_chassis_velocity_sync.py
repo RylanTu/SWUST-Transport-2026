@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[2]
 source=(root/'firmware/drivers/motor/yyb_move.c').read_text(encoding='utf-8')
 start=source.index('void car_move(int')
 function=source[start:source.index('//输入为x轴',start)]
+assert "delay_" not in function
 harness=r"""
 #include <assert.h>
 #include <stdbool.h>
@@ -24,7 +25,6 @@ static void Emm_V5_Vel_Control(unsigned addr,unsigned dir,unsigned speed,unsigne
     assert(dir==(value<0 ? negative_dir[queued]:1-negative_dir[queued]));
     queued++;
 }
-static void delay_ms(unsigned ms) {assert(ms==1 && queued>0 && !triggers);}
 static void Emm_V5_Synchronous_motion(unsigned addr) {
     assert(addr==0 && queued==4 && !triggers);triggers++;
 }

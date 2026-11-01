@@ -72,37 +72,39 @@ void CAN1_RX0_IRQHandler (void)
 	* @param   нч
 	* @retval  нч
 	*/
+/* TIM7 owns asynchronous CAN progress, even while foreground arm work waits. */
+void TIM7_IRQHandler(void)
+{
+    if(TIM_GetITStatus(TIM7,TIM_IT_Update)==SET) {
+        TIM_ClearITPendingBit(TIM7,TIM_IT_Update);
+        can_tx_service(DWT->CYCCNT);
+    }
+}
 void can_SendCmd(__IO uint8_t *cmd,uint8_t len)
 {
-    uint32_t saved;
-    uint8_t offset=2,packet=0;
-    if(!cmd || len<3) return;
+    uint32_t saved,ticket,start;
+    unsigned context=__get_IPSR()!=0;
+    if(!cmd || len<3 || len>CAN_TX_CMD_MAX) return;
     saved=can_tx_lock();
-    /* Never start a wheel batch containing missing or incomplete commands. */
-    if(cmd[0]==0 && cmd[1]==0xFF && can_chassis_stage_failed) {
-        can_chassis_stage_failed=0;
-        ++can_sync_skipped;
-        __set_BASEPRI(saved);
-        return;
-    }
-    while(offset<len) {
-        CanTxMsg frame={0};
-        uint8_t payload=(uint8_t)(len-offset),i;
-        if(payload>7) payload=7;
-        frame.ExtId=((uint32_t)cmd[0]<<8)|packet++;
-        frame.IDE=CAN_Id_Extended;
-        frame.RTR=CAN_RTR_Data;
-        frame.DLC=payload+1;
-        frame.Data[0]=cmd[1];
-        for(i=0;i<payload;i++) frame.Data[i+1]=cmd[offset++];
-        if(!can_tx_frame(&frame)) {
-            if(cmd[0]>=1 && cmd[0]<=4 &&
-               (cmd[1]==0xFD || cmd[1]==0xF6 || cmd[1]==0xFE))
-                can_chassis_stage_failed=1;
-            break;
+    ticket=can_enqueue(cmd,len,context,DWT->CYCCNT);
+    __set_BASEPRI(saved);
+    /* Preserve foreground command-completion semantics. Interrupt producers
+     * never wait. No priority mask is held during this bounded foreground wait. */
+    if(!context && ticket && __get_BASEPRI()==0 && __get_PRIMASK()==0) {
+        start=DWT->CYCCNT;
+        while((int32_t)(can_done_ticket-ticket)<0 &&
+              (uint32_t)(DWT->CYCCNT-start)<can_cycles_us(150000U)) { __WFI(); }
+        if((int32_t)(can_done_ticket-ticket)<0) {
+            saved=can_tx_lock();++can_tx_failures;__set_BASEPRI(saved);
         }
     }
-    __set_BASEPRI(saved);
+}
+void can_tx_diagnostics(uint32_t *failures,uint32_t *dropped,uint32_t *expired,
+                        uint32_t *skipped,uint32_t *peak,uint32_t *age_us)
+{
+    *failures=can_tx_failures;*dropped=can_queue_dropped;
+    *expired=can_queue_expired;*skipped=can_sync_skipped;
+    *peak=can_queue_peak;*age_us=can_tx_max_age_cycles/(SystemCoreClock/1000000U);
 }
 
 uint8_t can_GetRxFlag(void)

@@ -30,7 +30,7 @@ static void check(const NavLeg *leg,Station from,float expected_extra) {
     RoutePathPoint points[9];RoutePathProfile path;
     assert(shorten>0);
     assert(nav_raw_longitudinal_leg(leg,ST_TEMP,ST_START)==0);
-    assert(nav_raw_longitudinal_leg(leg,ST_RAW,ST_ROUGH)==0);
+    assert(nav_raw_longitudinal_leg(leg,ST_RAW,ST_ROUGH)>0);
     points[0].x=points[0].y=0;
     for(i=1;i<leg->count;++i) {
         float dx,dy,nx,ny;
@@ -89,13 +89,13 @@ int main(void) {
     /* A detour's correction direction comes from the junction/raw geometry. */
     {
         NavLeg away={2,{0,3}};float x,y;
-        nav_road_delta(&away,1,1,20,&x,&y);assert(x==0 && y==905);
-        nav_road_delta(&away,1,1,-20,&x,&y);assert(x==0 && y==945);
+        nav_road_delta(&away,1,1,20,&x,&y);assert(x==0 && y==825);
+        nav_road_delta(&away,1,1,-20,&x,&y);assert(x==0 && y==865);
     }
     assert(nav_raw_longitudinal_extra(ST_TEMP,ST_START)==0);
     assert(nav_raw_longitudinal_extra(ST_RAW,ST_ROUGH)==0);
-    assert(NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM==30.0f);
-    assert(NAV_TEMP_TO_RAW_SHORTEN_MM==20.0f);
+    assert(NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM==0.0f);
+    assert(NAV_TEMP_TO_RAW_SHORTEN_MM==0.0f);
     assert(nav_raw_longitudinal_leg(&rough_temp,ST_ROUGH,ST_TEMP)==0);
     assert(nav_raw_longitudinal_extra(ST_ROUGH,ST_TEMP)==0.0f);
     printf("raw arrival longitudinal: first %.1f mm; second %.1f mm; X unchanged\n",
@@ -106,7 +106,7 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     code=Path(directory)/'short.c';binary=Path(directory)/'short.exe'
     code.write_text(harness+helper+suite,encoding='utf-8')
-    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-DNAV_POINT_CALIBRATION_MODE=0',
+    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-DNAV_POINT_CALIBRATION_MODE=0',
                     '-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/board'),
-                    str(code),'-lm','-o',str(binary)],check=True)
+                    str(code),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

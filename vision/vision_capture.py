@@ -1,3 +1,5 @@
+from camera_bindings import STATION_CAMERA, QR_CAMERA, GRIPPER_CAMERA
+
 """统一管理摄像头所有权，物块与圆环通常共用一台摄像头。"""
 import os
 import cv2
@@ -14,15 +16,15 @@ class Cameras:
     def material(self):
         capture = self.material_capture
         if capture is None or not capture.isOpened():
-            capture = open_camera('/dev/video0', cv2.CAP_V4L2, group='material')
+            capture = open_camera(GRIPPER_CAMERA, cv2.CAP_V4L2, group="material")
             self.material_capture = capture
             try:
                 if not capture.isOpened():
-                    raise RecognitionError('CAMERA ERROR')
+                    raise RecognitionError("CAMERA ERROR")
                 for _ in range(12):
                     ok, frame = capture.read()
                     if not ok or frame is None:
-                        raise RecognitionError('FRAME ERROR')
+                        raise RecognitionError("FRAME ERROR")
             except Exception:
                 capture.release()
                 self.material_capture = None
@@ -30,38 +32,46 @@ class Cameras:
         return capture
 
     def ring(self, size):
-        material_source = os.getenv('SWUST_COLOR_CAMERA_MATERIAL', '/dev/video0')
-        ring_source = os.getenv('SWUST_COLOR_CAMERA_RING', '/dev/video0')
+        material_source = os.getenv("SWUST_COLOR_CAMERA_MATERIAL", GRIPPER_CAMERA)
+        ring_source = os.getenv("SWUST_COLOR_CAMERA_RING", STATION_CAMERA)
         if material_source == ring_source:
-            if self.ring_capture is not None and self.ring_capture is not self.material_capture:
+            if (
+                self.ring_capture is not None
+                and self.ring_capture is not self.material_capture
+            ):
                 self.ring_capture.release()
             self.ring_capture = self.material()
         else:
             if self.material_capture is not None:
                 self.material_capture.release()
             if self.ring_capture is None or not self.ring_capture.isOpened():
-                self.ring_capture = open_camera('/dev/video0', cv2.CAP_V4L2, group='ring', size=size)
+                self.ring_capture = open_camera(
+                    STATION_CAMERA, cv2.CAP_V4L2, group="ring", size=size
+                )
         if not self.ring_capture.isOpened():
-            raise RecognitionError('CAMERA ERROR')
+            raise RecognitionError("CAMERA ERROR")
         return self.ring_capture
 
     def prepare_task(self):
         if self.task_capture is None or not self.task_capture.isOpened():
-            source = os.getenv('SWUST_RECOGNITION_CAMERA', '/dev/video1')
+            source = os.getenv("SWUST_RECOGNITION_CAMERA", QR_CAMERA)
             device = int(source) if source.isdigit() else source
             try:
                 configure_qr_exposure(device)
             except (OSError, ValueError) as exc:
-                raise RecognitionError('QR EXPOSURE') from exc
-            print('QR_EXPOSURE device=%s shutter=1/250 exposure_us=4000' % source, flush=True)
+                raise RecognitionError("QR EXPOSURE") from exc
+            print(
+                "QR_EXPOSURE device=%s auto_exposure=1 auto_frame_rate=0" % source,
+                flush=True,
+            )
             capture = open_camera(device, group=None)
             try:
                 if not capture.isOpened():
-                    raise RecognitionError('CAMERA ERROR')
+                    raise RecognitionError("CAMERA ERROR")
                 for _ in range(4):
                     ok, frame = capture.read()
                     if not ok or frame is None:
-                        raise RecognitionError('FRAME ERROR')
+                        raise RecognitionError("FRAME ERROR")
             except Exception:
                 capture.release()
                 raise
@@ -74,7 +84,10 @@ class Cameras:
         return capture
 
     def close_positioning(self):
-        if self.ring_capture is not None and self.ring_capture is not self.material_capture:
+        if (
+            self.ring_capture is not None
+            and self.ring_capture is not self.material_capture
+        ):
             self.ring_capture.release()
         if self.material_capture is not None:
             self.material_capture.release()

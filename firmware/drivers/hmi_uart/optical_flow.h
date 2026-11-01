@@ -10,7 +10,13 @@ typedef struct {
     uint8_t min_quality;
 } FlowConfig;
 typedef struct {
-    uint32_t sequence, stamp_ms, packets, crc_errors, invalid_packets;
+    uint32_t sequence, stamp_ms, valid_stamp_ms, packets, crc_errors, invalid_packets;
+    uint32_t uart_overruns, uart_errors, quality_rejects, timing_rejects, yaw_rejects;
+    /* Quality histogram includes every CRC-valid packet, before filtering. */
+    uint32_t quality_bins[5]; /* 0, 1..39, 40..79, 80..159, 160..255 */
+    uint32_t quality_rejected_us, reseed_packets;
+    uint32_t integrated_us;
+    int32_t integrated_raw_x, integrated_raw_y;
     uint16_t dt_us, reserved;
     int16_t raw_x, raw_y;
     uint8_t status, version, valid;
@@ -49,8 +55,20 @@ static int flow_decode_byte(FlowDecoder *d,const FlowConfig *c,uint8_t byte,
     d->sample.dt_us=dt; d->sample.status=d->window[10]; d->sample.version=d->window[11];
     d->sample.reserved=(uint16_t)d->window[8]|((uint16_t)d->window[9]<<8);
     d->sample.valid=0;
-    if(d->sample.status==0 || d->sample.status<c->min_quality || dt<100 || dt>60000 || !yaw_valid ||
-       !isfinite(yaw) || !(c->height_mm>0) || !isfinite(c->height_mm)) {
+    ++d->sample.quality_bins[d->sample.status==0 ? 0 :
+        d->sample.status<40 ? 1 : d->sample.status<80 ? 2 :
+        d->sample.status<160 ? 3 : 4];
+    if(d->sample.status==0 || d->sample.status<c->min_quality) {
+        ++d->sample.quality_rejects;
+        if(dt>=100 && dt<=60000) d->sample.quality_rejected_us+=dt;
+        ++d->sample.invalid_packets; d->previous_valid=0; return 0;
+    }
+    if(dt<100 || dt>60000) {
+        ++d->sample.timing_rejects;
+        ++d->sample.invalid_packets; d->previous_valid=0; return 0;
+    }
+    if(!yaw_valid || !isfinite(yaw) || !(c->height_mm>0) || !isfinite(c->height_mm)) {
+        ++d->sample.yaw_rejects;
         ++d->sample.invalid_packets; d->previous_valid=0; return 0;
     }
     yaw=flow_wrap(yaw*c->yaw_sign);
@@ -58,9 +76,13 @@ static int flow_decode_byte(FlowDecoder *d,const FlowConfig *c,uint8_t byte,
         delta=flow_wrap(yaw-d->previous_yaw)*0.01745329252f;
     else {
         /* 无同期前一姿态时不积分这一帧，避免漏掉未知的旋转位移。 */
+        ++d->sample.reseed_packets;
         d->previous_valid=1; d->previous_yaw=yaw; d->sample.stamp_ms=now;
         d->sample.yaw_deg=yaw; return 0;
     }
+    d->sample.integrated_us+=dt;
+    d->sample.integrated_raw_x+=d->sample.raw_x;
+    d->sample.integrated_raw_y+=d->sample.raw_y;
     dx=d->sample.raw_x*c->height_mm/10000.0f;
     dy=d->sample.raw_y*c->height_mm/10000.0f;
     bx=c->xx*dx+c->xy*dy+delta*c->offset_y_mm;
@@ -73,13 +95,20 @@ static int flow_decode_byte(FlowDecoder *d,const FlowConfig *c,uint8_t byte,
     alpha=1-expf(-dt*.000001f*20.0f);
     d->sample.vx_mm_s+=alpha*(vx-d->sample.vx_mm_s);
     d->sample.vy_mm_s+=alpha*(vy-d->sample.vy_mm_s);
-    d->sample.stamp_ms=now; d->sample.yaw_deg=yaw; d->sample.valid=1;
+    d->sample.stamp_ms=now; d->sample.valid_stamp_ms=now;
+    d->sample.yaw_deg=yaw; d->sample.valid=1;
     d->previous_yaw=yaw; ++d->sample.sequence;
     return 1;
 }
 
 static int flow_sample_fresh(const FlowSample *s,uint32_t now,uint32_t age)
-{ return s->valid && s->sequence && now-s->stamp_ms<=age; }
+{ return s->sequence && now-s->valid_stamp_ms<=age; }
+/* -1 sustained loss, 0 hold correction, 1 new valid integrated feedback. */
+static int flow_feedback_state(const FlowSample *s,uint32_t now,uint32_t age,uint32_t used)
+{
+    if(!flow_sample_fresh(s,now,age)) return -1;
+    return s->valid && s->sequence!=used ? 1:0;
+}
 
 /* 位置外环产生有加速度限制的修正速度，再积分为轮位置目标修正。 */
 typedef struct { float vx,vy; } FlowCorrection;
@@ -99,4 +128,5 @@ static void flow_correction_step(FlowCorrection *state,float ex,float ey,float d
 /* 快照只短暂屏蔽中断，不在接收中断里打印或控制电机。 */
 void optical_flow_snapshot(FlowSample *sample);
 void optical_flow_diagnostics(void);
+void optical_flow_raw_poll(void);
 #endif

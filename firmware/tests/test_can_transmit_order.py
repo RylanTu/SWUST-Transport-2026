@@ -1,92 +1,110 @@
-"""Exercise production CAN framing, bounded waits and failed-batch gating."""
+"""Run actual asynchronous CAN queue against a deterministic mailbox model."""
 from pathlib import Path
-import subprocess
-import tempfile
-
+import subprocess,tempfile
+from source_for_tests import c_function
 root=Path(__file__).resolve().parents[2]
 source=(root/'firmware/drivers/motor/can.c').read_bytes().decode('latin1')
-function=source[source.index('void can_SendCmd('):source.index('uint8_t can_GetRxFlag')]
+send=c_function(source,'can_SendCmd')
 harness=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#define __IO volatile
+#include <string.h>
 #define CAN1 0
 #define CAN_Id_Extended 4
 #define CAN_RTR_Data 0
 #define CAN_TxStatus_NoMailBox 4
 #define CAN_TxStatus_Ok 1
 #define CAN_TxStatus_Failed 0
-#define CoreDebug_DEMCR_TRCENA_Msk 1
-#define DWT_CTRL_CYCCNTENA_Msk 1
-typedef struct { uint32_t StdId,ExtId; uint8_t Data[8],IDE,RTR,DLC; } CanTxMsg;
-static struct { uint32_t DEMCR; } debug_regs;
-static struct { uint32_t CTRL,CYCCNT; } dwt_regs;
-#define CoreDebug (&debug_regs)
-#define DWT (&dwt_regs)
+typedef struct {uint32_t StdId,ExtId;uint8_t Data[8],IDE,RTR,DLC;} CanTxMsg;
+static struct {uint32_t CYCCNT;} dwt;
+#define DWT (&dwt)
+static uint32_t now;
+#define __IO volatile
 static uint32_t SystemCoreClock=1000000,mask;
-static unsigned attempts,accepted,completed,cancelled,busy,fail_frame,hang;
-static CanTxMsg frames[32];
-static uint32_t __get_BASEPRI(void) { return mask; }
-static void __set_BASEPRI(uint32_t x) { mask=x; }
-static void __DSB(void) {}
-static void __ISB(void) {}
-static uint8_t CAN_Transmit(int bus,CanTxMsg *tx) {
-    assert(bus==0 && mask>0 && mask<=64);
-    DWT->CYCCNT+=100; ++attempts;
-    if(busy) { --busy;return CAN_TxStatus_NoMailBox; }
-    assert(accepted==completed+cancelled); /* Earlier frame already resolved. */
-    frames[accepted++]=*tx;
-    return 0;
+static unsigned interrupt_context=1;
+static unsigned __get_IPSR(void){return interrupt_context;}
+static unsigned __get_PRIMASK(void){return 0;}
+void can_SendCmd(volatile uint8_t *cmd,uint8_t len);
+static unsigned accepted,completed,cancelled,busy,fail_frame,hang,operations,active;
+static uint32_t tx_started,tx_duration=500;
+static CanTxMsg frames[2048];
+static uint32_t stamps[2048];
+static uint32_t __get_BASEPRI(void){return mask;}
+static void __set_BASEPRI(uint32_t x){mask=x;}
+static void __DSB(void){}
+static void __ISB(void){}
+static uint8_t CAN_Transmit(int bus,CanTxMsg *tx){
+ assert(bus==0 && mask && mask<=64 && !active);++operations;
+ if(busy)return CAN_TxStatus_NoMailBox;
+ frames[accepted]=*tx;stamps[accepted++]=now;tx_started=now;active=1;return 0;
 }
-static uint8_t CAN_TransmitStatus(int bus,uint8_t box) {
-    assert(bus==0 && box==0);
-    DWT->CYCCNT+=100;
-    if(hang) return 2;
-    if(accepted==fail_frame) return CAN_TxStatus_Failed;
-    ++completed;return CAN_TxStatus_Ok;
+static uint8_t CAN_TransmitStatus(int bus,uint8_t box){
+ assert(bus==0 && box==0 && active);++operations;
+ if(hang || (uint32_t)(now-tx_started)<tx_duration)return 2;
+ if(accepted==fail_frame)return CAN_TxStatus_Failed;
+ active=0;++completed;return CAN_TxStatus_Ok;
 }
-static void CAN_CancelTransmit(int bus,uint8_t box) {
-    assert(bus==0 && box==0);++cancelled;
-}
+static void CAN_CancelTransmit(int bus,uint8_t box){assert(bus==0 && box==0 && active);active=0;++cancelled;}
 #include "can_tx_ordered.h"
-'''
-suite=r'''
-static void reset(void) {
-    attempts=accepted=completed=cancelled=busy=fail_frame=hang=0;
-    mask=0;DWT->CYCCNT=0;can_chassis_stage_failed=0;
+static void tick(void){operations=0;can_tx_service(now);assert(operations<=1 && mask==0);now+=250;}
+static void __WFI(void){tick();dwt.CYCCNT=now;}
+static void drain(void){unsigned n=0;while(can_count && n++<1000)tick();assert(!can_count && !active);}
+static void reset(void){
+ can_head=can_tail=can_count=0;can_next_ticket=can_next_batch=can_done_ticket=0;
+ can_mailbox=CAN_TxStatus_NoMailBox;can_offset=2;can_packet=can_attempt_started=can_gap_active=0;
+ can_tx_failures=can_sync_skipped=can_queue_dropped=can_queue_expired=can_queue_peak=can_tx_max_age_cycles=0;
+ memset(can_stage,0,sizeof(can_stage));accepted=completed=cancelled=busy=fail_frame=hang=active=0;mask=now=dwt.CYCCNT=0;tx_duration=500;
 }
-int main(void) {
-    uint8_t p[13]={2,0xFD,0,0,200,0,0,0,1,0,1,1,0x6B};
-    uint8_t sync[4]={0,0xFF,0x66,0x6B};
-    reset();busy=5;
-    can_SendCmd(p,13);can_SendCmd(sync,4);
-    assert(accepted==3 && completed==3 && attempts==8 && mask==0);
-    assert(frames[0].ExtId==512 && frames[1].ExtId==513);
-    assert(frames[2].ExtId==0 && frames[2].Data[0]==0xFF);
-    assert(frames[0].DLC==8 && frames[1].DLC==5);
-    reset();fail_frame=2;
-    unsigned failures=can_tx_failures,skipped=can_sync_skipped;
-    can_SendCmd(p,13);can_SendCmd(sync,4);
-    assert(accepted==2 && cancelled==1 && mask==0);
-    assert(can_tx_failures==failures+1 && can_sync_skipped==skipped+1);
-    fail_frame=0;
-    for(unsigned addr=1;addr<=4;addr++) {p[0]=addr;can_SendCmd(p,13);}
-    can_SendCmd(sync,4);
-    assert(accepted==11 && frames[10].Data[0]==0xFF);
-    reset();busy=1000;
-    can_SendCmd(p,13);assert(accepted==0 && attempts<=21 && mask==0);
-    reset();hang=1;
-    can_SendCmd(p,13);assert(accepted==1 && cancelled==1 && DWT->CYCCNT<=2200 && mask==0);
-    reset();p[0]=5;fail_frame=1;
-    can_SendCmd(p,13);assert(!can_chassis_stage_failed);
-    reset();mask=32;can_SendCmd(p,13);assert(mask==32);
-    reset();mask=128;can_SendCmd(p,13);assert(mask==128);
-    puts("CAN: multipart completion order, mailbox retry, bounded failure, skipped partial batch and recovery passed");
+static uint8_t p[13]={2,0xFD,0,0,200,0,0,0,1,0,1,1,0x6B};
+static uint8_t sync_cmd[4]={0,0xFF,0x66,0x6B};
+static uint32_t batch(unsigned ctx){
+ for(unsigned addr=1;addr<=4;addr++){p[0]=addr;assert(!can_enqueue(p,13,ctx,now));}
+ return can_enqueue(sync_cmd,4,ctx,now);
+}
+int main(void){
+ /* Production ISR entry returns without advancing time or touching a mailbox. */
+ reset();for(unsigned a=1;a<=4;a++){p[0]=a;can_SendCmd(p,13);}
+ can_SendCmd(sync_cmd,4);assert(now==0 && accepted==0 && can_count==5);
+ drain();assert(accepted==9 && frames[8].Data[0]==0xff);
+ reset();uint32_t ticket=batch(1);assert(can_count==5 && !accepted);drain();
+ assert(accepted==9 && completed==9 && can_done_ticket==ticket);
+ assert(frames[0].ExtId==512 && frames[1].ExtId==513 && frames[0].DLC==8 && frames[1].DLC==5);
+ assert(frames[8].Data[0]==0xFF);assert(stamps[2]-stamps[1]>=1000);
+ assert(now<25000); /* Healthy full position batch drains before next 25 ms tick. */
+ /* Interleaved producers: each sync still follows its own four complete wheels. */
+ reset();p[0]=1;can_enqueue(p,13,0,now);batch(1);
+ for(unsigned addr=2;addr<=4;addr++){p[0]=addr;can_enqueue(p,13,0,now);}
+ can_enqueue(sync_cmd,4,0,now);drain();assert(accepted==18 && frames[8].Data[0]==0xFF && frames[17].Data[0]==0xFF);
+ /* A partial wheel frame failure discards its entire remaining batch and sync. */
+ reset();batch(1);fail_frame=2;drain();assert(accepted==2 && cancelled==1 && can_tx_failures==1 && can_sync_skipped==1);
+ fail_frame=0;batch(1);drain();assert(accepted==11 && frames[10].Data[0]==0xFF);
+ reset();batch(1);hang=1;drain();assert(can_tx_failures==1 && cancelled==1 && accepted==1);
+ reset();batch(1);busy=1;drain();assert(can_tx_failures==1 && !accepted && now<=2500);
+ /* Queue capacity rejects a whole batch, never a prefix or its sync. */
+ reset();for(unsigned i=0;i<6;i++)assert(batch(1));assert(!batch(1));
+ assert(can_count==30 && can_queue_dropped==1 && can_sync_skipped==1);drain();assert(accepted==54);
+ reset();batch(1);now=100001;drain();assert(!accepted && can_queue_expired==1 && can_sync_skipped==1);
+ reset();p[0]=1;can_enqueue(p,13,1,now);can_enqueue(sync_cmd,4,1,now);
+ assert(!can_count && can_sync_skipped==1);
+ /* Foreground waits with interrupts enabled and remains command synchronous. */
+ reset();interrupt_context=0;uint8_t read[3]={5,0x36,0x6b};can_SendCmd(read,3);
+ assert(completed==1 && !can_count && !mask);
+ mask=128;unsigned before=accepted;can_SendCmd(read,3);assert(mask==128 && accepted==before);
+ mask=0;drain();interrupt_context=1;
+ /* Counter wrap and raw three-frame arm command. */
+ reset();now=0xfffffc00U;batch(1);drain();assert(accepted==9);
+ reset();uint8_t arm[20]={5,0x4c};arm[19]=0x6b;can_enqueue(arm,20,0,now);drain();assert(accepted==3 && frames[2].ExtId==1282);
+ /* Steady 40 Hz traffic does not grow a backlog. */
+ reset();for(unsigned latency=500;latency<=1500;latency+=500)
+ for(unsigned n=0;n<50;n++){
+  tx_duration=latency;
+  uint32_t start=now;batch(1);drain();assert((uint32_t)(now-start)<25000);now=start+25000;
+ }assert(can_queue_peak==5 && !can_queue_dropped && !can_tx_failures);
+ puts("CAN async: bounded service, order, spacing, atomic batches, interleaved producers, failure, overflow, expiry, wrap and 40 Hz passed");
 }
 '''
-with tempfile.TemporaryDirectory() as directory:
-    c=Path(directory)/'can.c';exe=Path(directory)/'can.exe'
-    c.write_text(harness+function+suite,encoding='latin1')
-    subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(root/'firmware/drivers/motor'),str(c),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+with tempfile.TemporaryDirectory(dir=root/'tmp') as d:
+ c=Path(d)/'can.c';exe=Path(d)/'can.exe';c.write_text(harness+send)
+ subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I',str(root/'firmware/drivers/motor'),str(c),'-o',str(exe)],check=True)
+ subprocess.run([str(exe)],check=True)

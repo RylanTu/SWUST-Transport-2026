@@ -665,16 +665,16 @@
               <FilePath>..\drivers\board\pid.h</FilePath>
             </File>
             <File>
-                <FileName>can_tx_ordered.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\motor\can_tx_ordered.h</FilePath>
-              </File>
-              <File>
-                <FileName>car_xy_steps.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\motor\car_xy_steps.h</FilePath>
-              </File>
-            </Files>
+              <FileName>can_tx_ordered.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\motor\can_tx_ordered.h</FilePath>
+            </File>
+            <File>
+              <FileName>car_xy_steps.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\motor\car_xy_steps.h</FilePath>
+            </File>
+          </Files>
         </Group>
         <Group>
           <GroupName>Board Peripherals</GroupName>
@@ -720,29 +720,41 @@
               <FilePath>..\app\exti.h</FilePath>
             </File>
             <File>
-                <FileName>chassis_position_stream.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\board\chassis_position_stream.h</FilePath>
-              </File>
-              <File>
-                <FileName>route_feed_profile.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\board\route_feed_profile.h</FilePath>
-              </File>
-              <File>
-                <FileName>route_path_profile.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\board\route_path_profile.h</FilePath>
-              </File>
-            <File><FileName>nav_body_geometry.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\nav_body_geometry.h</FilePath></File>
-            <File><FileName>outer_right_arm_route.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\outer_right_arm_route.h</FilePath></File>
-            <File><FileName>route_facing_profile.h</FileName><FileType>5</FileType><FilePath>..\drivers\board\route_facing_profile.h</FilePath></File>
-              <File>
-                <FileName>route_curve_profile.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\drivers\board\route_curve_profile.h</FilePath>
-              </File>
-            </Files>
+              <FileName>chassis_position_stream.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\chassis_position_stream.h</FilePath>
+            </File>
+            <File>
+              <FileName>route_feed_profile.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\route_feed_profile.h</FilePath>
+            </File>
+            <File>
+              <FileName>route_path_profile.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\route_path_profile.h</FilePath>
+            </File>
+            <File>
+              <FileName>nav_body_geometry.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\nav_body_geometry.h</FilePath>
+            </File>
+            <File>
+              <FileName>outer_right_arm_route.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\outer_right_arm_route.h</FilePath>
+            </File>
+            <File>
+              <FileName>route_facing_profile.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\route_facing_profile.h</FilePath>
+            </File>
+            <File>
+              <FileName>route_curve_profile.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\drivers\board\route_curve_profile.h</FilePath>
+            </File>
+          </Files>
         </Group>
         <Group>
           <GroupName>LED</GroupName>
@@ -872,11 +884,11 @@
               <FileType>1</FileType>
               <FilePath>..\app\main.c</FilePath>
             </File>
-<File>
-                <FileName>robot_parameters.c</FileName>
-                <FileType>1</FileType>
-                <FilePath>..\app\robot_parameters.c</FilePath>
-              </File>
+            <File>
+              <FileName>robot_parameters.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\robot_parameters.c</FilePath>
+            </File>
             <File>
               <FileName>stm32f4xx_it.c</FileName>
               <FileType>1</FileType>
@@ -888,21 +900,21 @@
               <FilePath>..\app\system_stm32f4xx.c</FilePath>
             </File>
             <File>
-                <FileName>navigation_config.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\app\navigation_config.h</FilePath>
-              </File>
-              <File>
-                <FileName>nav_distance_test.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\app\nav_distance_test.h</FilePath>
-              </File>
-              <File>
-                <FileName>robot_config.h</FileName>
-                <FileType>5</FileType>
-                <FilePath>..\app\robot_config.h</FilePath>
-              </File>
-            </Files>
+              <FileName>navigation_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\navigation_config.h</FilePath>
+            </File>
+            <File>
+              <FileName>nav_distance_test.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\nav_distance_test.h</FilePath>
+            </File>
+            <File>
+              <FileName>robot_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\robot_config.h</FilePath>
+            </File>
+          </Files>
         </Group>
       </Groups>
     </Target>

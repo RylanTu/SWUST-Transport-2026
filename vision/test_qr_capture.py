@@ -12,7 +12,7 @@ class QrExposureTests(unittest.TestCase):
         nonblock.start()
         self.addCleanup(nonblock.stop)
 
-    def test_manual_4ms_is_set_and_verified_without_opening_video_stream(self):
+    def test_auto_exposure_is_set_without_manual_shutter(self):
         controls = {}
         def ioctl(fd, request, data, *args):
             self.assertEqual(fd, 7)
@@ -25,12 +25,12 @@ class QrExposureTests(unittest.TestCase):
         with patch.dict(sys.modules, {'fcntl': fake}), \
              patch('qr_capture.os.open', return_value=7) as opened, \
              patch('qr_capture.os.close') as closed:
-            result = qr_capture.configure_qr_exposure(1)
-        self.assertEqual(result['exposure_us'], 4000)
-        self.assertEqual(controls[qr_capture.EXPOSURE_ABSOLUTE], 40)
-        self.assertEqual(controls[qr_capture.EXPOSURE_AUTO], 1)
+            result = qr_capture.configure_qr_exposure('/dev/v4l/by-path/qr-video-index0')
+        self.assertIsNone(result['exposure_us']); self.assertTrue(result['auto_exposure'])
+        self.assertNotIn(qr_capture.EXPOSURE_ABSOLUTE, controls)
+        self.assertEqual(controls[qr_capture.EXPOSURE_AUTO], 3)
         self.assertEqual(controls[qr_capture.EXPOSURE_AUTO_PRIORITY], 0)
-        self.assertEqual(opened.call_args[0][0], '/dev/video1')
+        self.assertEqual(opened.call_args[0][0], '/dev/v4l/by-path/qr-video-index0')
         closed.assert_called_once_with(7)
 
     def test_failed_readback_is_not_reported_as_success(self):
@@ -42,7 +42,7 @@ class QrExposureTests(unittest.TestCase):
              patch('qr_capture.os.open', return_value=7), \
              patch('qr_capture.os.close') as closed:
             with self.assertRaisesRegex(ValueError, 'QR EXPOSURE'):
-                qr_capture.configure_qr_exposure('/dev/video1')
+                qr_capture.configure_qr_exposure('/dev/v4l/by-path/qr-video-index0')
         closed.assert_called_once_with(7)
 
     def test_other_camera_is_not_changed(self):

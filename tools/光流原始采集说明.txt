@@ -1,0 +1,22 @@
+光流原始数据读取模式
+
+开关：firmware/app/robot_config.h 中 FLOW_RAW_CAPTURE_MODE=1。
+当前源码仍为0；可直接烧录 firmware/build/FlowRawCapture.hex。
+该模式优先于路线和标定模式，初始化后停在采集循环，不执行自动发车/机械臂流程。
+UART5光流输入保持115200；主控到Jetson的USART1输出为921600。
+接收中断只写环形缓存，前台发送；记录所有接收字节，包括质量0、校验错误和UART错误字节。
+缓存溢出通过字节序号缺口暴露；UART硬件丢失无法恢复，只保留ORE等状态供判断。
+时间戳是MCU毫秒，不能用于逐字节微秒测速；报文integration_timespan才是模块积分时间。
+
+Jetson部署后手动采集：
+1. 停止所有占用/dev/ttyUSB0的视觉/标定/旧采集服务。
+2. python3 record_flow_raw.py --port /dev/ttyUSB0 --output /home/rylantu/flow-raw-records
+3. Ctrl+C停止。程序只读串口，不发送命令；每秒刷新文件并显示接收/丢字节统计。
+电脑直连可执行 python tools/record_flow_raw.py --port COM实际端口 --output output/flow-raw-records。
+依赖pyserial。当前Jetson关机，尚未部署、未验证实际高速串口。
+
+文件：transport.bin完整转发通道；sensor.bin收到的传感器字节；bytes.csv序号、毫秒时间、UART状态、字节与累计缺口；frames.csv原报文十六进制、校验/帧尾、raw_x/raw_y、dt_us、保留字段、quality、version。
+raw_x/raw_y为带符号整数，除10000为弧度；不自动套用高度或坐标修正，避免掩盖原始问题。
+当前为独立静态/人工移动采集模式，不是边跑正式路线边采集模式。
+恢复运行：烧录SmartTransport.hex，记录端退出后恢复视觉服务（9600）。
+重新构建：powershell -File tools/build_flow_raw_capture.ps1。
