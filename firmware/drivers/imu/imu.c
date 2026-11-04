@@ -4,6 +4,7 @@
 #include "timer.h"
 #include "PWM.h"
 #include "robot_config.h"
+#include "motion_raw_log.h"
 
 #define ACC_UPDATE		0x01
 #define GYRO_UPDATE		0x02
@@ -105,6 +106,7 @@ void USART2_IRQHandler(void)
     if (USART_GetITStatus(USART2, USART_IT_RXNE) != RESET)
     {
         ucTemp = USART_ReceiveData(USART2);
+        motion_raw_imu_byte(ucTemp);
         WitSerialDataIn(ucTemp);
         USART_ClearITPendingBit(USART2, USART_IT_RXNE);
     }

@@ -36,6 +36,16 @@ static void Emm_V5_Synchronous_motion(unsigned addr)
 #include "../drivers/hmi_uart/optical_flow.h"
 void optical_flow_snapshot(FlowSample *s) {memset(s,0,sizeof(*s));}
 static uint32_t pwm_sample_millis(void) {return waited_ms;}
+static void imu_yaw_sample(float *yaw,uint32_t *seq,uint32_t *stamp);
+#ifndef CHASSIS_TEST_CUSTOM_IMU
+static void imu_yaw_sample(float *yaw,uint32_t *seq,uint32_t *stamp)
+{ *yaw=0;*seq=1;*stamp=pwm_sample_millis(); }
+#endif
+#include "../drivers/motor/can_position_trace.h"
+uint32_t chassis_position_timed_snapshot(uint8_t addr,int32_t *position,uint32_t *stamp)
+{ *stamp=pwm_sample_millis();return chassis_position_snapshot(addr,position); }
+void chassis_position_tx_snapshot(uint8_t addr,CanPositionTrace *out)
+{ memset(out,0,sizeof(*out));out->target=target[addr-1];out->rpm=commanded_speed[addr-1];out->batch=syncs;out->sent_ms=pwm_sample_millis(); }
 #include "../drivers/board/chassis_position_stream.h"
 
 int main(void)
@@ -103,8 +113,11 @@ int main(void)
     assert(stream_finish_feedback_mask==15 && !(stream_finish_ready_mask&1));
     assert(fabs(stream_finish_error[0])>99);
     assert(chassis_stream_begin());
+    for(i=0;i<4;i++) stream_last[i]=(int32_t)round(stream_origin[i])+7;
+    assert(chassis_stream_finish()); /* 驱动器默认窗口内的静止误差可验收。 */
+    assert(chassis_stream_begin());
     for(i=0;i<4;i++) stream_last[i]=(int32_t)round(stream_origin[i])+11;
-    assert(chassis_stream_finish()); /* ~1 mm residual must not freeze the route. */
+    assert(!chassis_stream_finish()); /* 未跟随的1mm残差不能继续按旧32脉冲窗口放行。 */
     puts("position stream: signed origins, lookahead, integrated distance/PID, fresh feedback and bounded fallback passed");
     return 0;
 }

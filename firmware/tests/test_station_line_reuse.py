@@ -12,6 +12,7 @@ harness = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <math.h>
+#define STATION_HELD_ALIGNMENT_ENABLED 0
 #define SERIAL_MSG_POSITION 0
 #define VISION_TIMEOUT_MS 8000
 #define STATION_PAIR_SEARCH_MAX 3

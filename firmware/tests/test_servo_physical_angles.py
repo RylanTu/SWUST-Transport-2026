@@ -17,12 +17,15 @@ harness=r"""
 #define ARM_SERVO_RATE_DEG_S 400.0f
 typedef struct {float target_angle,time,current_angle,start_angle,t;int moving_flag;} Servo_t;
 static Servo_t yuantai;
+static int dynamic_yaw_active;
 """
 suite=r"""
 int main(void) {
  float cases[]={0,25.8f,30,54.9f,134,182,229,360};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+  dynamic_yaw_active=1;
   set_yuantai_Angle(cases[i],100);
+  assert(!dynamic_yaw_active);
   assert(yuantai.target_angle==cases[i] && fabsf(yuantai.time-servo_profile_duration(fabsf(cases[i]),400,100))<.01f);
  }
  return 0;

@@ -18,6 +18,7 @@
 #include "pid_angle_error.h"
 #include "heading_pd.h"
 #include "route_curve_profile.h"
+#include "translation_profile.h"
 #include "route_path_profile.h"
 #include "route_feed_profile.h"
 #include "route_facing_profile.h"
@@ -26,6 +27,11 @@
 #include "motion_status.h"
 #include "Serial.h"
 #include "robot_config.h"
+#include "motion_raw_log.h"
+#if MOTION_RAW_LOG_ACTIVE
+static void motion_raw_stream(unsigned phase);
+#define MOTION_RAW_STREAM(phase) motion_raw_stream(phase)
+#endif
 
 #if NAV_TRANSLATION_CONTROL_MODE == 1
 #include "chassis_position_stream.h"
@@ -43,7 +49,7 @@ volatile uint32_t delay_time = 0;
 volatile uint32_t real_time = 0;
 volatile uint8_t dianji_move_flag = 0;
 volatile uint8_t PID_control_flag = 0;
-/* 只有高速道路平移使用较长的软件加速段。 */
+/* 所有普通定距平移共用缓启停，包括短段、低速到站与标定微调。 */
 static volatile uint16_t route_ramp_ms = 0;
 static volatile uint16_t route_brake_ms = 0;
 static volatile uint32_t motion_tick_ms = 50;
@@ -73,6 +79,9 @@ static volatile float route_path_fixed_start_mm=0,route_path_fixed_heading=0;
 static volatile float route_yaw_ff_peak,route_yaw_error_peak;
 void PID_test_log(const char *format,...);
 static void motion_transport_report(void);
+#if NAV_WHEEL_TRACE_ENABLED && NAV_TRANSLATION_CONTROL_MODE == 1
+static void wheel_motion_trace_dump(unsigned reason);
+#endif
 static volatile uint8_t center_cross_heading=0;
 void PID_set_center_cross_heading(uint8_t enabled) { center_cross_heading=enabled ? 1:0; }
 static RoutePathProfile route_path;
@@ -101,8 +110,6 @@ static void navigation_route_step(float from,float to,float *forward,float *late
     if(to<=from) return;
     if(route_path_face_heading) {
         float f,l;
-        route_path_position_adjusted(&route_path,from,NAV_CURVE_TRACK_OFFSET_MM,&x0,&y0);
-        route_path_position_adjusted(&route_path,to,NAV_CURVE_TRACK_OFFSET_MM,&x1,&y1);
         /* Isolated smooth test: forward distance and yaw share arc length;
          * do not chase heading lag by commanding sideways motion. */
 f=route_path_drive_direction*(to-from); l=0;
@@ -119,7 +126,8 @@ f=route_path_drive_direction*(to-from); l=0;
 static void navigation_preview(float *forward,float *lateral)
 {
     float a=fminf(real_time+motion_tick_ms,delay_time);
-    float b=fminf(real_time+NAV_POSITION_LOOKAHEAD_MS,delay_time);
+    float b=wheel_preview_end(real_time,delay_time,motion_tick_ms,NAV_POSITION_LOOKAHEAD_MS,
+        route_path_active ? NAV_ROUTE_BRAKE_MS:(route_curve_active ? curve_ramp_ms:route_brake_ms));
     *forward=*lateral=0;
     if(b<=a) return;
     if(route_path_active) {
@@ -143,6 +151,71 @@ static void navigation_preview(float *forward,float *lateral)
         *lateral=vx*ms/200*2.5f/NAV_LATERAL_DISTANCE_SCALE;
     }
 }
+/* 任意时间区间的计划轮增量。使用与当前周期相同的位移比例、航向前馈、
+ * 转向提前量及平滑宽度；未知的未来航向PID不外推。 */
+static void navigation_planned_wheel_step(float a,float b,double wheel[4])
+{
+    float f=0,l=0,r=0;
+    if(route_path_active) {
+        navigation_route_step(route_feed_distance(&route_feed,a),route_feed_distance(&route_feed,b),&f,&l);
+#if NAV_OUTER_PATH_HEADING_ENABLED
+        if(route_path_face_heading && (!route_path_fixed_start_mm ||
+            route_feed_distance(&route_feed,a)>=route_path_fixed_start_mm)) {
+            r=route_facing_yaw_feedforward(&route_path,
+                route_feed_distance(&route_feed,a)+NAV_CURVE_TURN_LEAD_MM,
+                route_feed_distance(&route_feed,b)+NAV_CURVE_TURN_LEAD_MM,
+                NAV_CURVE_HEADING_BLEND_MM,b-a,NAV_CURVE_YAW_FF_RPM_PER_DEG_S);
+            r=fmaxf(-NAV_TURN_MAX_OUTPUT,fminf(NAV_TURN_MAX_OUTPUT,r));
+        }
+#endif
+    } else if(route_curve_active) {
+        float x0,y0,x1,y1;
+        float scale=curve_total_mm/(curve_total_ms-curve_ramp_ms);
+        route_curve_position(scale*route_curve_progress_ms(a,curve_total_ms,curve_ramp_ms),
+            curve_first_mm,curve_second_mm,curve_radius_mm,curve_first_x,curve_first_y,curve_second_x,curve_second_y,&x0,&y0);
+        route_curve_position(scale*route_curve_progress_ms(b,curve_total_ms,curve_ramp_ms),
+            curve_first_mm,curve_second_mm,curve_radius_mm,curve_first_x,curve_first_y,curve_second_x,curve_second_y,&x1,&y1);
+        f=x1-x0;l=y1-y0;
+    } else {
+        float ms=b-a;
+        if(route_ramp_ms) ms=route_stop_progress_ms(b,delay_time,route_ramp_ms,route_brake_ms)-
+                             route_stop_progress_ms(a,delay_time,route_ramp_ms,route_brake_ms);
+        f=vy*ms/200*2.5f/NAV_FORWARD_DISTANCE_SCALE;
+        l=vx*ms/200*2.5f/NAV_LATERAL_DISTANCE_SCALE;
+    }
+    {
+        double pf=f*NAV_POSITION_FORWARD_PULSES_PER_MM;
+        double pl=l*NAV_POSITION_LATERAL_PULSES_PER_MM;
+        double pr=(double)r*NAV_POSITION_PULSES_PER_REV*(b-a)/60000.0;
+        wheel[0]=pf+pl-pr;wheel[1]=pf-pl+pr;
+        wheel[2]=pf-pl-pr;wheel[3]=pf+pl+pr;
+    }
+}
+/* 只为非单调轮轨迹裁剪预览，四轮共用首次换向前的截止时刻。
+ * 最多25个5ms小段，次数固定有界；无总线查询、打印或等待。 */
+static void navigation_wheel_preview(void)
+{
+    float a=fminf(real_time+motion_tick_ms,delay_time);
+    float end=wheel_preview_end(real_time,delay_time,motion_tick_ms,NAV_POSITION_LOOKAHEAD_MS,
+        route_path_active ? NAV_ROUTE_BRAKE_MS:(route_curve_active ? curve_ramp_ms:route_brake_ms)),t;
+    double step[4];
+    navigation_planned_wheel_step((float)real_time,a,step);
+    wheel_preview_begin(&stream_wheel_preview,step,a-real_time);
+    if(!route_path_active && !route_curve_active) {
+        /* 普通直线加减速不改变轮方向，直接保留完整预览，省去重复采样。 */
+        navigation_planned_wheel_step(a,end,step);
+        wheel_preview_append(&stream_wheel_preview,step,end-real_time);
+        stream_wheel_preview_valid=1;
+        return;
+    }
+    for(t=a;t<end;t+=5.0f) {
+        float b=fminf(t+5.0f,end);
+        navigation_planned_wheel_step(t,b,step);
+        wheel_preview_append(&stream_wheel_preview,step,b-real_time);
+    }
+    stream_wheel_preview_valid=1;
+}
+
 #endif
 /* 平移只使用一种指令类型；纯原地转向保留原速度PID。 */
 static volatile unsigned motion_error;
@@ -178,20 +251,7 @@ static void navigation_wheel_output(float lateral,float forward,float yaw)
         float pf,pl;
         navigation_preview(&pf,&pl);
         stream_preview_rotation=0;
-#if NAV_OUTER_PATH_HEADING_ENABLED
-        if(route_path_active && route_path_face_heading) {
-            float a=fminf(real_time+motion_tick_ms,delay_time);
-            float b=fminf(real_time+NAV_POSITION_LOOKAHEAD_MS,delay_time);
-            if(route_path_fixed_start_mm>0) {
-                float fixed_time=route_path_fixed_start_mm;
-                if(route_feed_distance(&route_feed,a)<fixed_time) b=a;
-            }
-            if(b>a) stream_preview_rotation=route_facing_yaw_feedforward(&route_path,
-                route_feed_distance(&route_feed,a),route_feed_distance(&route_feed,b),
-                0,b-a,NAV_CURVE_YAW_FF_RPM_PER_DEG_S)*
-                NAV_POSITION_PULSES_PER_REV*(b-a)/60000.0f;
-        }
-#endif
+        navigation_wheel_preview();
         chassis_stream_output(lateral,forward,yaw,real_time,delay_time,pf,pl,targetValue);
         return;
     }
@@ -308,12 +368,14 @@ static unsigned translation_imu_recover,rotation_imu_recover;
 static uint32_t heading_pid_sequence;
 unsigned PID_motion_error(void) { return motion_error; }
 
-/* Fixed-heading translation needs a small integral term to cancel the steady
- * yaw moment caused by unequal mecanum-wheel load.  Tangent-facing curves use
- * only the existing PD response so the integral cannot lag behind the path. */
+/* 普通纯横移使用独立P配置（当前恢复为3）；曲线、斜移和前后运动保持原增益。
+ * vx为车身横向，vy为车身前后方向，不是场地X/Y。横移仍共用原D滤波，I保持配置值。
+ * 收尾沿用本段方向；圆角不根据瞬时速度切换增益，以免弯内出现输出跳变。 */
 static float translation_heading_output(float error,uint32_t elapsed_ms)
 {
     float kp=center_cross_heading ? NAV_CENTER_HEADING_KP:heading_pid.kp;
+    if(!route_path_active && !route_curve_active && vx!=0.0f && vy==0.0f)
+        kp=NAV_LATERAL_HEADING_KP;
     float ki=center_cross_heading ? NAV_CENTER_HEADING_KI:NAV_HEADING_KI;
     float integral_limit=center_cross_heading ? NAV_CENTER_HEADING_I_MAX_OUTPUT:
                                                 NAV_HEADING_I_MAX_OUTPUT;
@@ -388,15 +450,21 @@ static int navigation_finish_heading(void)
             chassis_stream_output(0,0,0,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0,targetValue);
         return 1;
     }
-    /* 保持最终平移坐标，只叠加实测航向修正；TIM4停后在前台执行，仍有等待上限。 */
+    /* 保持最终平移坐标，只叠加实测航向修正；TIM4停后在前台执行。
+     * 收尾状态下chassis_stream_output使用两次回调的真实耗时积分，
+     * 下列规划周期参数仅保留统一接口，不能被解释为实际前台调用间隔。 */
     chassis_stream_output(0,0,heading_pid.output,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0,targetValue);
     return 0;
 }
 #endif
 
+uint32_t can_motion_failure_count(void);
+
 uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_choose)
 {
     PID *pid;
+    int position_finished=0;
+    uint32_t send_failures=can_motion_failure_count();
     unsigned imu_before=translation_imu_stale_ticks,turn_before=rotation_imu_stale_ticks;
     unsigned feedback_before=stream_feedback_stale;
 	/* 修改PID中断共享状态前先停止中断。 */
@@ -510,6 +578,11 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
         work();
     }
 	while(flag == 0){
+        motion_raw_poll();
+#if FLOW_RAW_CAPTURE_MODE
+        /* 主循环等待运动完成时持续转发原始数据，禁止放进控制中断。 */
+        optical_flow_raw_poll();
+#endif
         if(pid_arrival_work && delay_time>=real_time &&
            delay_time-real_time<=pid_arrival_lead_ms) {
             void (*work)(void)=pid_arrival_work;
@@ -524,9 +597,16 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
         PID_test_log("~TURNEND:M%d:T%.3f:E%.3f:I%.3f:U%.3f\n",
                      pid_choose,target,pid->error,pid->integral,pid->output);
 #if NAV_TRANSLATION_CONTROL_MODE == 1
-    if(!(NAV_CURVE_VELOCITY_TEST && NAV_CURVE_DEBUG_MODE &&
+    /* 只对实际启动的位置流收尾；速度测试和原地转向沿用各自停止方式。 */
+    if(stream_active) position_finished=chassis_stream_finish();
+    /* 用户要求：发送失败只在前台记录，不改变运动结果、不额外停车。 */
+    if(can_motion_failure_count()!=send_failures)
+        PID_test_log("~WARN:CAN TX FAILURES:%lu\n",
+            (unsigned long)(can_motion_failure_count()-send_failures));
+    if((v_x!=0 || v_y!=0) &&
+       !(NAV_CURVE_VELOCITY_TEST && NAV_CURVE_DEBUG_MODE &&
          route_path_active && route_path_face_heading) &&
-       !chassis_stream_finish() && motion_error==MOTION_OK) {
+       !position_finished && motion_error==MOTION_OK) {
         motion_error=MOTION_POSITION_TIMEOUT;
 #if NAV_POSITION_TIMEOUT_CONTINUE_ENABLED
         if(stream_finish_feedback_mask==0x0f && stream_finish_heading_ready) {
@@ -538,7 +618,9 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
 #endif
     }
     if(v_x!=0 || v_y!=0) {
-        car_move(0,0,0);
+        /* 成功后保留FD最终位置。异常或速度测试仍发送停止命令，
+           不能把“超时后继续”的兼容开关误当成位置验收成功。 */
+        if(!position_finished || motion_error!=MOTION_OK) car_move(0,0,0);
         optical_flow_diagnostics();
         if(NAV_OPTICAL_FLOW_MODE==2 && stream_flow_degraded)
             Serial_SendString("~WARN:FLOW DEGRADED\n");
@@ -555,7 +637,11 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
             translation_imu_stale_ticks-imu_before,rotation_imu_stale_ticks-turn_before);
     if(stream_feedback_stale!=feedback_before)
         PID_test_log("~WARN:WHEEL FB STALE:COUNT%u\n",stream_feedback_stale-feedback_before);
+    motion_raw_control(targetValue,fAngle[2],pid->output,real_time,delay_time,2,motion_error,stream_active);
     motion_transport_report();
+#if NAV_WHEEL_TRACE_ENABLED && NAV_TRANSLATION_CONTROL_MODE == 1
+    if(v_x!=0 || v_y!=0) wheel_motion_trace_dump(motion_error);
+#endif
     return motion_error==MOTION_OK;
 }
 
@@ -700,11 +786,31 @@ static void motion_control_tick(void)
 	}
 }
 
+#if MOTION_RAW_LOG_ACTIVE
+/* 两类原样内存快照：名义double位置+请求int32目标；收尾掩码与时间。
+ * 编码器原始CPOS和实际发送速度/目标另见CAN原帧，不能混同为同一时刻。 */
+static void motion_raw_stream(unsigned phase)
+{
+    uint8_t plan[48];uint32_t finish[8];
+    memcpy(plan,stream_nominal_position,32);memcpy(plan+32,stream_last,16);
+    motion_raw_push(6,plan,sizeof(plan));
+    if(phase==1) {
+        finish[0]=stream_finish_feedback_mask;finish[1]=stream_finish_ready_mask;
+        finish[2]=stream_finish_quiet_mask;finish[3]=stream_finish_heading_ready;
+        finish[4]=stream_finish_wait_ms;finish[5]=stream_finish_stable_ms;
+        finish[6]=stream_finish_grace;finish[7]=stream_finish_flow_ready;
+        motion_raw_push(7,finish,sizeof(finish));
+        motion_raw_control(targetValue,fAngle[2],heading_pid.output,real_time,delay_time,1,motion_error,stream_active);
+    }
+}
+#endif
+
 void TIM4_IRQHandler(void)
 {
     uint32_t start=DWT->CYCCNT;
     uint32_t used;
     motion_control_tick();
+    motion_raw_control(targetValue,feedbackValue,motion_pid->output,real_time,delay_time,0,motion_error,stream_active);
     used=DWT->CYCCNT-start;
     if(used>motion_irq_max_cycles) motion_irq_max_cycles=used;
     if(used>=(SystemCoreClock/1000U)*motion_tick_ms) ++motion_irq_overruns;
@@ -837,23 +943,22 @@ void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
 {
     double calibrated_x=x*NAV_FORWARD_DISTANCE_SCALE, calibrated_y=y*NAV_LATERAL_DISTANCE_SCALE;
     double distance=sqrt(calibrated_x*calibrated_x+calibrated_y*calibrated_y);
-    if (distance<0.01f || speed<=0.0f) return;
+    TranslationProfile profile;
+    if (!isfinite(distance) || !isfinite(speed) || distance<0.01f || speed<=0.0f) return;
+    if (!translation_profile_build(&profile,distance*80.0/speed,
+            NAV_ROUTE_RAMP_MS,NAV_ROUTE_BRAKE_MS,NAV_HEADING_CONTROL_PERIOD_MS)) return;
     /* 保留单轴标定倍率，同时协调两轴修正。 */
     change_A(0);
-    {
-        uint32_t base_ms = (uint32_t)(distance * 80.0 / speed);
-        uint32_t total_ms = base_ms;
-        /* 增加平均缓启动与缓停时间，保持总行程。 */
-        if (speed >= 70.0f && base_ms >= 200) {
-            route_ramp_ms = base_ms / 2 < NAV_ROUTE_RAMP_MS ? base_ms / 2 : NAV_ROUTE_RAMP_MS;
-            route_brake_ms = base_ms / 2 < NAV_ROUTE_BRAKE_MS ? base_ms / 2 : NAV_ROUTE_BRAKE_MS;
-            total_ms += (route_ramp_ms+route_brake_ms)/2;
-        } else route_ramp_ms = 0;
-        if(work) pid_overlap_work=work;
-        PID_move(calibrated_y * speed / distance,
-                 calibrated_x * speed / distance, 0, total_ms, angel, 1);
-        route_ramp_ms = 0;
-    }
+    route_ramp_ms=profile.ramp_ms;
+    route_brake_ms=profile.brake_ms;
+    /* 缩短行程时同时降低峰值速度，两个轴使用同一时序，保持运动方向。
+     * 当前周期和位置预览都对同一缓启停积分，避免目标与限速不一致。 */
+    if(work) pid_overlap_work=work;
+    PID_move(calibrated_y*speed/distance*profile.speed_scale,
+             calibrated_x*speed/distance*profile.speed_scale,
+             0,profile.total_ms,angel,1);
+    route_ramp_ms=0;
+    route_brake_ms=0;
 }
 
 
@@ -983,6 +1088,36 @@ void PID_test_log(const char *format,...)
     va_start(args,format);vsnprintf(line,sizeof(line),format,args);va_end(args);
     Serial_SendString(line);
 }
+
+#if NAV_WHEEL_TRACE_ENABLED && NAV_TRANSLATION_CONTROL_MODE == 1
+/* 前台输出；BEGIN/END携带实际配置和退出原因。CPOS为65536/转原始整数，
+ * PLAN/REQ/SENT单位为驱动脉冲。SENT只代表CAN完整发送并触发，不代表轮子到位。 */
+static void wheel_motion_trace_dump(unsigned reason)
+{
+    unsigned n,i,start=wheel_trace_count>WHEEL_TRACE_CAPACITY?wheel_trace_count-WHEEL_TRACE_CAPACITY:0;
+    PID_test_log("~WCFG:BEGIN%lu:END%lu:REASON%u:COUNT%u:LOST%u:PPREV%.0f:F%.8f:L%.8f:DT%u:LOOK%d:FLOW%d:H%.1f:AX%.0f,%.0f,%.0f,%.0f\n",
+        (unsigned long)wheel_trace_begin_ms,(unsigned long)pwm_sample_millis(),reason,wheel_trace_count,start,
+        (double)NAV_POSITION_PULSES_PER_REV,(double)CAR_Y_PULSES_PER_MM,(double)CAR_X_PULSES_PER_MM,
+        NAV_HEADING_CONTROL_PERIOD_MS,NAV_POSITION_LOOKAHEAD_MS,NAV_OPTICAL_FLOW_MODE,(double)FLOW_HEIGHT_MM,
+        (double)FLOW_AXIS_XX,(double)FLOW_AXIS_XY,(double)FLOW_AXIS_YX,(double)FLOW_AXIS_YY);
+    PID_test_log("~WCFG:ROUTE%d:CURVE%d:RAMP%d:BRAKE%d:COMP%d:TOL%.1f:FINISH_RPM%.1f:RXMAX%u:DRIVE%d:FF%.7f:LEAD%.1f\n",
+        NAV_ROUTE_SPEED,NAV_CURVE_SPEED,NAV_ROUTE_RAMP_MS,NAV_ROUTE_BRAKE_MS,NAV_CURVE_DISTANCE_COMP_ENABLED,
+        (double)NAV_POSITION_TOLERANCE_PULSES,(double)NAV_POSITION_FINISH_MAX_RPM,
+        NAV_POSITION_FINISH_FEEDBACK_MAX_AGE_MS,route_path_drive_direction,
+        (double)NAV_CURVE_YAW_FF_RPM_PER_DEG_S,(double)NAV_CURVE_TURN_LEAD_MM);
+    for(n=start;n<wheel_trace_count;n++) {
+        const WheelMotionTrace *r=&wheel_trace[n%WHEEL_TRACE_CAPACITY];
+        for(i=0;i<4;i++) PID_test_log("~WHEEL:MS%lu:PH%u:W%u:CPOS%ld:RX%lu:SEQ%lu:PLAN%.3f:REQ%ld:RPM%u:SENT%ld:TX%lu:BATCH%lu:SRPM%u:Y%.3f:HOR%.1f:G%u:F%u\n",
+            (unsigned long)r->ms,r->phase,stream_address[i],(long)r->cpos[i],
+            (unsigned long)r->received[i],(unsigned long)r->sequence[i],(double)r->nominal[i],
+            (long)r->requested[i],r->rpm[i],(long)r->sent[i].target,(unsigned long)r->sent[i].sent_ms,
+            (unsigned long)r->sent[i].batch,r->sent[i].rpm,(double)r->yaw,(double)r->horizon[i],
+            !!(r->guard&(1U<<i)),!!(r->fresh&(1U<<i)));
+    }
+    PID_test_log("~WEND:REASON%u:READY%X:QUIET%X:WAIT%u\n",reason,stream_finish_ready_mask,
+        stream_finish_quiet_mask,stream_finish_wait_ms);
+}
+#endif
 void PID_stop_trace_dump(void)
 {
     uint32_t failures,dropped,expired,skipped,peak,age;

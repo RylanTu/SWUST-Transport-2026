@@ -46,6 +46,8 @@ Group=root
 WorkingDirectory=${SCRIPT_DIR}
 Environment=PYTHONUNBUFFERED=1
 Environment=HOME=${SERVICE_HOME}
+# 可选部署配置：动态抓取与主控配套设置SWUST_VISION_BAUD=115200。
+EnvironmentFile=-${SCRIPT_DIR}/vision-runtime.env
 ExecStart=${PYTHON_BIN} -u ${VISION_SCRIPT}
 Restart=always
 RestartSec=2

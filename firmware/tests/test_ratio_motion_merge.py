@@ -1,3 +1,4 @@
+from build_profile import profile_flags
 """Production connector integration, velocity joins and preview regression."""
 from pathlib import Path
 import subprocess,tempfile
@@ -46,7 +47,7 @@ int main(void){
  float f,l,total_f=0,total_l=0,split;
  assert(BASIC_MOTION_ONLY==EXPECTED_MOTION_ONLY && !NAV_RATIO_TEST_MODE);
  assert(!FLOW_TEST_MODE && !NAV_DISTANCE_TEST_MODE);
- near(NAV_HEADING_KI,0);near(NAV_CENTER_HEADING_KI,NAV_HEADING_KI);near(NAV_TURN_FINAL_KI,0);
+ near(NAV_HEADING_KI,0);near(NAV_CENTER_HEADING_KI,NAV_HEADING_KI);near(NAV_TURN_FINAL_KI,0.03f); /* 仅原地转向末段有微量积分；直行仍为0。 */
  near(ARM_SERVO_RATE_DEG_S,400);
  near(NAV_PARK_STRAIGHT_DISTANCE_MM,0);
  near(NAV_CENTER_TURN_APPROACH_SHORTEN_MM,0);
@@ -100,7 +101,7 @@ with tempfile.TemporaryDirectory() as temp:
  p=Path(temp);c=p/'merge.c';exe=p/'merge.exe'
  c.write_text(harness+functions+park+suite,encoding='utf8')
  for mode in (0,1):
-  subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function',
+  subprocess.run(['gcc']+profile_flags(temp)+['-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function',
    f'-DBASIC_MOTION_ONLY={mode}',f'-DEXPECTED_MOTION_ONLY={mode}',
    '-I'+str(ROOT/'firmware/app'),'-I'+str(ROOT/'firmware/drivers/board'),str(c),
    str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)

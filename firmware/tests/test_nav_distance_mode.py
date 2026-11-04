@@ -1,3 +1,4 @@
+from build_profile import profile_flags
 """Exercise the standalone distance-test workflow without real hardware."""
 from source_for_tests import prepare_test_headers
 prepare_test_headers()
@@ -140,5 +141,5 @@ int main(void) {
 for mode,auto,debug in ((0,0,0),(1,0,0),(2,0,0),(1,1,0),(2,1,0),(1,0,1)):
  with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as d:
      code=Path(d)/'test.c';exe=Path(d)/'test.exe';code.write_text(prefix+suite)
-     subprocess.run(['gcc','-DBASIC_MOTION_ONLY=0','-DFLOW_TEST_MODE='+str(mode),'-DFLOW_AXIS_AUTO_TEST='+str(auto),'-DNAV_CURVE_DEBUG_MODE='+str(debug),'-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/motor'),'-I',str(ROOT/'firmware/drivers/board'),str(code),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
+     subprocess.run(['gcc']+profile_flags(d)+['-DBASIC_MOTION_ONLY=0','-DFLOW_TEST_MODE='+str(mode),'-DFLOW_AXIS_AUTO_TEST='+str(auto),'-DNAV_CURVE_DEBUG_MODE='+str(debug),'-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-I',str(ROOT/'firmware/app'),'-I',str(ROOT/'firmware/drivers/motor'),'-I',str(ROOT/'firmware/drivers/board'),str(code),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
      subprocess.run([str(exe)],check=True)

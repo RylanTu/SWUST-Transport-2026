@@ -37,6 +37,19 @@ static const FlowConfig flow_config={FLOW_HEIGHT_MM,FLOW_AXIS_XX,FLOW_AXIS_XY,
     FLOW_YAW_SIGN,FLOW_MIN_QUALITY};
 void uart5_init(u32 bound)
 {
+#if !NAV_OPTICAL_FLOW_MODE && !FLOW_RAW_CAPTURE_MODE
+    /* 暂停光流时关闭外设与中断，不能只停止解析却继续逐字节抢占控制周期。
+     * UART5仅接光流，不影响USART6屏幕、USART2陀螺仪或USART1视觉。 */
+    (void)bound;
+    NVIC_DisableIRQ(UART5_IRQn);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_UART5,ENABLE);
+    RCC_APB1PeriphResetCmd(RCC_APB1Periph_UART5,ENABLE);
+    RCC_APB1PeriphResetCmd(RCC_APB1Periph_UART5,DISABLE);
+    NVIC_ClearPendingIRQ(UART5_IRQn);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_UART5,DISABLE);
+    memset(&flow_decoder,0,sizeof(flow_decoder));
+    memset((void *)&flow_published,0,sizeof(flow_published));
+#else
     GPIO_InitTypeDef gpio; USART_InitTypeDef uart; NVIC_InitTypeDef irq;
     memset(&flow_decoder,0,sizeof(flow_decoder));
     memset((void *)&flow_published,0,sizeof(flow_published));
@@ -54,9 +67,11 @@ void uart5_init(u32 bound)
     irq.NVIC_IRQChannel=UART5_IRQn; irq.NVIC_IRQChannelPreemptionPriority=0;
     irq.NVIC_IRQChannelSubPriority=1; irq.NVIC_IRQChannelCmd=ENABLE;
     NVIC_Init(&irq); USART_ITConfig(UART5,USART_IT_RXNE,ENABLE); USART_Cmd(UART5,ENABLE);
+#endif
 }
 void UART5_IRQHandler(void)
 {
+#if NAV_OPTICAL_FLOW_MODE || FLOW_RAW_CAPTURE_MODE
     uint32_t status=UART5->SR;
     if(status&(USART_SR_RXNE|USART_SR_ORE|USART_SR_FE|USART_SR_NE)) {
         uint8_t byte=(uint8_t)UART5->DR;
@@ -79,6 +94,7 @@ void UART5_IRQHandler(void)
             __disable_irq(); flow_published=flow_decoder.sample; __set_PRIMASK(mask);
         }
     }
+#endif
 }
 void optical_flow_snapshot(FlowSample *sample)
 {

@@ -11,8 +11,8 @@ assert 'navigation_position_move' not in pid
 assert 'NAV_STRAIGHT_CONTROL_MODE' not in main
 assert 'nav_start_pending' not in main
 assert 'recover_first_task' not in main
-assert 'route_brake_ms = base_ms / 2' in pid
-assert 'route_ramp_ms = 0;' in pid
+assert 'translation_profile_build(&profile' in pid
+assert 'route_brake_ms=0;' in pid
 assert 'navigation_wheel_output(y_command,x_command,' in pid
 assert 'change_A(230)' in pid
 start=pid.index('void PID_car_move_distance_with_work(')
@@ -23,6 +23,7 @@ harness=r'''
 #include <math.h>
 #include <stdio.h>
 #include "robot_config.h"
+#include "translation_profile.h"
 static uint32_t route_ramp_ms=0,route_brake_ms=0;
 static void (*pid_overlap_work)(void);
 static unsigned calls,expected_ms;
@@ -51,9 +52,9 @@ static void ramp_tick(void) {
 tail=r'''
 int main(void) {
     expected_ms=(unsigned)(800*NAV_FORWARD_DISTANCE_SCALE*80/200);
-    expected_ms+=(300+expected_ms/2)/2;PID_car_move_distance_with_work(800,0,0,200,0);
+    expected_ms+=(300+NAV_ROUTE_BRAKE_MS)/2;PID_car_move_distance_with_work(800,0,0,200,0);
     expected_ms=(unsigned)(800*NAV_LATERAL_DISTANCE_SCALE*80/200);
-    expected_ms+=(300+(expected_ms/2<NAV_ROUTE_BRAKE_MS?expected_ms/2:NAV_ROUTE_BRAKE_MS))/2;PID_car_move_distance_with_work(0,800,0,200,0);
+    expected_ms+=(300+NAV_ROUTE_BRAKE_MS)/2;PID_car_move_distance_with_work(0,800,0,200,0);
     assert(calls==2 && !route_ramp_ms);
     /* Live ISR ramp code: reverse and diagonal commands, short final ticks. */
     for(motion_tick_ms=25;motion_tick_ms<=50;motion_tick_ms+=25)

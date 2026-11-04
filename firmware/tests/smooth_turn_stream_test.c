@@ -36,6 +36,13 @@ static void Emm_V5_Synchronous_motion(unsigned addr)
 #include "../drivers/hmi_uart/optical_flow.h"
 static uint32_t pwm_sample_millis(void) {return waited_ms;}
 void optical_flow_snapshot(FlowSample *s) {memset(s,0,sizeof(*s));}
+static void imu_yaw_sample(float *yaw,uint32_t *seq,uint32_t *stamp)
+{ *yaw=0;*seq=1;*stamp=pwm_sample_millis(); }
+#include "../drivers/motor/can_position_trace.h"
+uint32_t chassis_position_timed_snapshot(uint8_t addr,int32_t *position,uint32_t *stamp)
+{ *stamp=pwm_sample_millis();return chassis_position_snapshot(addr,position); }
+void chassis_position_tx_snapshot(uint8_t addr,CanPositionTrace *out)
+{ memset(out,0,sizeof(*out));out->target=target[addr-1];out->rpm=commanded_speed[addr-1];out->batch=syncs;out->sent_ms=pwm_sample_millis(); }
 #include "../drivers/board/chassis_position_stream.h"
 
 int main(void) {

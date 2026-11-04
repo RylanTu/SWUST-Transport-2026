@@ -36,6 +36,9 @@ def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
     """同时从灰度和HSV亮度搜索，蓝色弱灰度边缘用亮度补充；种子仍须通过颜色、半径、周边及顶面验证。"""
     gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (9, 9), 2)
     value = cv2.GaussianBlur(hsv[:, :, 2], (9, 9), 2)
+    # 粗平滑抑制纹理，但会把窄外缘与侧壁融合。保留一个较细灰度尺度，
+    # 防止曝光改变后只剩反光小圆候选；三个通道仍共用完整顶面验收。
+    fine_gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 1)
     # 快速候选与最终验证共用半径范围，弱边缘仍保留原全幅搜索兜底。
 
     minimum, maximum = 18, 65
@@ -44,7 +47,7 @@ def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
         maximum = min(65, int(np.floor(expected_radius * 1.2)))
     seeds = []
     distances = []
-    for source, channel in enumerate((gray, value)):
+    for source, channel in enumerate((gray, value, fine_gray)):
         found = cv2.HoughCircles(
             channel,
             cv2.HOUGH_GRADIENT,

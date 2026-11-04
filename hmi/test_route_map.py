@@ -19,23 +19,23 @@ static uint32_t random_mask(void) { rng=rng*1664525U+1013904223U;return (rng>>5)
 /* Independent reference: derive grid adjacency arithmetically, not nav_edges. */
 static int reference(uint32_t mask,int from,int to)
 {
-    int queue[9],dist[9],head=0,tail=0,i,a;
+    int dist[9],used[9]={0},i,a,step;
     if(mask&((1UL<<from)|(1UL<<to))) return -1;
-    for(i=0;i<9;++i) dist[i]=-1;
-    dist[from]=0;queue[tail++]=from;
-    while(head<tail)
-    {
-        a=queue[head++];
-        for(i=0;i<9;++i)
-        {
-            int dr=abs(i/3-a/3),dc=abs(i%3-a%3),edge;
-            if(dr+dc!=1 || dist[i]>=0 || (mask&(1UL<<i))) continue;
-            edge=dr==0 ? a/3*2+(i%3<a%3?i%3:a%3) : 6+(i/3<a/3?i/3:a/3)*3+a%3;
-            if(mask&(1UL<<(edge+9))) continue;
-            dist[i]=dist[a]+1;queue[tail++]=i;
+    for(i=0;i<9;++i)dist[i]=1000000;
+    dist[from]=0;
+    for(step=0;step<9;++step){
+        a=-1;for(i=0;i<9;++i)if(!used[i]&&(a<0||dist[i]<dist[a]))a=i;
+        if(a<0||dist[a]==1000000)break;used[a]=1;
+        for(i=0;i<9;++i){
+            int dr=abs(i/3-a/3),dc=abs(i%3-a%3),edge,cost;
+            if(dr+dc!=1 || (mask&(1UL<<i)))continue;
+            edge=dr==0?a/3*2+(i%3<a%3?i%3:a%3):6+(i/3<a/3?i/3:a/3)*3+a%3;
+            if(mask&(1UL<<(edge+9)))continue;
+            cost=abs(nav_points[i].x-nav_points[a].x)+abs(nav_points[i].y-nav_points[a].y);
+            if(dist[a]+cost<dist[i])dist[i]=dist[a]+cost;
         }
     }
-    return dist[to];
+    return dist[to]==1000000?-1:dist[to];
 }
 static void check_mask(uint32_t mask)
 {
@@ -48,9 +48,9 @@ static void check_mask(uint32_t mask)
         assert(nav_extract(from,to,&leg)==(expected>=0));
         if(expected>=0)
         {
-            assert(leg.count==expected+1);
+            unsigned measured=0;for(i=1;i<leg.count;++i)measured+=abs(nav_points[leg.nodes[i]].x-nav_points[leg.nodes[i-1]].x)+abs(nav_points[leg.nodes[i]].y-nav_points[leg.nodes[i-1]].y);assert(measured==(unsigned)expected);
             assert(leg.nodes[0]==from && leg.nodes[leg.count-1]==to);
-            assert(nav_dist[from][to]==925U*(unsigned)expected);
+            assert(nav_dist[from][to]==(unsigned)expected);
             for(i=1;i<leg.count;++i) assert(nav_edge_open(mask,leg.nodes[i-1],leg.nodes[i]));
         }
         ++pairs;
@@ -65,7 +65,7 @@ static void check_mask(uint32_t mask)
         {
             unsigned target=i==7?(zone==1?2:8):stops[i];
             int distance=reference(mask,prev,target);
-            if(distance<0) expected=0;else length+=925U*(unsigned)distance;
+            if(distance<0) expected=0;else length+=(unsigned)distance;
             prev=target;
         }
         assert(nav_prepare_mission(zone,mask,42)==expected);
@@ -176,20 +176,28 @@ def main():
     uart=(BASE/'firmware/drivers/vision_uart/uart6_ckp.c').read_text(encoding='utf-8')
     header=(BASE/'firmware/drivers/vision_uart/uart6_ckp.h').read_text(encoding='utf-8')
     packet=header[header.index('typedef struct'):header.index('} HMI_RoutePacket;')+len('} HMI_RoutePacket;')]
-    graph=code[code.index('#define NAV_NODE_COUNT'):code.index('/* ROUTE_GRAPH_TEST_END */')]
-    state=code[code.index('typedef struct',code.index('/* PRESTART_TEST_BEGIN')):code.index('/* PRESTART_TEST_END */')]
+    import sys,re
+    sys.path.insert(0,str(BASE/'firmware/tests'))
+    from source_for_tests import c_function,read_main
+    from build_profile import profile_flags
+    code=read_main(BASE/'firmware/app/main.c')
+    graph='\n'.join(line for line in code.splitlines() if line.startswith('#define NAV_'))+'\n'
+    graph+=code[code.index('typedef struct { int16_t x,y; } NavPoint;'):code.index('/* 比赛公共状态声明，')]
+    graph+=code[code.index('static const NavPoint nav_points'):code.index('/* ROUTE_GRAPH_TEST_END */')]
+    state=re.search(r'typedef struct\s*\{[^{}]*\} PrestartState;',code).group(0)
+    state+='\n'.join(c_function(code,n) for n in ('prestart_receive','prestart_tick'))
     globals_code=uart[uart.index('#define HMI_CONFIG_HEAD'):uart.index('/********')]
     parser=uart[uart.index('void HMI_ProcessRxByte(uint8_t data)'):uart.index('/* ROUTE_RX_TEST_END */')]
-    nav_header=(BASE/'firmware/app/navigation_config.h').read_text(encoding='utf-8')
+    nav_header='#include <math.h>\n#include <stdio.h>\n#include "robot_config.h"'
     source='#include <stdint.h>\n#include <assert.h>\n#include <stdlib.h>\n#include <string.h>\n'+nav_header+'\n'+'\n'.join((packet,globals_code,graph,state,parser,TEST))
-    nav_go=code[code.index('static void nav_go_path('):code.index('static uint8_t navigate_start_to_qr(',code.index('static void nav_go_path('))]
+    nav_go=c_function(code,'nav_go_path')
     assert 'nav_cached_leg(' in nav_go and 'nav_plan(' not in nav_go and 'nav_prepare_mission(' not in nav_go and 'nav_floyd(' not in nav_go
     spec=importlib.util.spec_from_file_location('panel_builder',BASE/'hmi/build_panel.py')
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
     report=json.loads((BASE/'hmi/SmartTransport_TJC3224_MAP21.check.json').read_text(encoding='utf-8'))
     # Reload the generated HMI, rather than reconstructing its event source.
     import sys
-    sys.path.insert(0,str(BASE.parent/'tmp/tjc-usart-hmi-toolchain'))
+    sys.path.insert(0,str(BASE/'tmp/tjc-usart-hmi-toolchain'))
     from usarthmi.hmi_inspect import inspect_hmi
     from usarthmi.page_format import parse_page_data
     hmi=BASE/'hmi/SmartTransport_TJC3224_MAP21.HMI'
@@ -199,7 +207,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='transport-nav21-') as directory:
         cfile=Path(directory)/'nav21.c';dll=Path(directory)/'nav21.dll'
         cfile.write_text(source,encoding='utf-8')
-        subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared',str(cfile),'-o',str(dll)],check=True)
+        subprocess.run(['gcc']+profile_flags(directory,NAV_HEADING_PLANNER_ENABLED=0,NAV_OUTER_RIGHT_ARM_ROUTE_ENABLED=0)+['-I'+str(BASE/'firmware/app'),'-I'+str(BASE/'firmware/drivers/board'),'-Wno-unused-function','-Wno-misleading-indentation','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared',str(cfile),'-lm','-o',str(dll)],check=True)
         lib=ctypes.CDLL(str(dll));lib.api_feed.argtypes=[ctypes.POINTER(ctypes.c_uint8),ctypes.c_uint];lib.api_reply.argtypes=[ctypes.POINTER(ctypes.c_uint32)]
         lib.suite()
         metrics=[lib.metric(i) for i in range(7)]

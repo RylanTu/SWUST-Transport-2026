@@ -95,6 +95,18 @@ def center_bias(config, color, u, v):
 
 def select_top_candidate(rows, config):
     """同色近邻顶面与底环竞争时选顶面；高处目标沿地面射线投影更远，不允许其他物块替换最佳候选。"""
+    # 完整顶面内部的反光纹理也可能被霍夫变换识别成小圆。
+    # 仅当更大的同色圆具备完整外缘、连续亮度落差且质量不低时，
+    # 才排除几何上被其包含的小圆；没有外缘证据的底环不能据此覆盖顶面。
+    outer_faces = [row for row in rows
+                   if row.get("support", 0) >= .9 and row.get("rim_contrast", 0) >= .2]
+    candidates = [row for row in rows if not any(
+        str(row["color"]) == str(outer["color"])
+        and row["r"] < .8 * outer["r"]
+        and row["quality"] <= outer["quality"]
+        and math.hypot(row["u"] - outer["u"], row["v"] - outer["v"]) + row["r"] <= 1.1 * outer["r"]
+        for outer in outer_faces)]
+    rows = candidates or rows
     seed = max(rows, key=lambda row: row["quality"])
     required = ("ground_h", "camera_x_mm", "camera_y_mm")
     if any(key not in config for key in required):
@@ -129,7 +141,8 @@ def select_top_candidate(rows, config):
         default=seed,
         key=lambda row: (
             math.hypot(row["u"] - camera_u, row["v"] - camera_v)
-            + 0.5 * seed["r"] * row["quality"],
+            + 0.5 * seed["r"] * row["quality"]
+            + seed["r"] * row.get("rim_contrast", 0.),
             row["quality"],
         ),
     )
@@ -171,9 +184,18 @@ def candidate_region_is_full(frame, row, color, mask_for_color, cache=None):
     labels, stats = components[code]
     component = labels[v, u]
     if not component:
-        # 仅亮且低饱和的反光允许圆心缺少目标颜色，避免将背景旁圆弧误作物块。
-
-        return int(hsv[v, u, 2]) >= 200 and int(hsv[v, u, 1]) <= 60
+        # 单像素可能落在反光纹理或存档叠加的十字线上。只有完整外缘证据很强时
+        # 才从中心邻域找同色连通域，随后仍检查是否触边，不能直接把背景当完整物块。
+        if row.get('support', 0) >= .9 and row.get('rim_contrast', 0) >= .2:
+            radius = max(2, round(float(row['r'])*.35))
+            patch = labels[max(0,v-radius):v+radius+1, max(0,u-radius):u+radius+1]
+            counts = np.bincount(patch.ravel())
+            counts[0] = 0
+            component = int(np.argmax(counts))
+            if counts[component] < max(8, patch.size*.2):
+                component = 0
+        if not component:
+            return int(hsv[v, u, 2]) >= 200 and int(hsv[v, u, 1]) <= 60
     x, y, w, h, area = stats[component]
     if area < math.pi * (row["r"] * 0.5) ** 2:
         return True

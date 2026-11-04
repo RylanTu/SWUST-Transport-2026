@@ -1,3 +1,4 @@
+from camera_bindings import CAMERA_SIZES
 """分别保存两路相机的原像素标定、独立验收点和局部动作比例。
 
 T 点参与拟合，V 点只用于检验；不能拿拟合误差代替独立点的实际精度。
@@ -28,7 +29,7 @@ def new_profile(role):
     return dict(
         square_mm=20 if role == "station" else 10,
         spacing_mm=40 if role == "station" else 20,
-        size=[1920, 1080],
+        size=list(CAMERA_SIZES[role]),
         samples=[],
         lens=None,
         points={},
@@ -53,6 +54,10 @@ class CalibrationModel:
         )
         if self.data.get("version") != 1:
             raise ValueError("标定文件版本不支持")
+        # 空草稿可直接采用实际尺寸；已有镜头/平面数据保留，等待显式清除重标。
+        for role, profile in self.data["profiles"].items():
+            if not any(profile.get(k) for k in ("samples", "lens", "points", "plane")):
+                profile["size"] = list(CAMERA_SIZES[role])
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +86,7 @@ class CalibrationModel:
     def reset(self, role, kind):
         p = self.profile(role)
         if kind == "lens":
+            p["size"] = list(CAMERA_SIZES[role])
             p["samples"] = []
             p["lens"] = None
             p.pop("device_binding", None)
@@ -105,7 +111,7 @@ class CalibrationModel:
     def add_chess(self, role, frame):
         p = self.profile(role)
         if list(frame.shape[1::-1]) != p["size"]:
-            raise ValueError("必须使用1920×1080原始图")
+            raise ValueError("原图尺寸必须与当前相机标定尺寸一致")
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if hasattr(cv2, "findChessboardCornersSB"):
             found, corners = cv2.findChessboardCornersSB(gray, (9, 6))

@@ -1,15 +1,25 @@
-param([switch]$EnableAutostart,[switch]$LocalOnly,
+﻿param([switch]$EnableAutostart,[switch]$LocalOnly,
+ [ValidateSet('station','dynamic')][string]$Mode='station',
+ [string]$DynamicCalibrationPath,
+ [string]$HeldCalibrationPath,
  [string]$CalibrationPath=(Join-Path $PSScriptRoot '../output/two-camera-calibration-20261029/dual_camera_parameters.json'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $python=Join-Path $root 'tmp/vision-env/Scripts/python.exe'
 $token=Join-Path $root 'tmp/station-motion-token.txt'
+if($Mode -eq 'dynamic'){
+ if(!$DynamicCalibrationPath -or !$HeldCalibrationPath){throw '动态正式模式需要 -DynamicCalibrationPath 和 -HeldCalibrationPath 两份验收导出。'}
+ & (Join-Path $PSScriptRoot 'start_formal_vision.ps1') -DynamicCalibrationPath $DynamicCalibrationPath -HeldCalibrationPath $HeldCalibrationPath -LocalOnly:$LocalOnly -EnableAutostart:$EnableAutostart
+ exit
+}
 if(!(Test-Path -LiteralPath $CalibrationPath)){throw 'Complete calibration and export parameters first.'}
 if(!(Test-Path -LiteralPath $token)){throw 'Missing station-motion-token.txt; deploy matching token first.'}
 $hash=(Get-FileHash -LiteralPath $CalibrationPath -Algorithm SHA256).Hash.ToLower()
+$workerArgs=@(('"'+(Join-Path $root 'vision/station_precision_worker.py')+'"'),'--host','0.0.0.0','--token-file',('"'+$token+'"'))
+$workerArgs+=@('--calibration',('"'+$CalibrationPath+'"'))
 $headers=@{Authorization=('Bearer '+[IO.File]::ReadAllText($token).Trim())}
 if(!(Get-NetTCPConnection -LocalPort 18978 -State Listen -ErrorAction SilentlyContinue)){
- Start-Process -FilePath $python -ArgumentList @(('"'+(Join-Path $root 'vision/station_precision_worker.py')+'"'),'--host','0.0.0.0','--token-file',('"'+$token+'"'),'--calibration',('"'+$CalibrationPath+'"')) -WorkingDirectory $root -WindowStyle Hidden
+ Start-Process -FilePath $python -ArgumentList $workerArgs -WorkingDirectory $root -WindowStyle Hidden
 
 }
 $deadline=[DateTime]::UtcNow.AddSeconds(15)

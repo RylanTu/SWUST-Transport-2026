@@ -1,6 +1,7 @@
 """USB扫码曝光设置，导入模块不开摄像头或设备。"""
 
 import os
+import errno
 import struct
 
 EXPOSURE_AUTO = 0x009A0901
@@ -20,16 +21,27 @@ def configure_qr_exposure(camera):
     fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
     try:
         for control, value in ((EXPOSURE_AUTO, 3), (EXPOSURE_AUTO_PRIORITY, 0)):
-            fcntl.ioctl(fd, SET_CONTROL, struct.pack("Ii", control, value))
+            try:
+                fcntl.ioctl(fd, SET_CONTROL, struct.pack("Ii", control, value))
+            except OSError as exc:
+                # 部分960p相机不提供自动降帧开关；自动曝光本身仍必须成功。
+                if control != EXPOSURE_AUTO_PRIORITY or exc.errno != errno.EINVAL:
+                    raise
         values = []
         for control in (EXPOSURE_AUTO, EXPOSURE_AUTO_PRIORITY):
             data = bytearray(struct.pack("Ii", control, 0))
-            fcntl.ioctl(fd, GET_CONTROL, data, True)
-            values.append(struct.unpack("Ii", data)[1])
-        if values != [3, 0]:
+            try:
+                fcntl.ioctl(fd, GET_CONTROL, data, True)
+                values.append(struct.unpack("Ii", data)[1])
+            except OSError as exc:
+                if control != EXPOSURE_AUTO_PRIORITY or exc.errno != errno.EINVAL:
+                    raise
+                values.append(None)
+        if values[0] != 3 or values[1] not in (0, None):
             raise ValueError("QR EXPOSURE")
         return dict(
-            device=device, exposure_us=None, auto_exposure=True, auto_frame_rate=False
+            device=device, exposure_us=None, auto_exposure=True,
+            auto_frame_rate=False if values[1] == 0 else None
         )
     finally:
         os.close(fd)

@@ -1,3 +1,4 @@
+from camera_bindings import CAMERA_SIZES
 """电脑端双相机标定上位机：管理图像、标定数据和人工触发的动作。
 
 界面状态锁与任务锁分离，预览轮询不能重复提交运动；动作由 Jetson 串行执行。
@@ -28,6 +29,11 @@ class Panel:
         self.token = token
         self.ui_token = secrets.token_urlsafe(24)
         self.model = CalibrationModel(path)
+        from motion_calibration import MotionCalibration
+        self.advanced = MotionCalibration(Path(path).with_name('motion_calibration.json'))
+        self.advanced_state = self.advanced.snapshot()
+        self.advanced_frozen = None
+        self.advanced_image = None
         self.lock = threading.RLock()
         self.job_lock = threading.Lock()
         self.frozen = {}
@@ -52,7 +58,7 @@ class Panel:
             },
         )
         try:
-            with urlopen(request, timeout=35 if data is not None else 10) as r:
+            with urlopen(request, timeout=(65 if path == "/trial" else 35) if data is not None else 10) as r:
                 result = (r.read(), dict(r.headers))
                 with self.lock:
                     self.state.update(agent_online=True, agent_error=None)
@@ -72,8 +78,8 @@ class Panel:
     def frame(self, role):
         raw, headers = self.remote("/frame?camera=" + role)
         im = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if im is None or im.shape[:2] != (1080, 1920):
-            raise ValueError("原图必须为1920×1080")
+        if im is None or im.shape[1::-1] != CAMERA_SIZES[role]:
+            raise ValueError("原图尺寸与相机角色不符")
         meta = json.loads(headers["X-Frame"])
         binding = self.model.profile(role).get("device_binding")
         actual = {k: meta[k] for k in ("device", "card", "size")}
@@ -87,6 +93,8 @@ class Panel:
         with self.lock:
             s = copy.deepcopy(self.state)
             s["calibration"] = self.model.snapshot()
+            # 只公布任务结束后的完整标定状态，避免拟合过程中读到半更新字典。
+            s['advanced'] = copy.deepcopy(self.advanced_state)
             s["frozen"] = {
                 k: dict(id=v["id"], space=v["space"], meta=v["meta"])
                 for k, v in self.frozen.items()
@@ -100,6 +108,18 @@ class Panel:
             raise ValueError("采样中，请稍候")
         data, _ = self.remote("/frame?camera=" + role + "&preview=1")
         self.previews[role] = data
+        return data
+
+    def advanced_preview(self, role):
+        if role not in ('station', 'gripper'):
+            raise ValueError('相机角色无效')
+        key = 'advanced_'+role
+        if self.state['busy']:
+            if key not in self.previews:
+                raise ValueError('采样中，请稍候')
+            return self.previews[key]
+        data, _ = self.remote('/frame?camera='+role+'&preview=1&native=1')
+        self.previews[key] = data
         return data
 
     def motion(self, action, value, confirmed):
@@ -165,6 +185,9 @@ class Panel:
         return obs
 
     def execute(self, action, data):
+        if action.startswith('advanced_'):
+            from motion_calibration_panel import execute
+            return execute(self, action[len('advanced_'):], data)
         role = data.get("camera", "station")
         self.model.profile(role)
         if action == "freeze":
@@ -345,13 +368,14 @@ class Panel:
                     self.state["error"] = str(exc)
             finally:
                 with self.lock:
+                    self.advanced_state = self.advanced.snapshot()
                     self.state.update(busy=False, progress="完成")
                 self.job_lock.release()
 
         threading.Thread(target=work, daemon=True).start()
 
 
-def serve(host, port, panel):
+def make_server(host, port, panel):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -370,7 +394,22 @@ def serve(host, port, panel):
             try:
                 u = urlparse(self.path)
                 q = parse_qs(u.query)
-                if u.path == "/":
+                if u.path in ('/advanced', '/advanced.js', '/advanced.jpg', '/advanced-export'):
+                    if u.path == '/advanced':
+                        self.send(200, Path(__file__).with_name('motion_calibration.html').read_text(encoding='utf8').replace('__TOKEN__', panel.ui_token).encode(), 'text/html; charset=utf-8')
+                    elif u.path == '/advanced.js':
+                        self.send(200, Path(__file__).with_name('motion_calibration.js').read_bytes(), 'text/javascript')
+                    elif u.path == '/advanced.jpg':
+                        if not panel.advanced_image:
+                            raise ValueError('先冻结棋盘')
+                        self.send(200, panel.advanced_image, 'image/jpeg')
+                    else:
+                        kind = q.get('kind', [''])[0]
+                        if kind not in ('dynamic', 'held'):
+                            raise ValueError('未知配置类型')
+                        name = 'dynamic_pick_calibration.json' if kind == 'dynamic' else 'held_station_calibration.json'
+                        self.send(200, panel.advanced.path.with_name(name).read_bytes())
+                elif u.path == "/":
                     s = (
                         Path(__file__)
                         .with_name("dual_camera_calibration.html")
@@ -386,12 +425,16 @@ def serve(host, port, panel):
                         .read_bytes(),
                         "text/javascript",
                     )
+                elif u.path == "/health":
+                    self.send(200,dict(version='unified-calibration-v1',agent=panel.url))
                 elif u.path == "/api/state":
                     self.send(200, panel.snapshot())
                 elif u.path == "/preview.jpg":
                     self.send(
                         200,
-                        panel.preview(q.get("camera", ["station"])[0]),
+                        (panel.advanced_preview(q.get('camera', ['station'])[0])
+                         if q.get('native', ['0'])[0] == '1'
+                         else panel.preview(q.get("camera", ["station"])[0])),
                         "image/jpeg",
                     )
                 elif u.path == "/frozen.png":
@@ -445,15 +488,23 @@ def serve(host, port, panel):
                 return
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if self.path != "/api/action" or not 0 < size <= 8192:
+                if self.path != "/api/action" or not 0 < size <= 65536:
                     raise ValueError("请求无效")
                 d = json.loads(self.rfile.read(size))
-                panel.start(d.pop("action"), d)
+                action=d.pop("action")
+                if action == "advanced_workflow_cancel":
+                    panel.remote('/cancel', {})  # 取消不排在耗时试抓任务后面。
+                else:
+                    panel.start(action, d)
                 self.send(202, dict(ok=True))
             except Exception as exc:
                 self.send(409, dict(error=str(exc)))
 
-    server = ThreadingHTTPServer((host, port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def serve(host, port, panel):
+    server = make_server(host, port, panel)
     try:
         server.serve_forever()
     finally:

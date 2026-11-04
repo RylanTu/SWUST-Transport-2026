@@ -39,6 +39,9 @@ typedef struct {float kp,ki,kd,error,lastError,integral,maxIntegral,output,maxOu
 static PID mypid,heading_pid;
 static PID *motion_pid=&heading_pid;
 static unsigned pid_calls,stop_calls,move_calls;
+/* Passive capture stub; the real queue/codec has a separate host test. */
+static void motion_raw_control(float t,float y,float u,uint32_t e,uint32_t d,unsigned p,unsigned err,unsigned a)
+{(void)t;(void)y;(void)u;(void)e;(void)d;(void)p;(void)err;(void)a;}
 void PID_Calc(PID *p,float ref,float feedback);
 static float last_yaw,last_x,last_y;
 static unsigned fake_cost;
@@ -102,7 +105,9 @@ int main(void) {
  rotation_pd_active=0;motion_pid=&heading_pid;route_curve_active=1;flag=0;
  curve_first_mm=600;curve_second_mm=800;curve_radius_mm=150;
  curve_total_mm=route_curve_length(600,800,150);curve_total_ms=delay_time=2533;curve_ramp_ms=300;
- for(motion_tick_ms=25;motion_tick_ms<=50;motion_tick_ms+=25)
+ const unsigned periods[]={20,25,50};
+ for(unsigned period=0;period<3;period++) {
+ motion_tick_ms=periods[period];
  for(int ax=-1;ax<=1;ax+=2)for(int by=-1;by<=1;by+=2){
   float f=0,l=0;curve_first_x=ax;curve_first_y=0;curve_second_x=0;curve_second_y=by;
   for(unsigned t=0;t<delay_time;t+=motion_tick_ms){
@@ -113,10 +118,11 @@ int main(void) {
   assert(fabsf(f-ax*600*NAV_FORWARD_DISTANCE_SCALE/2.5f)<.01f);
   assert(fabsf(l-by*800*NAV_LATERAL_DISTANCE_SCALE/2.5f)<.01f);
  }
- route_curve_active=0;real_time=0;motion_tick_ms=25;fake_cost=30000;
+ }
+ route_curve_active=0;real_time=0;motion_tick_ms=20;fake_cost=30000;
  now=sensor_stamp=0;sequence++;TIM4_IRQHandler();
  assert(motion_irq_max_cycles==30000 && motion_irq_overruns==1);
- puts("fallback arc: signed quadrants and 25/50 ms fractional tail passed; IRQ overrun counted");
+ puts("fallback arc: signed quadrants and 20/25/50 ms fractional tail passed; IRQ overrun counted");
  puts("IMU loss/NaN: warning and continue; no stale PID update; recovery resets derivative");
 }
 '''

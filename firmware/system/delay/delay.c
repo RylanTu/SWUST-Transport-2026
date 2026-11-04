@@ -1,5 +1,20 @@
 #include "delay.h"
 #include "sys.h"
+#include "robot_config.h"
+#include "motion_raw_log.h"
+#if MOTION_RAW_LOG_ACTIVE
+#define RAW_WAIT_POLL() motion_raw_poll()
+#define RAW_US_POLL() ((void)0)
+#elif FLOW_RAW_CAPTURE_MODE
+extern void optical_flow_raw_poll(void);
+/* Foreground only: drain raw bytes during waits, never inside an ISR. */
+#define RAW_WAIT_POLL() do { if(__get_IPSR()==0 && __get_PRIMASK()==0) optical_flow_raw_poll(); } while(0)
+#else
+#define RAW_WAIT_POLL() ((void)0)
+#endif
+#ifndef RAW_US_POLL
+#define RAW_US_POLL() RAW_WAIT_POLL()
+#endif
 ////////////////////////////////////////////////////////////////////////////////// 	 
 //如果使用OS,则包括下面的头文件（以ucos为例）即可.
 #if SYSTEM_SUPPORT_OS
@@ -184,6 +199,7 @@ void delay_us(u32 nus)
 	SysTick->CTRL|=SysTick_CTRL_ENABLE_Msk ; //开始倒数 	 
 	do
 	{
+		RAW_WAIT_POLL();
 		temp=SysTick->CTRL;
 	}while((temp&0x01)&&!(temp&(1<<16)));	//等待时间到达   
 	SysTick->CTRL&=~SysTick_CTRL_ENABLE_Msk; //关闭计数器
@@ -203,6 +219,7 @@ void delay_xms(u16 nms)
 	SysTick->CTRL|=SysTick_CTRL_ENABLE_Msk ;          //开始倒数 
 	do
 	{
+		RAW_WAIT_POLL();
 		temp=SysTick->CTRL;
 	}while((temp&0x01)&&!(temp&(1<<16)));	//等待时间到达   
 	SysTick->CTRL&=~SysTick_CTRL_ENABLE_Msk;       //关闭计数器
@@ -240,7 +257,7 @@ void delay_us1(uint16_t us)
 	TIM6->CR1 |= (1<<3);
 	TIM6->CR1 |= (1<<0);
 	//等待更新事件到来,计数器的值自增到自动重装载寄存器的时候,会产生更新事件,此时延时时间已到
-	while((TIM6->SR & 0x01)==0);
+	while((TIM6->SR & 0x01)==0) { RAW_US_POLL(); }
 	//清除更新标志位,该位在发生更新事件时通过硬件置 1,但需要通过软件清零
 	TIM6->SR &= ~(1<<0);
 }
@@ -258,7 +275,7 @@ void delay_ms1(unsigned int ms)
 	TIM6->CR1 |= (1<<3);
 	TIM6->CR1 |= (1<<0);
 	//等待更新事件到来,计数器的值自增到自动重装载寄存器的时候,会产生更新事件,此时延时时间已到
-	while((TIM6->SR & 0x01)==0);
+	while((TIM6->SR & 0x01)==0) { RAW_WAIT_POLL(); }
 	//清除更新标志位,该位在发生更新事件时通过硬件置 1,但需要通过软件清零
 	TIM6->SR &= ~(1<<0);
 }

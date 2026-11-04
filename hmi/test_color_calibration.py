@@ -152,7 +152,11 @@ class FirmwareTests(unittest.TestCase):
         packet = header[header.index('typedef struct'):header.index('} HMI_RoutePacket;')+len('} HMI_RoutePacket;')]
         globals_code = uart[uart.index('#define HMI_CONFIG_HEAD'):uart.index('/********')]
         parser = uart[uart.index('void HMI_ProcessRxByte'):uart.index('/* ROUTE_RX_TEST_END */')]
-        bridge = code[code.index('typedef struct', code.index('/* CAL_BRIDGE_TEST_BEGIN')):code.index('/* CAL_BRIDGE_TEST_END */')]
+        sys.path.insert(0,str(BASE/'firmware/tests'))
+        from source_for_tests import c_function
+        import re
+        bridge = re.search(r'typedef struct \{[^{}]*\} CalibrationBridge;',code).group(0)
+        bridge += '\n'.join(c_function(code,n) for n in ('cal_request','cal_hex','cal_receive','cal_tick'))
         suite = r'''
 static void frame(uint8_t action,uint8_t group,uint8_t color) {
     uint8_t p[14]={167,4,4,52,18,0,0,0,0,0,0,0,0,122},i;
@@ -205,8 +209,8 @@ int main(void) {
             path.write_text(source)
             subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror', str(path), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
-        self.assertIn('calibration.active?255:prestart_tick', code)
-        self.assertIn('else if(!calibration.active)', code)
+        self.assertIn('(calibration.active || screen_imu_hold)?255:prestart_tick', code)
+        self.assertIn('else if(!calibration.active && !screen_imu_hold)', code)
 
 
 if __name__ == '__main__':

@@ -403,15 +403,16 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
     return frame if fine else working_frame(frame, (640, 480))
 
 
-def run_station_center(cameras, send, precision="coarse", archive=False):
+def run_station_center(cameras, send, precision="coarse", archive=False,
+                       calibrated_camera=None, calibrated_target=None):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
     """
     fine = precision == "fine"
     try:
-        target = load_station_target()
-        calibration = load_height_vision_config()
+        target = load_station_target() if calibrated_target is None else calibrated_target
+        calibration = load_height_vision_config() if calibrated_camera is None else calibrated_camera
     except (RecognitionError, OSError, ValueError, KeyError, TypeError) as exc:
         print("STATION target error:", exc)
         send("STATION TARGET", MSG_ERROR)
@@ -541,6 +542,10 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
             center = tuple(float(value) for value in np.median(center_samples, axis=0))
             try:
                 if kind == "search":
+                    if calibrated_camera is not None:
+                        # 原两圆搜索距离假设旧镜头朝向，持料相机不能照搬方向。
+                        send('HELD THREE RINGS', MSG_ERROR)
+                        return False
                     packet = station_coarse_packet(
                         dict(
                             kind="search",
@@ -576,6 +581,9 @@ def run_station_center(cameras, send, precision="coarse", archive=False):
                         target,
                     )
                 )
+                if calibrated_camera is not None:
+                    from held_station_profile import held_metric_packet
+                    packet = held_metric_packet(center, target, calibrated_camera, fine)
             except ValueError:
                 send("STATION RANGE", MSG_ERROR)
                 return False

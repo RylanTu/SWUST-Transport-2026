@@ -12,9 +12,14 @@ typedef struct { unsigned grasp_ok; } MatchStats;
 #define YAW_HOME_ANGLE_DEG 135.0f
 #define PLACEMENT_TRAY_CONFIRMED 1
 #include "../app/robot_config.h"
+/* 仅管线仿真夹具：旧固定相机映射不允许作为新硬件标定发布。 */
+#undef RAW_HEIGHT_CALIBRATED
+#define RAW_HEIGHT_CALIBRATED 1
+static const PlacementPose pipeline_tray={40,35,52.9f,1};
+#define placement_tray pipeline_tray
 
 static volatile uint8_t Serial_RxFlag, Serial_RxType;
-static uint8_t Serial_RxPacket[9];
+static uint8_t Serial_RxPacket[16];
 static unsigned request_count, ready_count, request_ready_counts[3], raw_center_moves;
 static unsigned platform_positions[4], platform_count;
 static unsigned error_on_request, vision_errors;
@@ -35,12 +40,14 @@ static void Serial_ClearRxPacket(void)
 static void Serial_SendByte(uint8_t command)
 {
     static const uint8_t position[8]={'0','3','9','9','0','1','6','2'};
-    unsigned i;
-    assert(command==(uint8_t)('j'+request_count));
+    static uint8_t request[4];static unsigned bytes;
+    request[bytes++]=command;if(command!='\n')return;
+    assert(bytes==4 && request[0]=='&' && request[1]=='0');
+    assert(request[2]==(uint8_t)('0'+(1U<<request_count)));bytes=0;
     assert(request_count<3);
     request_ready_counts[request_count]=ready_count;
-    for(i=0;i<8;i++) Serial_RxPacket[i]=position[i];
-    Serial_RxPacket[8]=(uint8_t)('1'+request_count);
+    for(unsigned i=0;i<8;i++) Serial_RxPacket[i]=position[i];
+    Serial_RxPacket[8]=(uint8_t)('1'+request_count);Serial_RxPacket[9]='F';
     Serial_RxType=request_count+1==error_on_request ? SERIAL_MSG_ERROR : SERIAL_MSG_POSITION;
     Serial_RxFlag=request_count+1==delayed_position_on_request ? 0 : 1;
     request_count++;
@@ -111,8 +118,19 @@ static uint8_t mock_defer_last(uint8_t batch,uint8_t slot,MatchStats *stats,
     ++stats->grasp_ok;
     return 1;
 }
-#define RAW_HEIGHT_LAST_GRASP_DEFER(batch,slot,stats,push,lift,yaw) \
+#define RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw) \
     mock_defer_last(batch,slot,stats,push,lift,yaw)
+/* 当前流程先转到准备位再请求；动作桩验证下降/前推及收回接口。 */
+static void arm_approach_pose(float start,float push,int lift,float yaw,uint16_t ps,uint16_t ls) {
+    assert(start==40 && lift>=0 && lift<=135);
+    move_all(push,ps,200,lift,ls,200,yaw,13);
+}
+static void arm_retract_pose_to_yaw(float push,int lift,float yaw,float next,uint16_t ps,uint16_t ls) {
+    (void)push;(void)lift;(void)yaw;move_all(ARM_RETRACT_PUSH_MM,ps,200,0,ls,200,next,13);
+}
+static unsigned tray_waits;
+#define RAW_HEIGHT_WAIT_TRAY() (++tray_waits)
+#include "../../tmp/firmware-test-headers/raw_color_first.h"
 #include "../../tmp/firmware-test-headers/raw_height_grasp.h"
 
 int main(void)
@@ -124,9 +142,9 @@ int main(void)
     assert(delayed_position_ticks>=2100);
     assert(stats.grasp_ok==3 && request_count==3);
     assert(raw_center_moves==3); /* initial ready + two next-pickup turns */
-    assert(request_ready_counts[0]==0); /* first camera request precedes the ready move */
-    assert(request_ready_counts[1]==1);
-    assert(request_ready_counts[2]==2);
+    assert(request_ready_counts[0]==1); /* 请求必须在摄像头准备位之后，避免运动模糊坐标。 */
+    assert(request_ready_counts[1]==2);
+    assert(request_ready_counts[2]==3);
     assert(platform_count==4 && platform_positions[0]==1 &&
            platform_positions[1]==2 && platform_positions[2]==3 &&
            platform_positions[3]==1);
@@ -137,17 +155,17 @@ int main(void)
     stats.grasp_ok=0;
     assert(!raw_height_collect(0,&plan,&stats));
     assert(request_count==2 && stats.grasp_ok==1 && vision_errors==1);
-    assert(ready_count==2 && platform_count==2);
+    assert(ready_count==2 && platform_count==1);
     request_count=ready_count=platform_count=vision_errors=raw_center_moves=0;
     error_on_request=delayed_position_on_request=delayed_position_ticks=0;
     stats.grasp_ok=0;
     Serial_ClearRxPacket();
-    Serial_SendByte('j');
-    prefetched_batch=0;
     move_all(40,1120,200,0,2200,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+    raw_pending_request(1);
+    prefetched_batch=0;
     assert(raw_height_collect(0,&plan,&stats));
     assert(request_count==3 && stats.grasp_ok==3);
-    assert(request_ready_counts[0]==0 && raw_center_moves==3);
+    assert(request_ready_counts[0]==1 && raw_center_moves==3);
     request_count=ready_count=platform_count=vision_errors=raw_center_moves=0;
     stats.grasp_ok=0;
     defer_last=1;
@@ -155,6 +173,7 @@ int main(void)
     assert(raw_height_collect(0,&plan,&stats));
     assert(request_count==3 && stats.grasp_ok==3 && deferred_count==1);
     assert(platform_count==3 && platform_positions[2]==3);
-    puts("raw pipeline: next targets requested during arm return");
+    assert(tray_waits==9);
+    puts("raw pipeline: ordered colour requests after settling, delayed reply, error, prefetch and final completion passed");
     return 0;
 }

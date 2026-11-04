@@ -1,3 +1,4 @@
+from build_profile import profile_flags
 """纯导航走完整两批路线，不进入视觉任务解析或抓放分支。"""
 from pathlib import Path
 import subprocess,tempfile
@@ -48,5 +49,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as temp:
  p=Path(temp);c=p/'nav.c';exe=p/'nav.exe';c.write_text(prefix+function+suite,encoding='utf8')
- subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-I'+str(ROOT/'firmware/app'),str(c),'-o',str(exe)],check=True)
+ subprocess.run(['gcc']+profile_flags(temp)+['-std=c99','-Wall','-Wextra','-Werror','-I'+str(ROOT/'firmware/app'),str(c),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

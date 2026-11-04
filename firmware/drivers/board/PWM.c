@@ -21,6 +21,8 @@ typedef struct {
 
 static volatile uint32_t pwm_elapsed_ms = 0;
 
+static volatile uint8_t dynamic_yaw_active;
+static volatile float dynamic_yaw_target;
 Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
 Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
 /* 软件记录与上电PWM姿态一致。 */
@@ -150,6 +152,7 @@ void servo_update(Servo_t *servo) {
 //???度为放置到物块平台的位置
 //77.4度为初始位置
 void set_yuantai_Angle(float target, float time){
+    dynamic_yaw_active=0;
     yuantai.start_angle=yuantai.current_angle;
     yuantai.t=0;
     time=servo_profile_duration(fabsf(target-yuantai.current_angle),ARM_SERVO_RATE_DEG_S,100.0f);
@@ -168,6 +171,18 @@ void set_yuantai_Angle(float target, float time){
 //2.7度为初始位置
 //10度为抓物块的位置
 //60度张开夹爪
+/* 仅重装标定点动：用1秒平滑插值，正式比赛速度不变。 */
+void set_yuantai_calibration_angle(float target)
+{
+    if (!(target>=0.0f && target<=360.0f)) return;
+    dynamic_yaw_active=0;
+    yuantai.start_angle=yuantai.current_angle;
+    yuantai.target_angle=target;
+    yuantai.t=0;
+    yuantai.time=1000.0f;
+    yuantai.moving_flag=1;
+}
+
 uint32_t pwm_millis(void)
 {
     return pwm_elapsed_ms;
@@ -279,7 +294,16 @@ void TIM2_IRQHandler(void) {
         TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
         __set_PRIMASK(mask);
         unsigned tray_slot;
-        servo_update(&yuantai);
+        if(dynamic_yaw_active) {
+            float delta=dynamic_yaw_target-yuantai.current_angle;
+            float step=ARM_SERVO_RATE_DEG_S*0.020f;
+            if(delta>step) delta=step;
+            if(delta< -step) delta= -step;
+            yuantai.current_angle+=delta;
+            yuantai.target_angle=dynamic_yaw_target;
+            yuantai.moving_flag=fabsf(yuantai.target_angle-yuantai.current_angle)>0.01f;
+            yuantai.SetServoAngle(yuantai.current_angle);
+        } else servo_update(&yuantai);
         tray_slot=tray_yaw_gate_take(&tray_yaw_gate,yuantai.current_angle,
                                     yuantai.target_angle);
         if(tray_slot) set_wukuaipingtai_weizhi((int)tray_slot);
@@ -376,4 +400,17 @@ int move_all1(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
 {
     (void)yaw_speed;
     return arm_begin_pose(push,ps,pa,lift,ls,la,yaw);
+}
+
+/* 仅为PWM插值角，回转机构没有实测角度编码器。 */
+float arm_yaw_estimated_deg(void) { return yuantai.current_angle; }
+
+/* 连续目标按400度每秒限速推进，不反复重启普通S曲线。 */
+void arm_yaw_track_target(float angle)
+{
+    uint32_t mask=__get_PRIMASK();
+    __disable_irq();
+    dynamic_yaw_target=angle;
+    dynamic_yaw_active=1;
+    __set_PRIMASK(mask);
 }

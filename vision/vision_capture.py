@@ -1,6 +1,6 @@
 from camera_bindings import STATION_CAMERA, QR_CAMERA, GRIPPER_CAMERA
 
-"""统一管理摄像头所有权，物块与圆环通常共用一台摄像头。"""
+"""统一管理扫码、随夹爪运动的物块相机、仅随回转的三圆相机。"""
 import os
 import cv2
 from recognition import open_camera, RecognitionError

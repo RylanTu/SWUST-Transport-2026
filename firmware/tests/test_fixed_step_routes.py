@@ -1,3 +1,4 @@
+from build_profile import profile_flags
 """Compile actual mission planner and check obstacle, yaw and execution contracts."""
 from pathlib import Path
 import subprocess,tempfile
@@ -53,6 +54,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);c=p/'planner.c';exe=p/'planner.exe';c.write_text(harness+graph+execution_prefix+execution+suite,encoding='utf8')
- subprocess.run(['gcc','-O2','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-I'+str(ROOT/'firmware/app'),'-I'+str(ROOT/'firmware/drivers/board'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
+ subprocess.run(['gcc']+profile_flags(d,BASIC_MOTION_ONLY=1)+['-O2','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-I'+str(ROOT/'firmware/app'),'-I'+str(ROOT/'firmware/drivers/board'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 

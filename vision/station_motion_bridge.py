@@ -1,3 +1,4 @@
+from camera_bindings import STATION_CAMERA, CAMERA_FPS
 """Jetson 三圆定位桥：采集新帧，选择电脑或本机识别，再回复主控。
 
 收到 J 请求才定位；Z 回复包含三个带符号的五字符字段。
@@ -43,12 +44,20 @@ def encode_delta(result, reference):
 
 class LatestCamera:
     """常驻取流线程只保留最新帧，避免定位请求读到队列中的历史画面。"""
-    def __init__(self, device):
+    def __init__(self, device, size=(1920, 1080)):
+        self.size = tuple(size)
         self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
         self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-        self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-        self.capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
+        self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+        self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+        self.capture.set(cv2.CAP_PROP_FPS, CAMERA_FPS["station" if device == STATION_CAMERA else "gripper"])
+        # 使用UVC原生枚举，避免OpenCV版本把0.75截断成手动曝光。
+        from qr_capture import configure_qr_exposure
+        try:
+            configure_qr_exposure(device)
+        except Exception:
+            self.capture.release()
+            raise
         self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         self.condition = threading.Condition()
         self.frame = None
@@ -61,7 +70,7 @@ class LatestCamera:
     def _read(self):
         while not self.stop.is_set():
             ok, frame = self.capture.read()
-            if ok and frame.shape[:2] == (1080, 1920):
+            if ok and frame is not None and frame.shape[:2] == self.size[::-1]:
                 with self.condition:
                     self.frame = frame
                     self.seq += 1
@@ -89,6 +98,8 @@ class LatestCamera:
         self.thread.join(timeout=2)
         if not self.thread.is_alive():
             self.capture.release()
+        else:
+            raise RuntimeError('CAMERA READ BLOCKED；不能启动第二个读帧线程')
 
 
 class StationMotionBridge:

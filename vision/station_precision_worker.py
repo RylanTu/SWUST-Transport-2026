@@ -14,8 +14,24 @@ from dual_camera_model import grip_feature
 VERSION = "calibrated-worker-v3"
 
 
-def serve(host, port, token, calibration=None):
+def health_status(runtime, dynamic):
+    """健康状态同时说明实际加载的功能，避免静态服务被当成动态服务就绪。"""
+    from dynamic_inference import calibration_digest
+    return dict(version=VERSION, calibration_sha256=runtime.digest if runtime else None,
+                mode=('combined' if runtime and dynamic else 'dynamic' if dynamic else
+                      'station-and-static-gripper' if runtime else 'unconfigured'), serial_owner=False,
+                capabilities=(['station', 'static-gripper'] if runtime else []) +
+                             (['dynamic-v2'] if dynamic else []),
+                dynamic_calibration_sha256=calibration_digest(dynamic.settings) if dynamic else None)
+
+
+def serve(host, port, token, calibration=None, dynamic_calibration=None):
     runtime = RuntimeCalibration(calibration, "station") if calibration else None
+    dynamic = None
+    if dynamic_calibration:
+        from dynamic_pick_service import DynamicPickService
+        dynamic = DynamicPickService(None, None, json.loads(Path(dynamic_calibration).read_text(encoding='utf-8')))
+        dynamic.load()
     # 最多同时处理两张图，满载立即返回 503，避免请求排队后输出陈旧坐标。
     capacity = threading.BoundedSemaphore(2)
 
@@ -30,14 +46,7 @@ def serve(host, port, token, calibration=None):
             ):
                 self.send_error(403)
                 return
-            data = json.dumps(
-                dict(
-                    version=VERSION,
-                    calibration_sha256=runtime.digest if runtime else None,
-                    mode="station-and-static-gripper",
-                    serial_owner=False,
-                )
-            ).encode()
+            data = json.dumps(health_status(runtime, dynamic)).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -46,7 +55,7 @@ def serve(host, port, token, calibration=None):
         def do_POST(self):
             self.connection.settimeout(3)
             if (
-                self.path not in ("/locate", "/gripper")
+                self.path not in ("/locate", "/gripper", "/dynamic")
                 or self.headers.get("Authorization") != "Bearer " + token
             ):
                 self.send_error(403)
@@ -58,6 +67,35 @@ def serve(host, port, token, calibration=None):
                 length = int(self.headers["Content-Length"])
                 if not 0 < length <= 8 * 1024 * 1024:
                     raise ValueError("frame length")
+                if self.path == '/dynamic':
+                    from dynamic_pick_service import detect
+                    from dynamic_inference import calibration_digest
+                    if dynamic is None:
+                        raise ValueError('DYNAMIC NEED CAL')
+                    digest = calibration_digest(dynamic.settings)
+                    if self.headers.get('X-Calibration') != digest:
+                        raise ValueError('DYNAMIC CALIBRATION MISMATCH')
+                    frame = cv2.imdecode(np.frombuffer(self.rfile.read(length), np.uint8), cv2.IMREAD_COLOR)
+                    if frame is None:
+                        raise ValueError('DYNAMIC IMAGE')
+                    pose = np.asarray(json.loads(self.headers['X-Pose']), float)
+                    if pose.shape != (3,) or not np.isfinite(pose).all():
+                        raise ValueError('DYNAMIC POSE')
+                    color = self.headers['X-Color']
+                    material = dict(dynamic.settings['materials'][color], color=color)
+                    previous = json.loads(self.headers.get('X-Previous', 'null'))
+                    if previous is not None:
+                        previous = np.asarray(previous, float)
+                        if previous.shape != (2,) or not np.isfinite(previous).all():
+                            raise ValueError('DYNAMIC PREVIOUS')
+                    points = detect(frame, dynamic.geometry, pose, material, previous)
+                    data = json.dumps(dict(points=[p.tolist() for p in points], calibration_sha256=digest)).encode()
+                    self.send_response(200)
+                    self.send_header('X-Request-ID', self.headers.get('X-Request-ID', ''))
+                    self.send_header('Content-Length', str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 x, y, w, h = json.loads(self.headers["X-ROI"])
                 if not (
                     0 <= x < 1920
@@ -141,8 +179,9 @@ def serve(host, port, token, calibration=None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--host", default="192.168.137.1")
-    p.add_argument("--calibration", type=Path, required=True)
+    p.add_argument("--calibration", type=Path)
     p.add_argument("--port", type=int, default=18978)
     p.add_argument("--token-file", type=Path, required=True)
+    p.add_argument("--dynamic-calibration", type=Path)
     a = p.parse_args()
-    serve(a.host, a.port, a.token_file.read_text().strip(), a.calibration)
+    serve(a.host, a.port, a.token_file.read_text().strip(), a.calibration, a.dynamic_calibration)

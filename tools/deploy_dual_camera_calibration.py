@@ -12,6 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 FINGERPRINT = "SHA256:QrX9hNUHK8lTiC0vyb7gGHmqdmTgekFb8tUFDETYEgA"
 
 
+def calibration_agent_files():
+    # 同目录算法模块含动态检测的延迟导入；整套Python模块部署避免漏传依赖。
+    files = sorted(p.name for p in (ROOT / "vision").glob("*.py") if not p.name.startswith("test_"))
+    if (ROOT / 'vision/color_calibration.json').exists():
+        files.append('color_calibration.json')
+    return files
+
+
 class Pinned(paramiko.MissingHostKeyPolicy):
     def missing_host_key(self, client, host, key):
         fp = "SHA256:" + base64.b64encode(
@@ -86,7 +94,7 @@ def deploy(host, user, password, restore=False, autostart=False):
             token.parent.mkdir(parents=True, exist_ok=True)
             token.write_text(secrets.token_urlsafe(32))
         s = c.open_sftp()
-        for name in ("dual_camera_agent.py", "station_motion_bridge.py"):
+        for name in calibration_agent_files():
             s.put(str(ROOT / "vision" / name), folder + "/" + name)
         s.put(str(token), folder + "/token.txt")
         s.chmod(folder + "/token.txt", 0o600)
@@ -101,6 +109,9 @@ def deploy(host, user, password, restore=False, autostart=False):
         )
         command("systemctl daemon-reload", True)
         command("systemctl restart swust-dual-camera-calibration", True)
+        command("systemctl is-active --quiet swust-dual-camera-calibration", True)
+        if autostart:
+            command("systemctl enable swust-dual-camera-calibration", True)
         print(
             "Calibration endpoint started. Camera/serial open only when requested. No actuator command sent."
         )
@@ -118,4 +129,8 @@ if __name__ == "__main__":
     import sys
 
     config = json.load(sys.stdin)
-    deploy(a.host, a.user, config["password"], a.restore, a.autostart)
+    try:
+        deploy(a.host, a.user, config["password"], a.restore, a.autostart)
+    except paramiko.AuthenticationException:
+        print("SSH认证失败：请核对用户名、密码大小写及输入法。", file=sys.stderr)
+        sys.exit(3)

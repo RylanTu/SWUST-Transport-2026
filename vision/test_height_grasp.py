@@ -64,7 +64,7 @@ class HeightGraspTests(unittest.TestCase):
         self.assertNotIn('nav_camera_adjust',source)
         main=read_main(root/'firmware/app/main.c')
         start=main.index('uint8_t collect_batch(',main.index('/* INLINE_BEGIN raw_height_grasp.h */'))
-        self.assertIn('returnraw_height_collect(batch,plan,stats);', ''.join(main[start:start+180].split()))
+        self.assertIn('returnraw_height_collect(batch,plan,stats);', ''.join(main[start:main.index("\n}",start)+2].split()))
         self.assertIn('nav_camera_adjust(coarse_move_x, coarse_move_y',main)
 
     def test_height_and_offset_rays(self):

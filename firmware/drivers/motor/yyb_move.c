@@ -14,6 +14,12 @@ int  a  = 230;
 static float pingtui_distance = 0.0f;
 static float current_pos = 0.0f;
 static float current_pos1 = 0.0f;  //升降的位置
+/* 连续模式退出后用实际反馈对齐旧位置接口，禁止用尚未到达的目标续算相对步数。 */
+void arm_adopt_feedback_position(float push,float lift)
+{
+    current_pos=push;
+    current_pos1=lift;
+}
 double car_move_delay(float distance,uint16_t a_of_car,uint16_t speed_of_car,uint8_t direct);
 double shengjiang_move_delay(float quanshu,uint16_t a,uint16_t speed);
 void change_A(int a_in);

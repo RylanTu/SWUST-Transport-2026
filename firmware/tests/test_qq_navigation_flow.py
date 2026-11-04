@@ -28,6 +28,8 @@ static struct {float kp,kd,maxOutput;} heading_pid;
 static HeadingPD translation_pd;
 static float translation_heading_integral;
 static int route_path_face_heading;
+static int route_path_active,route_curve_active;
+static float vx,vy;
 static float targetValue,translation_pd_target;
 static uint8_t center_cross_heading;
 '''

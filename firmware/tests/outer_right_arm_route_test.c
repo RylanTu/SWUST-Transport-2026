@@ -53,7 +53,7 @@ int main(void)
     unsigned leg,node,total=0;
     assert(NAV_CENTER_CROSS_SPEED<NAV_ROUTE_SPEED);
     assert(nav_outer_right_arm_active(2,0));
-    assert(!nav_outer_right_arm_active(1,0));
+    assert(nav_outer_right_arm_active(1,0));
     assert(!nav_outer_right_arm_active(2,1));
     for(leg=0;leg<NAV_LEG_COUNT;++leg) {
         unsigned count=nav_outer_zone2_count[leg];
@@ -90,7 +90,7 @@ int main(void)
     assert(fabsf(start_heading(6)-station_yaw[3])<0.01f);
     assert(fabsf(finish_heading(3)-station_yaw[4])<0.01f);
     assert(fabsf(finish_heading(6)-station_yaw[4])<0.01f);
-    assert(total==14800-4*NAV_RAW_ROAD_INSET_MM-4*NAV_TEMP_ROAD_INSET_MM);
+    assert(total==14800-4*NAV_RAW_ROAD_INSET_MM-4*NAV_TEMP_ROAD_INSET_MM-6*NAV_ROUGH_ROAD_INSET_MM);
     puts("hybrid route: configurable station-side insets, center crossings and reverse outer legs passed");
     return 0;
 }

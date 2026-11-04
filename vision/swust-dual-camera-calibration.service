@@ -14,3 +14,6 @@ Restart=on-failure
 RestartSec=3
 StandardOutput=null
 StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

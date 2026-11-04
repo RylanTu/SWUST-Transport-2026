@@ -13,7 +13,11 @@ class VectorCorrectionTests(unittest.TestCase):
 #include <math.h>
 #include <assert.h>
 static double vx,vy,t;static int calls;
-static uint32_t route_ramp_ms;
+static uint32_t route_ramp_ms,route_brake_ms;
+#define NAV_ROUTE_BRAKE_MS 100
+/* Inject independent axis scales to verify both are used. */
+#define NAV_FORWARD_DISTANCE_SCALE 2.440
+#define NAV_LATERAL_DISTANCE_SCALE 2.590
 static void (*pid_overlap_work)(void);
 #define NAV_ROUTE_RAMP_MS 100
 void change_A(int a){assert(a==0);}

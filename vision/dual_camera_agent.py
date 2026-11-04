@@ -1,3 +1,4 @@
+from camera_bindings import CAMERA_SIZES
 """Jetson 标定端点：按请求选择相机，并通过 G 协议执行标定指令。
 
 相机和串口按需打开；运动前确认 DUAL CAM V1 固件并独占串口事务。
@@ -10,16 +11,18 @@ import os
 import re
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import cv2
+from camera_bindings import STATION_CAMERA, GRIPPER_CAMERA
 from station_motion_bridge import LatestCamera
 
 DEVICES = dict(
-    station="/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
-    gripper="/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.4:1.0-video-index0",
+    station=STATION_CAMERA,
+    gripper=GRIPPER_CAMERA,
 )
 
 
@@ -39,24 +42,31 @@ class Agent:
         self.port = None
         self.seq = 0
         self.uncertain = False
+        self.trial_cancel = threading.Event()
 
-    def frame(self, role, preview=False):
+    def frame(self, role, preview=False, native=False):
         if role not in DEVICES:
             raise ValueError("camera")
         with self.camera_lock:
-            if self.role != role:
+            size = CAMERA_SIZES[role]
+            key = (role, size)
+            if self.role != key:
                 if self.camera:
                     self.camera.close()
-                self.camera = LatestCamera(DEVICES[role])
-                self.role = role
+                self.camera = LatestCamera(DEVICES[role], size)
+                self.role = key
+                self.epoch = uuid.uuid4().hex
                 with self.camera.condition:
                     if not self.camera.condition.wait_for(
                         lambda: self.camera.seq >= 12, timeout=8
                     ):
                         raise ValueError("CAMERA WARMUP")
             frame, seq = self.camera.fresh(self.camera.seq)
+            actual_size = (frame.shape[1], frame.shape[0])
+            if not preview and actual_size != size:
+                raise ValueError("相机实际分辨率%s与请求%s不一致，不能用于当前标定" % (actual_size, size))
             if preview:
-                frame = cv2.resize(frame, (960, 540), interpolation=cv2.INTER_AREA)
+                frame = cv2.resize(frame, (960, int(actual_size[1]*960/actual_size[0])), interpolation=cv2.INTER_AREA)
             ok, data = cv2.imencode(
                 ".jpg" if preview else ".png",
                 frame,
@@ -73,17 +83,18 @@ class Agent:
             return data.tobytes(), dict(
                 sequence=seq,
                 role=role,
-                size=[1920, 1080],
+                size=list(actual_size),
+                epoch=self.epoch,
                 device=DEVICES[role],
                 card=name.read_text().strip() if name.exists() else node,
             )
 
-    def exchange(self, operation, value, timeout=25):
+    def exchange(self, operation, value, timeout=25, observer=None):
         """发送一个带序号的事务，只接受同序号应答；调用方须持有串口锁。"""
         if self.port is None:
             import serial
 
-            self.port = serial.Serial(self.port_path, 9600, timeout=0.1, exclusive=True)
+            self.port = serial.Serial(self.port_path, 115200, timeout=0.1, exclusive=True)
         self.seq = (self.seq + 1) % 100
         prefix = "%02d" % self.seq
         payload = ("%s%s%+04d" % (prefix, operation, value)).encode().ljust(15, b"\0")
@@ -96,8 +107,19 @@ class Agent:
         buf = bytearray()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            if observer:
+                observer(None)
             buf.extend(self.port.read(64))
             while buf:
+                if observer and buf[0] == ord('#'):
+                    end = buf.find(b'\n')
+                    if end < 0:
+                        if len(buf) > 512:
+                            raise ValueError("动态遥测行过长")
+                        break
+                    observer(bytes(buf[:end]).decode('ascii').strip())
+                    del buf[:end+1]
+                    continue
                 if buf[0] != 255:
                     del buf[0]
                     continue
@@ -114,7 +136,7 @@ class Agent:
                 result = f[2:17].split(b"\0", 1)[0].decode("ascii", "replace")
                 if f[1] == ord("G") and result.startswith(prefix):
                     return result[2:]
-        if operation not in ("Q", "V", "I", "H"):
+        if operation not in ("Q", "V", "I", "H", "q"):
             self.uncertain = True
         raise ValueError("标定固件未应答；动作状态未知，未自动重试。请检查固件/串口。")
 
@@ -145,11 +167,48 @@ class Agent:
             )
         return result
 
+    def servo_installation(self, action, value, confirmed):
+        """调用方持有串口锁；独立读取回转PWM，不依赖准备位、IMU或相机。"""
+        if self.exchange("Q", 0, 4) != "DUAL CAM V1":
+            raise ValueError("请烧录新版 DualCameraCalibration.hex")
+        def read():
+            raw = self.exchange("q", 0, 4)
+            match = re.fullmatch(r"W(\d{4})A(\d{4})", raw)
+            if not match:
+                raise ValueError("固件不支持回转独立调试，请更新标定固件")
+            return dict(servo_installation=True, pwm_us=int(match[1]),
+                        yaw_deg=int(match[2])/10, uncertain=self.uncertain,
+                        pose_source="PWM输出估计，非机械角度反馈", ready=False)
+        pose = read()
+        if action == "servo_query":
+            return pose
+        if self.uncertain:
+            raise ValueError("上次动作状态未知，先核对实物并恢复会话")
+        if not confirmed:
+            raise ValueError("先确认回转路径无干涉")
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not (-5 <= value <= 5) or value == 0:
+            raise ValueError("每次点动±0.1～5°")
+        number = round(value*10)
+        if abs(number-value*10)>1e-6 or not 0<=pose['yaw_deg']+value<=360:
+            raise ValueError("角度超出0～360°或步进不是0.1°的倍数")
+        status = self.exchange("j", number)
+        if status != "DONE":
+            if status != "RANGE":
+                self.uncertain = True
+            raise ValueError("回转未确认完成："+status)
+        try:
+            return read()
+        except Exception:
+            self.uncertain = True
+            raise
+
     def motion(self, action, value=0, confirmed=False):
         """唯一的标定运动入口：校验固件、确认状态、单位及范围后发送一次。"""
         if not self.serial_lock.acquire(False):
             raise ValueError("已有指令执行中")
         try:
+            if action in ("servo_query", "servo_jog"):
+                return self.servo_installation(action, value, confirmed)
             pose = self.pose()
             if action == "query":
                 return pose
@@ -193,6 +252,10 @@ class Agent:
                 ):
                     raise ValueError("升降绝对值0～135 mm，每次变化不超过10 mm")
                 op, number = "D", int(value)
+            elif action == "tray_index":
+                if value not in (1,2,3) or not pose.get("ready") or pose["lift_mm"] != 0 or pose["push_mm"] > 10:
+                    raise ValueError("料盘分度前须抬起并收臂至10mm内")
+                op, number = "J", int(value)
             elif action in ("prepare", "open", "close"):
                 if action == "close" and not pose.get("ready"):
                     raise ValueError("先建立准备位")
@@ -207,6 +270,15 @@ class Agent:
             return self.pose()
         finally:
             self.serial_lock.release()
+
+    def move_pose(self, target, confirmed):
+        """抬升→收臂→回转→伸出→下降；使用G协议整段指令，保留握爪状态。"""
+        from calibration_trial import move_pose
+        return move_pose(self, target, confirmed)
+
+    def trial(self, config, color, confirmed):
+        from calibration_trial import run_trial
+        return run_trial(self, config, color, confirmed)
 
     def close(self):
         if self.camera:
@@ -241,14 +313,16 @@ def serve(host, port, token, agent):
             try:
                 path = urlparse(self.path)
                 if path.path == "/health":
-                    self.send(200, dict(version="dual-agent-v1", devices=DEVICES))
+                    self.send(200, dict(version="dual-agent-v1", devices=DEVICES,
+                                        baud=115200, capabilities=['native-camera-v1', 'pose-transaction-v1','single-trial-v1','placement-pose-v1','measured-baseline-v1']))
                     return
                 if path.path != "/frame":
                     self.send(404, {})
                     return
                 q = parse_qs(path.query)
                 preview = q.get("preview", ["0"])[0] == "1"
-                data, meta = agent.frame(q.get("camera", ["station"])[0], preview)
+                data, meta = agent.frame(q.get("camera", ["station"])[0], preview,
+                                        q.get('native', ['0'])[0] == '1')
                 self.send(
                     200,
                     data,
@@ -264,15 +338,22 @@ def serve(host, port, token, agent):
                 return
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if self.path != "/motion" or not 0 < size < 2048:
+                if self.path not in ("/motion", "/pose", "/trial", "/cancel", "/baseline") or not 0 < size <= 262144:
                     raise ValueError("request")
                 d = json.loads(self.rfile.read(size))
-                self.send(
-                    200,
-                    agent.motion(
-                        d["action"], d.get("value", 0), d.get("confirmed") is True
-                    ),
-                )
+                if self.path == "/cancel":
+                    agent.trial_cancel.set()
+                    result = dict(cancel_requested=True)
+                elif self.path == "/trial":
+                    result = agent.trial(d["config"], d["color"], d.get("confirmed") is True)
+                elif self.path == "/baseline":
+                    from calibration_trial import baseline
+                    result = baseline(agent, d['push'], d['lift'], d.get('confirmed') is True)
+                elif self.path == "/pose":
+                    result = agent.move_pose(d["target"], d.get("confirmed") is True)
+                else:
+                    result = agent.motion(d["action"], d.get("value", 0), d.get("confirmed") is True)
+                self.send(200, result)
             except Exception as exc:
                 self.send(409, dict(error=str(exc)))
 

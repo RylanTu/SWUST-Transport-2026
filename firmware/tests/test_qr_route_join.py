@@ -1,3 +1,4 @@
+from build_profile import profile_flags
 """Compile and exercise the production QR route join against the real planner."""
 from source_for_tests import read_main
 from pathlib import Path
@@ -111,11 +112,8 @@ def test_joined_route():
         c_path = Path(directory) / 'qr_route.c'
         exe_path = Path(directory) / 'qr_route.exe'
         for curves in (1, 0):
-            nav = NAV
-            flags=dict(re.findall(r'^#define (\w+) ([01])$',
-                (ROOT/'firmware/app/robot_config.h').read_text(encoding='utf-8'),re.M))
-            flags['NAV_CURVE_ENABLED']=str(curves)
-            defines=['-DROBOT_BUILD_CONFIG_H']+['-D'+k+'='+v for k,v in flags.items()]
+            nav = ''
+            defines=profile_flags(directory,NAV_CURVE_ENABLED=curves)
             source = ('#include <stdint.h>\n#include <stdlib.h>\n' + nav + '\n' +
                       GRAPH + '\n' + HARNESS + JOIN + SUITE)
             c_path.write_text(source, encoding='utf-8')

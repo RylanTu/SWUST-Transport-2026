@@ -1,3 +1,4 @@
+from camera_bindings import CAMERA_SIZES, CAMERA_FPS
 """离线与实时识别模块，导入时不打开串口或摄像头。"""
 
 import argparse
@@ -415,7 +416,7 @@ def material_top_circles(
         coverage = scores[code]
         # 亮度通道只补充灰度边缘弱或反光的颜色。
         # 红色在亮度通道要求更强整圆及顶面证据，黄色和浅蓝规则不变。
-        if source and code not in ("3", "4", "5"):
+        if source == 1 and code not in ("3", "4", "5"):
             if code != "1" or support < 0.9 or coverage < 0.85:
                 continue
         # 黑圆也可能是夹爪或车轮，需标定后明确允许。
@@ -456,6 +457,18 @@ def material_top_circles(
                 <= np.percentile(local_hsv[:, :, 2][red_ring > 0], 25) + 5
             ):
                 continue
+        # 顶面外缘通常有沿圆周一致的亮度落差；反光纹理的小圆只有局部落差。
+        # 仅作为候选排序的辅助证据，不要求暗物块比白色地面亮。
+        rim_values = []
+        for factor in (0.85, 1.12):
+            rx = np.clip(np.rint(u + factor*r*np.cos(angles)).astype(int), 0, gray.shape[1]-1)
+            ry = np.clip(np.rint(v + factor*r*np.sin(angles)).astype(int), 0, gray.shape[0]-1)
+            rim_values.append(hsv[ry, rx, 2].astype(float))
+        rim_contrast = max(0., float(np.mean(rim_values[0]-rim_values[1] > 8)) - .5)
+        # 细尺度只用于找回反光红顶面；必须同时有完整圆缘和连续外侧落差，
+        # 不让新增的纹理候选进入普通颜色/底环筛选。
+        if source == 2 and (code != "1" or support < .9 or coverage < .7 or rim_contrast < .2):
+            continue
         rows.append(
             dict(
                 u=float(u),
@@ -465,6 +478,7 @@ def material_top_circles(
                 coverage=coverage,
                 support=support,
                 quality=quality,
+                rim_contrast=rim_contrast,
                 black_geometry=bool(black_valid),
             )
         )
@@ -482,7 +496,9 @@ def material_top_circles(
     # 顶面与较大底环可能近乎同心；保留明显不同半径供几何筛选。
 
     selected = []
-    for row in sorted(rows, key=lambda row: row["quality"], reverse=True):
+    # 重叠抑制也使用外缘证据，否则小反光圆会先把真实顶面候选删除，
+    # 后面的几何筛选再准确也找不回已丢掉的圆。
+    for row in sorted(rows, key=lambda row: row["quality"] + row["rim_contrast"], reverse=True):
         if any(
             row["color"] == other["color"]
             and min(row["r"], other["r"]) / max(row["r"], other["r"]) >= 0.82
@@ -608,11 +624,12 @@ def open_camera(camera, backend=None, group="material", draft=False, size=(640, 
         and (camera.startswith("/dev/video") or camera.startswith("/dev/v4l/by-path/"))
     ):
         node = "/dev/video%d" % camera if isinstance(camera, int) else camera
+        width, height = CAMERA_SIZES["station" if group == "ring" else "gripper"]
         camera = (
-            "v4l2src device=%s ! image/jpeg, width=(int)1920, height=(int)1080 ! "
+            "v4l2src device=%s ! image/jpeg, width=(int)%d, height=(int)%d, framerate=(fraction)%d/1 ! "
             "jpegdec ! videoconvert ! video/x-raw, format=(string)BGR ! "
             "appsink max-buffers=1 drop=true sync=false"
-        ) % json.dumps(node)
+        ) % (json.dumps(node), width, height, CAMERA_FPS["station" if group == "ring" else "gripper"])
         backend = cv2.CAP_GSTREAMER
     capture = (
         cv2.VideoCapture(camera)

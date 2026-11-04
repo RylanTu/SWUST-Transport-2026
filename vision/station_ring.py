@@ -543,6 +543,13 @@ def find_station_center(
             cv2.BORDER_CONSTANT,
         )
         sx, sy, pad = 3264 / 636, 2464 / 480, 2
+    elif shape == (1080, 1920):
+        # 三圆USB相机原生1080p：与working_frame一致，居中裁1440宽。
+        # 保留裁剪原像素供圆环精拟合，输出仍为640×480工作坐标。
+        frame = frame[:, 240:1680]
+        view = cv2.resize(frame, (640, 480), interpolation=cv2.INTER_AREA)
+        sx = sy = 2.25
+        pad = 0
     elif shape == (480, 640):
         view = frame
         sx = sy = 1.0

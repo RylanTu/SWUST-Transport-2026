@@ -16,6 +16,7 @@ harness=r'''
 #define PLACE_STAGE_TEMP_STACK 2
 static int now,pe,le,ye,match_stats,released,advanced,descending,transfer;
 static float p,l,y,pt,lt,yt,yfrom;
+static uint8_t held_alignment_ready; /* 本入口验证普通取放；持料路径另有专测。 */
 static uint8_t rough_pickup_transition_pending,rough_first_pickup_slot=1,rough_pickup_prepared_slot;
 static void tick(int t){if(t<now)return; if(t>=pe)p=pt;if(t>=le)l=lt;
  if(t>=ye)y=yt;else if(ye>now)y+=(yt-y)*(t-now)/(ye-now);now=t;}

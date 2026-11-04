@@ -1,5 +1,5 @@
 """Raw-material communication regressions without cameras or serial devices."""
-from source_for_tests import read_main
+from source_for_tests import read_main, c_function
 import ast
 from pathlib import Path
 import subprocess
@@ -26,7 +26,7 @@ class RawWaitTests(unittest.TestCase):
         code = read_main(ROOT/'firmware/app/main.c')
         start = code.index('uint8_t wait_serial_message(', code.index('void hmi_show_vision_point'))
         end = code.index('uint8_t vision_query(', start)
-        function = code[start:end]
+        function = c_function(code, 'wait_serial_message')
         stubs = r"""
 #include <stdint.h>
 #include <assert.h>
@@ -36,7 +36,7 @@ static uint8_t qr_request_inflight,station_prefetched_command;
 static unsigned ticks, ready_at, error_at, timed_out;
 void Serial_ClearRxPacket(void) { ticks=0; Serial_RxFlag=0; Serial_RxType=0; timed_out=0; }
 void Serial_SendByte(uint8_t c) {(void)c;}
-uint8_t Serial_GetRxMessage(uint8_t t) {(void)t;return ticks>=ready_at;}
+uint8_t Serial_GetRxMessage(uint8_t t) {return t==SERIAL_MSG_ERROR ? Serial_RxFlag : ticks>=ready_at;}
 uint8_t Serial_GetRxFlag(void) {Serial_RxFlag=0;return 1;}
 void hmi_show_vision_state(const char *s) {if(s[4]=='T') timed_out=1;}
 void delay_ms1(unsigned ms) {(void)ms;if(++ticks==error_at){Serial_RxFlag=1;Serial_RxType=69;}assert(ticks<3000);}

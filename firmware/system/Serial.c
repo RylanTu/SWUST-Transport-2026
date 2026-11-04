@@ -1,6 +1,7 @@
 #include "robot_config.h"
 #include "stm32f4xx.h"                  // Device header
 #include "Serial.h"
+#include "motion_raw_log.h"
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -12,6 +13,23 @@ volatile uint8_t Serial_RxType = 0;
 volatile uint8_t Serial_RxFlag = 0;
 int code1[3] = {0,0,0};
 int code2[3] = {0,0,0};
+/* 中断只写待取邮箱；Serial_RxPacket 是前台快照，解析期间不会被新帧改写。 */
+static uint8_t ordinary_payload[SERIAL_PAYLOAD_SIZE];
+static volatile uint8_t ordinary_type;
+static volatile uint8_t dynamic_pending;
+static uint8_t dynamic_payload[SERIAL_PAYLOAD_SIZE];
+
+uint8_t Serial_TakeDynamic(uint8_t payload[SERIAL_PAYLOAD_SIZE])
+{
+    uint32_t saved=__get_PRIMASK();
+    uint8_t ready,i;
+    __disable_irq();
+    ready=dynamic_pending;
+    if(ready) for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) payload[i]=dynamic_payload[i];
+    dynamic_pending=0;
+    __set_PRIMASK(saved);
+    return ready;
+}
 
 /**
   * 函    数：串口初始化
@@ -46,7 +64,7 @@ void Serial_Init(void)
 	
 	/*USART初始化*/
 	USART_InitTypeDef USART_InitStructure;					//定义结构体变量
-	USART_InitStructure.USART_BaudRate = FLOW_RAW_CAPTURE_MODE ? 921600 : 9600;				//波特率
+	USART_InitStructure.USART_BaudRate = MOTION_RAW_LOG_ACTIVE ? MOTION_RAW_LOG_BAUD : (FLOW_RAW_CAPTURE_MODE ? FLOW_RAW_OUTPUT_BAUD : ((DYNAMIC_GRASP_ENABLED || DUAL_CAMERA_CALIBRATION_MODE) ? DYNAMIC_GRASP_BAUD : 9600));
 	USART_InitStructure.USART_HardwareFlowControl = USART_HardwareFlowControl_None;	//硬件流控制，不需要
 	USART_InitStructure.USART_Mode = USART_Mode_Tx | USART_Mode_Rx;	//模式，发送模式和接收模式均选择
 	USART_InitStructure.USART_Parity = USART_Parity_No;		//奇偶校验，不需要
@@ -70,6 +88,7 @@ void Serial_Init(void)
 	
 	/*USART使能*/
 	USART_Cmd(USART1, ENABLE);								//使能USART1，串口开始运行
+    motion_raw_init();
 }
 
 
@@ -108,11 +127,21 @@ void Serial_SendArray(uint8_t *Array, uint16_t Length)
   */
 void Serial_SendString(char *String)
 {
-	uint8_t i;
-	for (i = 0; String[i] != '\0'; i ++)//遍历字符数组（字符串），遇到字符串结束标志位后停止
-	{
-		Serial_SendByte(String[i]);		//依次调用Serial_SendByte发送每个字节数据
-	}
+    /* 不用8位索引；长于255字节的诊断行也必须正确结束。仅供前台调用。 */
+    if(!String) return;
+    while(*String) Serial_SendByte((uint8_t)*String++);
+}
+
+void Serial_Printf(char *format, ...)
+{
+    char text[160];
+    int length;
+    va_list args;
+    va_start(args,format);
+    length=vsnprintf(text,sizeof(text),format,args);
+    va_end(args);
+    /* 前台遥测有界输出；禁止从中断调用。截断的控制行不发送。 */
+    if(length>0 && length<(int)sizeof(text)) Serial_SendArray((uint8_t *)text,(uint16_t)length);
 }
 
 /**
@@ -147,35 +176,46 @@ void Serial_SetTxType(uint8_t message_type)
   * 参    数：无
   * 返 回 值：串口接收数据包标志位，范围：0~1，接收到数据包后，标志位置1，读取后标志位自动清零
   */
+/* 匹配、复制、消费同处一个极短临界区；恢复调用者原有中断状态。
+ * expected_type==0 表示任意类型。未匹配不能消费，也不能改写前台快照。 */
+uint8_t Serial_TakeMessage(uint8_t expected_type, uint8_t *type, uint8_t *payload)
+{
+    uint32_t saved=__get_PRIMASK();
+    uint8_t ready,i;
+    __disable_irq();
+    ready=Serial_RxFlag && (!expected_type || ordinary_type==expected_type);
+    if(ready) {
+        *type=ordinary_type;
+        for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) payload[i]=ordinary_payload[i];
+        Serial_RxFlag=0;
+    }
+    __set_PRIMASK(saved);
+    return ready;
+}
+
 uint8_t Serial_GetRxFlag(void)
 {
-	if (Serial_RxFlag == 1)			//如果标志位为1
-	{
-		Serial_RxFlag = 0;
-		return 1;					//则返回1，并自动清零标志位
-	}
-	return 0;						//如果标志位为0，则返回0
+    return Serial_GetRxMessage(0);
 }
 
 uint8_t Serial_GetRxMessage(uint8_t expected_type)
 {
-	if ((Serial_RxFlag == 1) && (Serial_RxType == expected_type))
-	{
-		Serial_RxFlag = 0;
-		return 1;
-	}
-	return 0;
+    uint8_t type,payload[SERIAL_PAYLOAD_SIZE],i;
+    if(!Serial_TakeMessage(expected_type,&type,payload)) return 0;
+    Serial_RxType=type;
+    for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) Serial_RxPacket[i]=payload[i];
+    return 1;
 }
 
 void Serial_ClearRxPacket(void)
 {
-	uint8_t i;
-	Serial_RxFlag = 0;
-	Serial_RxType = 0;
-	for (i = 0; i < SERIAL_PAYLOAD_SIZE; i ++)
-	{
-		Serial_RxPacket[i] = 0;
-	}
+    uint32_t saved=__get_PRIMASK();
+    uint8_t i;
+    __disable_irq();
+    Serial_RxFlag=0;
+    __set_PRIMASK(saved);
+    Serial_RxType=0;
+    for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) Serial_RxPacket[i]=0;
 }
 
 static uint8_t RxState = 0;		//定义表示当前状态机状态的静态变量
@@ -198,6 +238,7 @@ void USART1_IRQHandler(void)
 	static uint8_t pRxPacket = 0;	//定义表示当前接收数据位置的静态变量
 	static uint8_t checksum = 0;
 	static uint8_t received_checksum = 0;
+    static uint8_t incoming_type,incoming[SERIAL_PAYLOAD_SIZE];
 	if (USART_GetITStatus(USART1, USART_IT_RXNE) == SET)		//判断是否是USART1的接收事件触发的中断
 	{
 		uint8_t RxData = USART_ReceiveData(USART1);				//读取数据寄存器，存放在接收的数据变量
@@ -217,14 +258,14 @@ void USART1_IRQHandler(void)
 		/*状态1：消息类型*/
 		else if (RxState == 1)
 		{
-			Serial_RxType = RxData;
+			incoming_type = RxData;
 			checksum ^= RxData;
 			RxState = 2;
 		}
 		/*状态2：15字节载荷*/
 		else if (RxState == 2)
 		{
-			Serial_RxPacket[pRxPacket] = RxData;	//将数据存入数据包数组的指定位置
+			incoming[pRxPacket] = RxData;
 			checksum ^= RxData;
 			pRxPacket ++;				//数据包的位置自增
 			if (pRxPacket >= SERIAL_PAYLOAD_SIZE)
@@ -243,7 +284,16 @@ void USART1_IRQHandler(void)
 		{
 			if ((RxData == 0xFE) && (received_checksum == checksum))
 			{
-				Serial_RxFlag = 1;		//接收数据包标志位置1，成功接收一个数据包
+                uint8_t i;
+                if(incoming_type==SERIAL_MSG_DYNAMIC) {
+                    for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) dynamic_payload[i]=incoming[i];
+                    dynamic_pending=1;
+                } else {
+                    /* 半帧或坏校验不能污染上一条合法回复。 */
+                    for(i=0;i<SERIAL_PAYLOAD_SIZE;i++) ordinary_payload[i]=incoming[i];
+                    ordinary_type=incoming_type;
+                    Serial_RxFlag=1;
+                }
 			}
 			RxState = 0;
 		}

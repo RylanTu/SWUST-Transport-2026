@@ -7,6 +7,21 @@ import recognition as r
 
 
 class HighResolutionTests(unittest.TestCase):
+ def test_reflective_center_survives_mirror_and_exposure_changes(self):
+  from pathlib import Path
+  from material_center_calibration import select_top_candidate,candidate_region_is_full
+  original=cv2.imread(str(Path(__file__).with_name('testdata')/'raw_reflective_top.jpg'))
+  for mirror in (False,True):
+   for gain in (.85,1.,1.15):
+    frame=cv2.convertScaleAbs(original,alpha=gain)
+    target=np.array([340.5,163.5]);cx=343.4
+    if mirror:
+     frame=cv2.flip(frame,1);target[0]=frame.shape[1]-1-target[0];cx=frame.shape[1]-1-cx
+    rows=[row for row in r.material_top_circles(frame,expected_radius=None,hough_param2=15) if row['color']=='1']
+    selected=select_top_candidate(rows,dict(ground_h=np.eye(3),camera_x_mm=cx,camera_y_mm=228.7))
+    with self.subTest(mirror=mirror,gain=gain):
+     self.assertLess(np.linalg.norm(np.array([selected['u'],selected['v']])-target),3)
+     self.assertTrue(candidate_region_is_full(frame,selected,'1',r.color_mask))
  def test_saved_full_tops_survive_base_rim_and_background_color(self):
   from pathlib import Path
   from material_center_calibration import select_top_candidate,candidate_region_is_full

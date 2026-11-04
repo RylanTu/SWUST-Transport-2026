@@ -21,6 +21,11 @@ int main(void) {
  for(unsigned i=0;i<100;i++)
   integral=heading_integral_step(integral,1,NAV_HEADING_KI,
       NAV_HEADING_I_ACTIVE_DEG,NAV_HEADING_I_MAX_OUTPUT,25);
+ /* 当前平移I=0，应一直保持零；积分器本身用显式非零测试增益验证。 */
+ assert(NAV_HEADING_KI==0 ? integral==0 : (integral>0 && integral<=NAV_HEADING_I_MAX_OUTPUT));
+ for(unsigned i=0;i<100;i++)
+  integral=heading_integral_step(integral,1,0.5f,
+      NAV_HEADING_I_ACTIVE_DEG,NAV_HEADING_I_MAX_OUTPUT,25);
  assert(integral>0 && integral<=NAV_HEADING_I_MAX_OUTPUT);
  assert(heading_integral_step(integral,4,NAV_HEADING_KI,
       NAV_HEADING_I_ACTIVE_DEG,NAV_HEADING_I_MAX_OUTPUT,25)==0);

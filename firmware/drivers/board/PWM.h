@@ -22,6 +22,7 @@ void set_zhuashou_he(void);
 void set_zhuashou_kai(void);
 /* 所有舵机接口角度都为实际输出角，不加偏置。 */
 void set_yuantai_Angle(float target, float time);
+void set_yuantai_calibration_angle(float target);
 int yuantai_motion_done(void);
 int arm_yaw_outside_tray(void);
 uint32_t pwm_millis(void);

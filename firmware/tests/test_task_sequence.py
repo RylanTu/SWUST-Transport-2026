@@ -40,6 +40,7 @@ static unsigned active_batch,mode,step,departure,raw_grips,raw_releases,closed,t
 static void hmi_show_stats(MatchStats *s,const char *text) {(void)s;(void)text;}
 static void hmi_show_vision_state(const char *text) {(void)text;}
 static int align_station(int a,int b) {(void)a;(void)b;return 1;}
+static int station_prepare_first_piece(unsigned platform,unsigned slot,unsigned stage,unsigned coarse,unsigned fine) {assert(stage==mode && step==0 && platform==1 && slot>=1 && slot<=3 && coarse && fine);return 1;}
 static int placement_stage_ready(int a) {(void)a;return 1;}
 static uint8_t expected_slot(unsigned i) {
  if(mode==0) return active->rough_slot[active_batch][i];

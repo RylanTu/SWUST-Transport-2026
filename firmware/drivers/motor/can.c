@@ -1,5 +1,12 @@
 #include "can.h"
+#include "motion_raw_log.h"
+#define CAN_RAW_SUBMIT(frame,box,cmd) motion_raw_can(2,(frame)->ExtId,(frame)->IDE,(frame)->RTR,(frame)->DLC,box,(frame)->Data,(cmd)->ticket,(cmd)->batch)
+#define CAN_RAW_RESULT(box,status,reason,cmd) motion_raw_tx_result(box,status,reason,(cmd)->ticket,(cmd)->batch)
+#include "can_position_trace.h"
+static void can_position_trace_sent(const uint8_t *data,unsigned len,uint32_t batch,unsigned sync_address);
+#define CAN_POSITION_TRACE_SENT(cmd) can_position_trace_sent((cmd)->data,(cmd)->len,(cmd)->batch,can_sync_address)
 #include "can_tx_ordered.h"
+
 
 /**********************************************************
 ***	ZDT_X57步进闭环控制例程
@@ -14,17 +21,68 @@ uint8_t can_RxFlag = 0;
 uint8_t test4 = 0;
 
 __IO CAN_t can = {0};
-static volatile int32_t chassis_position[4];
-static volatile uint32_t chassis_sequence[4];
-uint32_t chassis_position_snapshot(uint8_t addr,int32_t *position)
+static volatile int32_t motor_actual_position[6];
+static volatile uint32_t motor_actual_sequence[6];
+static volatile uint32_t motor_actual_received_ms[6];
+extern uint32_t pwm_sample_millis(void);
+/* 记录完整FD与FF发送完成的批次；失败/过期的队列项不会进入已发送快照。 */
+static CanPositionTrace position_tx_staged[4],position_tx_sent[4];
+static void can_position_trace_sent(const uint8_t *d,unsigned len,uint32_t batch,unsigned sync_address)
 {
-    uint32_t sequence,check;
-    if(addr<1 || addr>4) return 0;
-    do {
-        sequence=chassis_sequence[addr-1];
-        *position=chassis_position[addr-1];
-        check=chassis_sequence[addr-1];
-    } while(sequence!=check);
+    unsigned i;
+    if(len==13 && d[0]>=1 && d[0]<=4 && d[1]==0xFD && d[10] && d[11]) {
+        CanPositionTrace *p=&position_tx_staged[d[0]-1];
+        uint32_t magnitude=((uint32_t)d[6]<<24)|((uint32_t)d[7]<<16)|((uint32_t)d[8]<<8)|d[9];
+        p->target=d[2]?-(int32_t)magnitude:(int32_t)magnitude;
+        p->rpm=((uint16_t)d[3]<<8)|d[4];p->batch=batch;
+    } else if(d[1]==0xFF && batch) {
+        for(i=0;i<4;i++) if(position_tx_staged[i].batch==batch && (!sync_address || sync_address==i+1)) {
+            position_tx_sent[i]=position_tx_staged[i];
+            position_tx_sent[i].sent_ms=pwm_sample_millis();
+        }
+    }
+}
+void chassis_position_tx_snapshot(uint8_t address,CanPositionTrace *out)
+{
+    uint32_t saved=__get_PRIMASK();__disable_irq();
+    if(address>=1 && address<=4) *out=position_tx_sent[address-1];
+    else {out->target=0;out->rpm=0;out->batch=out->sent_ms=0;}
+    __set_PRIMASK(saved);
+}
+/* 接收时刻与值、序号原子读取，不能把控制周期发现新回复的时刻当采样时刻。 */
+uint32_t chassis_position_timed_snapshot(uint8_t address,int32_t *position,uint32_t *received_ms)
+{
+    uint32_t saved,sequence=0;
+    if(address<1 || address>4) return 0;
+    saved=__get_PRIMASK();__disable_irq();
+    sequence=motor_actual_sequence[address-1];
+    *position=motor_actual_position[address-1];*received_ms=motor_actual_received_ms[address-1];
+    __set_PRIMASK(saved);return sequence;
+}
+
+
+/* 0x36没有电机采样时间字段。这里只记录CAN完整接收时刻，不能冒充采样时刻。
+ * 同一次临界区读取值、序号、接收时间，避免两个反馈拼成一个快照。 */
+uint32_t arm_position_timed_snapshot(uint8_t addr,int32_t *position,uint32_t *received_ms)
+{
+    uint32_t saved,sequence;
+    if(addr<5 || addr>6) return 0;
+    saved=__get_PRIMASK();__disable_irq();
+    sequence=motor_actual_sequence[addr-1];
+    *position=motor_actual_position[addr-1];
+    *received_ms=motor_actual_received_ms[addr-1];
+    __set_PRIMASK(saved);
+    return sequence;
+}
+static uint32_t motor_position_snapshot(uint8_t addr,int32_t *position)
+{
+    uint32_t saved,sequence;
+    if(addr<1 || addr>6) return 0;
+    /* Read position and sequence in one IRQ-protected snapshot. */
+    saved=__get_PRIMASK();__disable_irq();
+    sequence=motor_actual_sequence[addr-1];
+    *position=motor_actual_position[addr-1];
+    __set_PRIMASK(saved);
     return sequence;
 }
 
@@ -38,6 +96,8 @@ void CAN1_RX0_IRQHandler (void)
 {
 	// 接收一包数据
 	CAN_Receive(CAN1, CAN_FIFO0, (CanRxMsg *)(&can.CAN_RxMsg));
+    motion_raw_can(1,can.CAN_RxMsg.IDE==CAN_Id_Extended?can.CAN_RxMsg.ExtId:can.CAN_RxMsg.StdId,
+        can.CAN_RxMsg.IDE,can.CAN_RxMsg.RTR,can.CAN_RxMsg.DLC,can.CAN_RxMsg.FMI,can.CAN_RxMsg.Data,0,0);
 
 //	if(can.CAN_RxMsg.Data[1] == 0x9F && can.CAN_RxMsg.ExtId == 0x00000200){
 //		can.CAN_RxMsg.Data[1] = 0x00;
@@ -50,15 +110,16 @@ void CAN1_RX0_IRQHandler (void)
     {
         uint32_t addr=can.CAN_RxMsg.ExtId>>8;
         if(can.CAN_RxMsg.IDE==CAN_Id_Extended &&
-           (can.CAN_RxMsg.ExtId&255)==0 && addr>=1 && addr<=4 &&
+           (can.CAN_RxMsg.ExtId&255)==0 && addr>=1 && addr<=6 &&
            can.CAN_RxMsg.DLC==7 && can.CAN_RxMsg.Data[0]==0x36 &&
            can.CAN_RxMsg.Data[1]<=1 && can.CAN_RxMsg.Data[6]==0x6B) {
             uint32_t magnitude=((uint32_t)can.CAN_RxMsg.Data[2]<<24)|
                 ((uint32_t)can.CAN_RxMsg.Data[3]<<16)|
                 ((uint32_t)can.CAN_RxMsg.Data[4]<<8)|can.CAN_RxMsg.Data[5];
             if(magnitude<=0x7fffffffUL) {
-                chassis_position[addr-1]=can.CAN_RxMsg.Data[1] ? -(int32_t)magnitude:(int32_t)magnitude;
-                ++chassis_sequence[addr-1];
+                motor_actual_position[addr-1]=can.CAN_RxMsg.Data[1] ? -(int32_t)magnitude:(int32_t)magnitude;
+                motor_actual_received_ms[addr-1]=pwm_sample_millis();
+                ++motor_actual_sequence[addr-1];
             }
         }
     }
@@ -115,4 +176,19 @@ uint8_t can_GetRxFlag(void)
 		return 1;					//则返回1，并自动清零标志位
 	}
 	return 0;						//如果标志位为0，则返回0
+}
+
+uint32_t chassis_position_snapshot(uint8_t addr,int32_t *position)
+{
+    return addr>=1 && addr<=4 ? motor_position_snapshot(addr,position):0;
+}
+uint32_t arm_position_snapshot(uint8_t addr,int32_t *position)
+{
+    return addr>=5 && addr<=6 ? motor_position_snapshot(addr,position):0;
+}
+
+/* 队列失败计数；CAN发送成功不等于电机应用层确认。 */
+uint32_t can_motion_failure_count(void)
+{
+    return can_sync_skipped+can_tx_failures+can_queue_dropped;
 }

@@ -28,12 +28,18 @@ class VisionSerial:
                 "ascii", errors="ignore"
             )
         self.pending = self.pending.lstrip("\r\n ")
-        if self.pending.startswith(("~", "&")):
+        if self.pending.startswith(("~", "&", "#")):
             if "\n" not in self.pending:
-                if len(self.pending) > 32:
+                if len(self.pending) > (160 if self.pending.startswith("#") else 32):
                     self.pending = ""
                 return None
             command, self.pending = self.pending.split("\n", 1)
+            if command.startswith("#D,"):
+                # 连续遥测只处理最新完整帧，慢一次检测不能积压出一串过期动作。
+                # 不跨结束报文或其他命令合并，保留会话边界顺序。
+                session = command.split(",", 2)[1]
+                while self.pending.startswith("#D," + session + ",") and "\n" in self.pending:
+                    command, self.pending = self.pending.split("\n", 1)
             return command.strip()
         if not self.pending:
             return None

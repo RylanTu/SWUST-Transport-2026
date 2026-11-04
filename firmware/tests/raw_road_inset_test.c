@@ -17,8 +17,8 @@ int main(void)
     assert(points[4].y-points[1].y==925-NAV_RAW_ROAD_INSET_MM);
     /* The raw-to-rough compensation is applied on the final N5->N8 leg.
      * Negative means extending the move. */
-    assert((points[7].y-points[1].y)-NAV_RAW_TO_ROUGH_SHORTEN_MM==1870.0f);
-    assert(NAV_FIRST_RAW_LATERAL_EXTRA_MM<0.0f);
+    assert((points[7].y-points[1].y)-NAV_RAW_TO_ROUGH_SHORTEN_MM==1850.0f-NAV_RAW_ROAD_INSET_MM-NAV_ROUGH_ROAD_INSET_MM-NAV_RAW_TO_ROUGH_SHORTEN_MM);
+    assert(NAV_FIRST_RAW_LATERAL_EXTRA_MM==0.0f);
     puts("raw road inset: N3 corner and N2 arrival use the configured safety inset");
     return 0;
 }

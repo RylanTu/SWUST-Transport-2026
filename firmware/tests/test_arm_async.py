@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PWM = (ROOT / 'firmware/drivers/board/PWM.c').read_text(encoding='gbk')
-FUNCTIONS = PWM[PWM.index('static AxisMotionTiming push_motion='):]
+FUNCTIONS = PWM[PWM.index('static AxisMotionTiming push_motion='):PWM.index('float arm_yaw_estimated_deg')]
 HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>

@@ -1,6 +1,18 @@
 #ifndef ROBOT_CONFIG_H
 #define ROBOT_CONFIG_H
 #include <stdint.h>
+/* 原始运动日志：保持完整纯运动路线；USART1仅供被动采集，1M波特率。
+ * 关闭此标志恢复原串口波特率。不要与视觉/标定串口服务同时使用。 */
+#ifndef MOTION_RAW_LOG_ENABLED
+#define MOTION_RAW_LOG_ENABLED 1
+#endif
+#define MOTION_RAW_LOG_BAUD 1000000U
+/* 只在完整纯运动入口生效，标定/正式视觉等入口保留原串口协议。 */
+#define MOTION_RAW_LOG_ACTIVE (MOTION_RAW_LOG_ENABLED && BASIC_MOTION_ONLY && !DUAL_CAMERA_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !MOTION_CALIBRATION_MODE && !FLOW_RAW_CAPTURE_MODE && !DYNAMIC_GRASP_ENABLED && !NAV_MOTION_STATION_VISION)
+/* 回转舵机实测PWM角；所有调用共享同一基准。 */
+#define ARM_HOME_YAW_DEG 73.1f
+#define ARM_TRAY_YAW_DEG 155.2f
+#define ARM_FORWARD_YAW_DEG 283.5f
 /* 统一配置：功能开关、导航、抓放、映射和启动姿态。 */
 
 /* 配置分区：功能标志位 */
@@ -8,7 +20,7 @@
 #define ROBOT_BUILD_CONFIG_H
 /* 0正式比赛；1停车网页放置标定。 */
 #define PLACEMENT_CALIBRATION_MODE 0
-/* Dedicated A4 dual-camera calibration firmware; normal image remains separate. */
+/* 1启用统一视觉/舵机标定；直接用当前Keil工程编译烧录。0关闭。 */
 #define DUAL_CAMERA_CALIBRATION_MODE 0
 #if DUAL_CAMERA_CALIBRATION_MODE
 #undef PLACEMENT_CALIBRATION_MODE
@@ -18,6 +30,47 @@
 /* 整路线脉冲比例测试；屏幕IMU标定仍可使用。 */
 #define NAV_RATIO_TEST_MODE 0
 #define NAV_DISTANCE_TEST_MODE 0
+/* 独立底盘运动校准状态：0关闭；1直线四方向；2四种90度转弯；
+ * 3直线+转弯完整八段；4多距离直线（400/800/1600mm）。
+ * 每段需重新按屏幕发车，结束后保持位置等待尺量。
+ * 开启时优先于原始光流四向试验、纯跑图及视觉标定；光流仅记录。
+ * 当前默认0：关闭校准，使用纯运动路线；需要校准时再选择1—4。 */
+#ifndef MOTION_CALIBRATION_MODE
+#define MOTION_CALIBRATION_MODE 0
+#endif
+/* 子项目：0执行当前主模式的全部项目；非0只执行下面明确列出的项目。
+ * MODE=1：1前进，2后退，3左移，4右移（距离由DISTANCE_MM设置）。
+ * MODE=2：1前进右转，2前进左转，3后退右转，4后退左转（均90度）。
+ * MODE=3：1前进，2后退，3左移，4右移，5前进右转，6前进左转，
+ *         7后退右转，8后退左转。选单项不会顺带执行另一种运动。
+ * MODE=4：1/2/3/4分别为400mm前/后/左/右；
+ *         5/6/7/8分别为800mm前/后/左/右；
+ *         9/10/11/12分别为1600mm前/后/左/右；
+ *         13只前进三种距离，14只后退三种距离，15只左移三种距离，16只右移三种距离。
+ * 左右转始终指车头转向；后退右转时轨迹向左后方，不要据轨迹改成前进组。
+ * 示例：MODE=2、ITEM=3仅测后退右转；MODE=4、ITEM=7仅测800mm左移。 */
+#define MOTION_CALIBRATION_ITEM 0
+#define MOTION_CALIBRATION_REPEATS 1
+#define MOTION_CALIBRATION_DISTANCE_MM 1600.0f
+/* 普通直线使用已统一缓启停的定距入口；改55可检查低速到站条件。 */
+#define MOTION_CALIBRATION_SPEED NAV_ROUTE_SPEED
+/* 圆角前后直线的名义长度，沿用R150几何，不加经验距离补偿。 */
+#define MOTION_CALIBRATION_CURVE_STRAIGHT_MM 1400.0f
+#if MOTION_CALIBRATION_MODE < 0 || MOTION_CALIBRATION_MODE > 4
+#error Invalid_MOTION_CALIBRATION_MODE
+#endif
+#if MOTION_CALIBRATION_ITEM < 0 || MOTION_CALIBRATION_ITEM > 16
+#error Invalid_MOTION_CALIBRATION_ITEM
+#endif
+#if (MOTION_CALIBRATION_MODE == 1 || MOTION_CALIBRATION_MODE == 2) && MOTION_CALIBRATION_ITEM > 4
+#error Motion_calibration_mode_1_or_2_requires_item_0_to_4
+#endif
+#if MOTION_CALIBRATION_MODE == 3 && MOTION_CALIBRATION_ITEM > 8
+#error Motion_calibration_mode_3_requires_item_0_to_8
+#endif
+#if MOTION_CALIBRATION_REPEATS < 1 || MOTION_CALIBRATION_REPEATS > 10
+#error Invalid_MOTION_CALIBRATION_REPEATS
+#endif
 /* 0正常比赛；1纯跑图（仅起点2无障碍），跳过扫码任务解析和抓放。 */
 #ifndef BASIC_MOTION_ONLY
 #define BASIC_MOTION_ONLY 1
@@ -51,9 +104,17 @@
 /* 平移固定为四轮位置目标加航向PID。 */
 #define NAV_TRANSLATION_CONTROL_MODE 1
 /* 光流：0关闭；1只记录，不改变导航；2用光流修正四轮位置目标。 */
-#define NAV_OPTICAL_FLOW_MODE 1
+#define NAV_OPTICAL_FLOW_MODE 0
 #ifndef FLOW_RAW_CAPTURE_MODE
 #define FLOW_RAW_CAPTURE_MODE 0
+#endif
+/* 主控到Jetson的原始转发波特率；与record_flow_raw.py一致。 */
+#define FLOW_RAW_OUTPUT_BAUD 1000000U
+/* 原始采集四向直线试验：一次发车，前/后/左/右各1600mm。 */
+#define FLOW_RAW_STRAIGHT_TEST 0
+#define FLOW_RAW_LEG_PAUSE_MS 2000U
+#if FLOW_RAW_STRAIGHT_TEST && !FLOW_RAW_CAPTURE_MODE
+#error Raw_straight_test_requires_raw_capture
 #endif
 #define FLOW_UART_BAUD 115200
 #define FLOW_HEIGHT_MM 35.0f
@@ -88,9 +149,23 @@
 #define NAV_POSITION_SETTLE_MS 150U
 /* 四轮位置及航向已达标时，仅追加一次停稳窗口；持续运动仍会超时。 */
 #define NAV_POSITION_SETTLE_GRACE_MS 600U
-#define NAV_POSITION_SETTLE_PULSES_PER_S 100.0f
+/* 停车验收：100mm轮约0.98mm/s，避免把1RPM慢爬误判为停稳。 */
+#define NAV_POSITION_SETTLE_PULSES_PER_S 10.0f
+/* 收尾阶段独立于轨迹末周期：共同进度协调四轮，不改变最终位置目标。
+ * 30RPM约157mm/s；120RPM/s约628mm/s²，均为轮缘理想滚动值。 */
+#define NAV_POSITION_FINISH_MAX_RPM 30.0f
+#define NAV_POSITION_FINISH_ACCEL_RPM_S 120.0f
+/* 制动斜率覆盖最大限速/响应时间，避免误差已缩小时限速还降不下来。 */
+#define NAV_POSITION_FINISH_DECEL_RPM_S 240.0f
+#define NAV_POSITION_FINISH_RESPONSE_MS 150.0f
+#define NAV_POSITION_FINISH_FEEDBACK_MAX_AGE_MS 100U
 /* 1启用各轮独立追赶加速。 */
 #define NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED 0
+/* 诊断专用：1时每个运动控制周期只写内存，段结束后由前台导出。文本导出会延长段间停顿，
+ * 比赛保持0；不得把诊断耗时放进控制中断。与光流纠偏开关独立。 */
+#ifndef NAV_WHEEL_TRACE_ENABLED
+#define NAV_WHEEL_TRACE_ENABLED 0
+#endif
 /* 1暂存离站反向行驶，不先转180°。 */
 #define NAV_TEMP_REVERSE_DEPARTURE_ENABLED 1
 /* 省赛起点2无障碍混合路线：原料到粗加工直穿中心，其余路段走外圈。 */
@@ -114,6 +189,19 @@
 #define NAV_MOTION_STATION_TOLERANCE_PX 1.0f
 #define NAV_MOTION_STATION_TOLERANCE_DEG 0.5f
 #define NAV_CURVE_YAW_FF_RPM_PER_DEG_S 0.6766067f
+/* 独立三圆相机只随回转轴运动：先取首块料，在识别角持料定位，随后直接放置。
+ * 启用前必须在持料准备姿态重新完成三圆与槽位标定；不影响纯运动测试。 */
+#define STATION_HELD_ALIGNMENT_ENABLED 0
+/* 动态抓取独立开关。开启后两端串口均须115200；原始光流测试仍优先。
+ * 相机运动学、曝光延迟、夹爪闭合时间和安全工作域必须先实测标定。 */
+#ifndef DYNAMIC_GRASP_ENABLED
+#define DYNAMIC_GRASP_ENABLED 0
+#endif
+#define DYNAMIC_GRASP_BAUD 115200U
+#define DYNAMIC_GRASP_TIMEOUT_MS 20000U
+#define DYNAMIC_GRASP_FEEDBACK_MS 120U
+#define DYNAMIC_GRASP_COMMAND_MS 160U
+#define DYNAMIC_GRASP_ENCODER_PULSES_PER_REV 3200.0f
 /* 1使用原始旋转PID；平移控制器独立。 */
 #define NAV_TURN_LEGACY_PROFILE 1
 /* 末段积分仅在小偏角区参与；限幅单位与转向输出一致。 */
@@ -190,6 +278,54 @@
 #ifndef FLOW_FORWARD_BACK_CALIBRATION
 #define FLOW_FORWARD_BACK_CALIBRATION 0
 #endif
+#if FLOW_RAW_STRAIGHT_TEST
+#undef BASIC_MOTION_ONLY
+#define BASIC_MOTION_ONLY 0
+#undef FLOW_TEST_MODE
+#define FLOW_TEST_MODE 1
+#undef FLOW_AXIS_AUTO_TEST
+#define FLOW_AXIS_AUTO_TEST 1
+#undef FLOW_FORWARD_BACK_CALIBRATION
+#define FLOW_FORWARD_BACK_CALIBRATION 0
+#undef FLOW_CALIBRATION_AXIS
+#define FLOW_CALIBRATION_AXIS 1
+#endif
+/* 新校准入口只需一个模式开关，显式覆盖其他自动运行入口。
+ * 原配置值不删除；关掉本模式后恢复原选择，避免多个测试抢占发车。 */
+#if MOTION_CALIBRATION_MODE
+/* 保留已确认的前后/横移实测比例，仅关闭圆角经验距离补偿。
+ * 平滑几何、航向闭环和停车收尾仍与正式运行一致。 */
+#undef NAV_CURVE_DISTANCE_COMP_ENABLED
+#define NAV_CURVE_DISTANCE_COMP_ENABLED 0
+#undef BASIC_MOTION_ONLY
+#define BASIC_MOTION_ONLY 0
+#undef PLACEMENT_CALIBRATION_MODE
+#define PLACEMENT_CALIBRATION_MODE 0
+#undef DUAL_CAMERA_CALIBRATION_MODE
+#define DUAL_CAMERA_CALIBRATION_MODE 0
+#undef FLOW_RAW_STRAIGHT_TEST
+#define FLOW_RAW_STRAIGHT_TEST 0
+#undef FLOW_RAW_CAPTURE_MODE
+#define FLOW_RAW_CAPTURE_MODE 1
+#undef FLOW_AXIS_AUTO_TEST
+#define FLOW_AXIS_AUTO_TEST 0
+#undef FLOW_FORWARD_BACK_CALIBRATION
+#define FLOW_FORWARD_BACK_CALIBRATION 0
+#undef FLOW_TEST_MODE
+#define FLOW_TEST_MODE 0
+#undef NAV_CURVE_DEBUG_MODE
+#define NAV_CURVE_DEBUG_MODE 0
+#undef NAV_DISTANCE_TEST_MODE
+#define NAV_DISTANCE_TEST_MODE 0
+#undef NAV_OPTICAL_FLOW_MODE
+#define NAV_OPTICAL_FLOW_MODE 1
+#undef NAV_MOTION_STATION_VISION
+#define NAV_MOTION_STATION_VISION 0
+#undef NAV_WHEEL_TRACE_ENABLED
+#define NAV_WHEEL_TRACE_ENABLED 1
+#undef FLOW_SERIAL_LOG_ENABLED
+#define FLOW_SERIAL_LOG_ENABLED 1
+#endif
 #if FLOW_AXIS_AUTO_TEST && FLOW_TEST_MODE != 1 && FLOW_TEST_MODE != 2
 #error Axis_auto_test_requires_flow_test_mode
 #endif
@@ -215,6 +351,10 @@
 #define NAV_DISTANCE_TEST_MODE 0
 #endif
 #define NAV_DISTANCE_TEST_DIRECTION 0
+#if FLOW_RAW_STRAIGHT_TEST
+#undef NAV_DISTANCE_TEST_DIRECTION
+#define NAV_DISTANCE_TEST_DIRECTION 0
+#endif
 extern const float NAV_DISTANCE_TEST_DISTANCE_MM;
 #define NAV_DISTANCE_TEST_SPEED NAV_ROUTE_SPEED
 #if NAV_DISTANCE_TEST_MODE != 0 && NAV_DISTANCE_TEST_MODE != 1
@@ -295,14 +435,17 @@ extern const int NAV_ROUTE_RAMP_MS;
 extern const int NAV_ROUTE_BRAKE_MS;
 /* 传感器输出频率可选50或100Hz；上电配置，不写入传感器闪存。 */
 #define NAV_IMU_OUTPUT_RATE_HZ 100
-/* 平移周期25ms即40Hz，设50ms可恢复20Hz；原地旋转及其微分参考周期仍为50ms。 */
+/* 直线、平移和圆角默认20ms（50Hz），可选25/50ms用于对照。
+ * 原地旋转及微分参考周期仍为50ms；运动积分、微分滤波按实际周期换算。 */
 #ifndef NAV_HEADING_CONTROL_PERIOD_MS
-#define NAV_HEADING_CONTROL_PERIOD_MS 25
+#define NAV_HEADING_CONTROL_PERIOD_MS 20
 #endif
-#if NAV_HEADING_CONTROL_PERIOD_MS != 25 && NAV_HEADING_CONTROL_PERIOD_MS != 50
-#error "NAV_HEADING_CONTROL_PERIOD_MS must be 25 or 50"
+#if NAV_HEADING_CONTROL_PERIOD_MS != 20 && NAV_HEADING_CONTROL_PERIOD_MS != 25 && NAV_HEADING_CONTROL_PERIOD_MS != 50
+#error "NAV_HEADING_CONTROL_PERIOD_MS must be 20, 25 or 50"
 #endif
 extern const float NAV_HEADING_KP;
+/* 仅普通纯横移使用；前后、斜移及圆角仍使用原航向增益。 */
+extern const float NAV_LATERAL_HEADING_KP;
 /* 固定航向平移的小积分仅用于消除持续偏航；随切线圆角不使用。 */
 extern const float NAV_HEADING_KI;
 extern const float NAV_HEADING_I_MAX_OUTPUT;
@@ -571,7 +714,7 @@ extern const float TRAY_LEGACY_BOOT_ANGLE_DEG;
 #define START_PROJECTION_ACTIVE \
     (START_PROJECTION_POSE_ENABLED && !PLACEMENT_CALIBRATION_MODE && !BASIC_MOTION_ONLY && !IMU_CALIBRATION_MODE && \
      !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && \
-     !NAV_POINT_CALIBRATION_MODE && !WHEEL_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE)
+     !NAV_POINT_CALIBRATION_MODE && !WHEEL_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE && !MOTION_CALIBRATION_MODE)
 #define ARM_BOOT_PWM_YAW_DEG \
     (START_PROJECTION_ACTIVE ? START_PROJECTION_SERVO_ANGLE_DEG : ARM_LEGACY_BOOT_YAW_DEG)
 #define TRAY_BOOT_ANGLE_DEG \
@@ -599,7 +742,7 @@ extern const float GRIP_CLOSE_TIME_MS;
 /* 固件固定参数：修改后重新编译烧录；网页阈值和放置数据另行保存。 */
 
 /* 导航参数，集中定义在本文件。 */
-const float NAV_DISTANCE_TEST_DISTANCE_MM = FLOW_FORWARD_BACK_CALIBRATION ? 1600.0f : (FLOW_AXIS_AUTO_TEST ? 300.0f : (FLOW_TEST_MODE ? 500.0f : 1000.0f));
+const float NAV_DISTANCE_TEST_DISTANCE_MM = (FLOW_RAW_STRAIGHT_TEST || FLOW_FORWARD_BACK_CALIBRATION) ? 1600.0f : (FLOW_AXIS_AUTO_TEST ? 300.0f : (FLOW_TEST_MODE ? 500.0f : 1000.0f));
 const float NAV_PARK_STRAIGHT_DISTANCE_MM = 0.0f;
 const float NAV_WORLD_X_SIGN = (-1.0f);
 const float NAV_WORLD_Y_SIGN = (1.0f);
@@ -608,7 +751,8 @@ const int NAV_POSITION_LOOKAHEAD_MS = 150;
 const int NAV_POSITION_START_TIMEOUT_MS = 150;
 const int NAV_POSITION_FINISH_TIMEOUT_MS = 600;
 const int NAV_POSITION_FINISH_RETRIES = 1;
-const float NAV_POSITION_TOLERANCE_PULSES = 32.0f;
+/* 100mm轮约0.79mm轮缘位移，略宽于驱动器默认0.8°到位窗口；不是地面定位精度。 */
+const float NAV_POSITION_TOLERANCE_PULSES = 8.0f;
 const int NAV_POSITION_FEEDBACK_STALE_MS = 350U;
 const float NAV_POSITION_CATCHUP_MS = 300.0f;
 const float NAV_POSITION_CATCHUP_MAX_RPM = 60.0f;
@@ -616,13 +760,15 @@ const int NAV_ROUTE_SPEED = NAV_SLOW_TUNING_MODE ? 100 : (FLOW_SPEED_COMPARE_MOD
 const int NAV_CENTER_CROSS_SPEED = NAV_SLOW_TUNING_MODE ? 90 : (FLOW_SPEED_COMPARE_MODE ? 80 : 160);
 const int NAV_START_SPEED = NAV_SLOW_TUNING_MODE ? 80 : (FLOW_SPEED_COMPARE_MODE ? 100 : 200);
 const int NAV_DOCK_SPEED = NAV_SLOW_TUNING_MODE ? 35 : (FLOW_SPEED_COMPARE_MODE ? 27 : 55);
-const int NAV_ROUTE_RAMP_MS = NAV_SLOW_TUNING_MODE ? 700 : 900;
-const int NAV_ROUTE_BRAKE_MS = NAV_SLOW_TUNING_MODE ? 800 : 600;
+/* 延长起停时间减小速度变化率；规划器重新分配时间，不改变目标距离。 */
+const int NAV_ROUTE_RAMP_MS = 1000;
+const int NAV_ROUTE_BRAKE_MS = 1000;
 const float NAV_HEADING_KP = 3.0f;
+const float NAV_LATERAL_HEADING_KP = 3.0f;
 const float NAV_HEADING_KI = 0.0f;
 const float NAV_HEADING_I_MAX_OUTPUT = 2.0f;
 const float NAV_HEADING_I_ACTIVE_DEG = 3.0f;
-const float NAV_HEADING_KD = 7.5f;
+const float NAV_HEADING_KD = 6.0f;
 const float NAV_HEADING_D_FILTER_ALPHA = 0.25f;
 const float NAV_HEADING_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 20.0f : 30.0f;
 const float NAV_TURN_TOLERANCE_DEG = 0.3f;
@@ -698,6 +844,9 @@ const float NAV_RAW_APPROACH_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f);
 const float NAV_FIRST_RAW_LONGITUDINAL_EXTRA_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f);
 const float NAV_TEMP_TO_RAW_SHORTEN_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f);
 
+/* 2026-11-03重新安装回转舵机后的实测PWM角。
+ * 放置表以中间圆为基准：新角=283.5+(旧角-180)，保持左右偏角。
+ * 上电位、料盘位分别实测，不能用同一个偏移替代。 */
 /* 放置参数，集中定义在本文件。 */
 const float ARM_RETRACT_PUSH_MM = 10.0f;
 const float STATION_DETECT_PUSH_MM = 1.0f;
@@ -709,7 +858,7 @@ const int ARM_PARALLEL_LIFT_MIN_MM = 30;
 const float ARM_PARALLEL_PUSH_WAYPOINT_MM = 21.0f;
 const int ARM_PARALLEL_LIFT_WAYPOINT_MM = 31;
 const int ARM_YAW_START_LIFT_MM = 24;
-const float TRAY_INDEX_ARM_CLEAR_YAW_DEG = 120.0f;
+const float TRAY_INDEX_ARM_CLEAR_YAW_DEG = 223.5f;
 const int ROUGH_CENTER_GRIP_SETTLE_MS = 120U;
 const int ROUGH_TRANSFER_BLOCK_HEIGHT_MM = 60;
 const int ROUGH_TRANSFER_CLEARANCE_MM = 20;
@@ -719,26 +868,26 @@ const int TRAY_PICKUP_CLEARANCE_MM = 8;
 const int TRAY_PICKUP_LIFT_MM = 35;
 const int TRAY_DROPOFF_LIFT_MM = 25;
 const int PLACEMENT_BLOCK_STACK_HEIGHT_MM = 60;
-const PlacementPose placement_tray = {1.0f, 35, 52.9f, 0}; /* Revalidate after +25 mm mount change. */
+const PlacementPose placement_tray = {1.0f, 35, ARM_TRAY_YAW_DEG, 0}; /* Revalidate after +25 mm mount change. */
 const PlacementPose placement_rough_flat[3] = {
-    {111.5f, 128, 227.8f, 1},
-    {46.2f, 128, 180.0f, 1},
-    {114.0f, 128, 133.8f, 1}
+    {111.5f, 128, 331.3f, 1},
+    {46.2f, 128, 283.5f, 1},
+    {114.0f, 128, 237.3f, 1}
 };
 const PlacementPose placement_rough_pickup[3] = {
-    {111.5f, 128, 227.5f, 1},
-    {46.5f, 128, 180.0f, 1},
-    {114.0f, 128, 134.0f, 1}
+    {111.5f, 128, 331.0f, 1},
+    {46.5f, 128, 283.5f, 1},
+    {114.0f, 128, 237.5f, 1}
 };
 const PlacementPose placement_temp_flat[3] = {
-    {111.0f, 128, 227.8f, 1},
-    {46.5f, 128, 180.0f, 1},
-    {114.0f, 128, 134.0f, 1}
+    {111.0f, 128, 331.3f, 1},
+    {46.5f, 128, 283.5f, 1},
+    {114.0f, 128, 237.5f, 1}
 };
 const PlacementPose placement_temp_stack[3] = {
-    {111.0f, 68, 227.8f, 1},
-    {46.5f, 68, 180.0f, 1},
-    {114.0f, 68, 134.0f, 1}
+    {111.0f, 68, 331.3f, 1},
+    {46.5f, 68, 283.5f, 1},
+    {114.0f, 68, 237.5f, 1}
 };
 /* END_PLACEMENT_POSES */
 
@@ -752,7 +901,7 @@ const float RH_PIVOT_Y_MM = -13.58488976f;
 /* Guide/claw mount moved 25 mm radially outward; encoder zero unchanged. */
 const float RH_REACH_OFFSET_MM = 90.74828255f + 25.0f;
 const float RH_REACH_PER_PUSH = 1.059669354f;
-const float RH_YAW_CENTER_DEG = 178.1f;
+const float RH_YAW_CENTER_DEG = ARM_FORWARD_YAW_DEG;
 const float RH_YAW_SIGN = -1.0f;
 const float rh_grasp_lift_mm = 45.0f;
 const float RH_PUSH_MIN_MM = 1.0f;
@@ -770,7 +919,7 @@ const int RAW_DEBUG_READY_PUSH_MM = 40;
 const int RAW_DEBUG_GRAB_HEIGHT_MM = 45;
 const int RAW_DEBUG_LIFT_MAX_MM = 135;
 const int RAW_DEBUG_PUSH_LIMIT_MM = 190;
-const float RAW_DEBUG_YAW_COMMAND_DEG = 180.0f;
+const float RAW_DEBUG_YAW_COMMAND_DEG = ARM_FORWARD_YAW_DEG;
 const float RAW_DEBUG_PUSH_PULSES_PER_MM = 25.465f;
 const float RAW_ALIGN_XX_MM_PER_PX = 1.5326f;
 const float RAW_ALIGN_XY_MM_PER_PX = 0.0f;
@@ -785,10 +934,10 @@ const int RAW_ALIGN_SPEED = 25;
 const int RAW_ALIGN_SETTLE_MS = 500;
 const int RAW_ALIGN_VISION_TIMEOUT_MS = 5000U;
 const int RAW_ALIGN_PAUSE_TIMEOUT_MS = 3000U;
-const float START_PROJECTION_SERVO_ANGLE_DEG = 30.0f;
+const float START_PROJECTION_SERVO_ANGLE_DEG = ARM_HOME_YAW_DEG;
 const float START_PROJECTION_PUSH_MM = 160.0f;
 const int START_PROJECTION_PUSH_DELAY_MS = 500;
-const float ARM_LEGACY_BOOT_YAW_DEG = 52.9f;
+const float ARM_LEGACY_BOOT_YAW_DEG = ARM_HOME_YAW_DEG;
 const float TRAY_LEGACY_BOOT_ANGLE_DEG = 60.0f;
 /* 旋转轴标称约429度/秒，先用400，保留两端缓启停。 */
 const float ARM_SERVO_RATE_DEG_S = 400.0f;

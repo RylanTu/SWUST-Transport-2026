@@ -16,7 +16,7 @@ from build_panel import panel_simulator
 class ThreePageTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
-  p=Path(os.environ.get('HMI_THREE_PAGE_PATH','hmi/SmartTransport_4_8_THREE_PAGE_REPAIRED.HMI'));cls.raw=p.read_bytes();cls.info=inspect_hmi(p)
+  p=Path(os.environ.get('HMI_THREE_PAGE_PATH','hmi/SmartTransport_4_8_THREE_PAGE_NO_FLICKER.HMI'));cls.raw=p.read_bytes();cls.info=inspect_hmi(p)
   cls.pages=[]
   for name in ('0.pa','1.pa','2.pa'):
    e=next(e for e in cls.info.entries if e.name==name)
