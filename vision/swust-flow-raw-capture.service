@@ -1,0 +1,20 @@
+[Unit]
+Description=SWUST optical flow raw serial capture (read only)
+After=local-fs.target
+Conflicts=swust-stop-trace-test.service swust-station-motion-test.service swust-vision.service swust-dual-camera-calibration.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/rylantu/vision
+ExecStart=/usr/bin/python3 -u /home/rylantu/vision/record_flow_raw.py --port /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 --output /home/rylantu/flow-raw-records
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

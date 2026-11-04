@@ -1,0 +1,16 @@
+[Unit]
+Description=SWUST passive motion raw byte recorder
+After=multi-user.target
+Conflicts=swust-vision.service swust-stop-trace-test.service swust-flow-raw-capture.service swust-station-motion-test.service swust-dual-camera-calibration.service swust-calibration-web.service
+
+[Service]
+Type=simple
+User=rylantu
+SupplementaryGroups=dialout
+ExecStart=/usr/bin/python3 /home/rylantu/vision/record_motion_raw.py --baud 1000000
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

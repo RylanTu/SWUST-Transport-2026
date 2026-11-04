@@ -1,0 +1,65 @@
+运动原始日志（2026-11-04）
+
+当前源码：完整连续纯运动路线 + 原始记录。
+MOTION_RAW_LOG_ENABLED=1；USART1为1000000波特率、8N1。
+路线、倍率、转弯补偿、预览、停车验收及原有超时处理不变。
+用户自行在Keil编译烧录，不另行生成固件。
+
+启动方式
+1. Jetson连接电脑热点后，运行 tools/start_motion_raw.cmd，输入Jetson密码。
+2. 脚本只启动 swust-motion-raw.service，不发车、不写串口。
+   若需要开机启动：运行 tools/start_motion_raw.cmd --autostart。
+3. 编译烧录当前源码后，仍从原来的屏幕/实体发车入口启动。
+4. 跑完即保留现场，不需要手工导出；日志持续写入：
+   /home/rylantu/vision/motion_raw/日期时间-编号/
+   raw.bin：收到的全部字节，包括坏校验、文本诊断、NAV POS TIMEOUT等。
+   chunks.jsonl：每次主机读取的文件偏移、长度、连接编号和主机时间。
+   events.jsonl：连接、有效帧数、校验错误数、MCU累计缓存丢弃数。
+   metadata.json：串口参数及本次记录说明。
+   source_robot_config.h：部署时源码配置副本（不能单凭它证明实际烧录版本）。
+5. READY表示打开了串口；HEALTH中frames持续增加才表示正确接收MR01数据。
+   若只有bytes增长而frames始终为0，先核对固件/波特率，不据此分析控制。
+
+独占串口
+采集与正式视觉、标定、旧stop-trace、光流采集不能同时读取同一串口。
+systemd的Conflicts会在启动本入口时停止上述冲突服务，保留已有日志。
+显式选择--autostart时，会保存原开机服务清单并禁用冲突服务的开机项，
+避免开机争抢串口；清单在Jetson vision目录的motion_raw_previous_autostart_*.json。
+普通启动不改变其他服务的开机配置。
+切换其他入口前应关闭原始记录标志并重新编译，确保两端波特率对应。
+标定、正式视觉、光流专用模式下MOTION_RAW_LOG_ACTIVE自动为0，使用原协议。
+
+记录内容（所有多字节字段为小端）
+MR01帧头20字节：magic[4], kind:u8, length:u8, reserved:u16,
+sequence:u32, mcu_ms:u32, dropped:u32；随后payload和CRC16:u16。
+CRC为CCITT-FALSE，初值FFFF、多项式1021；校验范围是帧头+payload。
+序号和时间按uint32自然回绕。序号缺口、dropped及校验错误必须保留。
+
+kind=1 CAN接收：id:u32,IDE:u8,RTR:u8,DLC:u8,FMI:u8,data[8]。
+  在原解码校验之前记录。DLC之外填0，不把填充值当有效总线数据。
+kind=2 CAN邮箱提交：同上，FMI位置改为mailbox，再附ticket:u32,batch:u32。
+  记录实际交给CAN硬件的分帧，不把入队当作已发送。
+kind=3 邮箱结果：mailbox:u8,status:u8,reason:u8,reserved:u8,ticket:u32,batch:u32。
+  reason=0发送完成，1失败或等待超时后取消，2队列过期，3无空邮箱超时。
+  status保留STM32返回原值；没有邮箱时为FF。成功不证明电机已接受/执行。
+kind=4 IMU原始字节块：first_rx_ms:u32,last_rx_ms:u32,bytes[1..11]。
+  按到达顺序分块，不保证块边界是IMU帧边界；未过滤坏校验或异常字节。
+kind=5 控制状态：target_yaw:f32,used_yaw:f32,pid_output:f32,
+  path_elapsed_ms:u32,path_duration_ms:u32,phase:u32,error:u32,stream_active:u32。
+  phase=0控制周期结束，1收尾，2本段返回；这是控制器内存值，非传感器原帧。
+kind=6 位置计划：nominal:f64[4],requested:i32[4]，内部顺序为电机2、1、3、4。
+  nominal为当前周期末名义位置，requested为含预览的请求目标，单位pulse。
+  实际发送目标和速度见kind=2，实际CPOS原值见kind=1；不能混用单位/时刻。
+kind=7 收尾状态：fresh_mask,position_mask,quiet_mask,heading_ready,
+  wait_ms,stable_ms,grace,flow_ready，均u32，掩码位顺序同kind=6。
+  状态取自当轮稳定验收之前，stable_ms是此前已累积的窗口长度。
+kind=8 启动：baud:u32,control_period_ms:u32,queue_capacity:u32。
+
+时间与完整性边界
+MCU时间是中断接收/软件观察时刻，CAN/IMU未提供的设备采样时刻不能还原。
+主机时间是串口读取时刻，不能用于代替反馈采样间隔。
+MCU环形队列128条，满时只记丢失，不阻塞/停车；不能承诺零丢包。
+ISR只复制数据，前台一次最多发送70字节，1M波特率线速约0.7ms。
+不在控制中断printf，不在段尾集中倾倒日志，不改变微秒延时。
+记录仍有有限CPU/串口开销；是否影响实车时序需结合IRQ、发送及接收日志确认。
+这些原始数据可以定位轮轴/航向/反馈时序问题，不能证明地面无滑移。

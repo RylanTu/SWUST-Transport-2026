@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "mount_revision": "guide-forward-25-v1",
+  "hand_eye_validated": false,
+  "timing_validated": false,
+  "swept_volume_validated": false,
+  "capture_validated": false,
+  "camera_matrix": null,
+  "distortion": null,
+  "image_size": null,
+  "tool_from_camera": null,
+  "base_radius_mm": null,
+  "home_grip_z_mm": null,
+  "yaw_zero_deg": null,
+  "yaw_sign": null,
+  "validated_joint_box": null,
+  "camera_latency_seconds": null,
+  "feedback_latency_seconds": null,
+  "command_latency_seconds": null,
+  "encoder_latency_seconds": null,
+  "materials": {
+    "1": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    },
+    "2": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    },
+    "3": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    },
+    "4": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    },
+    "5": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    },
+    "6": {
+      "top_z_mm": null,
+      "grasp_z_mm": null,
+      "top_radius_mm": null
+    }
+  },
+  "limits": {
+    "max_frame_age": 0.12,
+    "max_prediction": 0.4,
+    "max_target_speed": 500,
+    "max_prediction_error": 20,
+    "capture_error": 2,
+    "capture_relative_speed": 10,
+    "stable_seconds": 0.08,
+    "close_seconds": 0.06,
+    "timeout_seconds": 20,
+    "lift_clearance": 50,
+    "approach_error": 30,
+    "descent_rate": 100,
+    "approach_clearance": 10,
+    "height_tolerance": 1
+  },
+  "_说明": "此文件不是实车标定。null必须实测填写；limits仅为调试起始值，四项验证完成后才允许启用。不要直接复制并将验证开关改成true。"
+}

@@ -1,0 +1,21 @@
+{
+  "validated": false,
+  "mount_revision": "guide-forward-25-v1",
+  "camera_role": "station",
+  "camera_moves_with": [
+    "yaw"
+  ],
+  "pickup_yaw_deg": 52.9,
+  "target": null,
+  "camera": {
+    "camera_matrix": null,
+    "distortion": null,
+    "body_mm_from_working_pixel": null
+  },
+  "_说明": "三圆相机独立标定；内参按现有640x480工作视图约定，目标在实际持料取料角记录。",
+  "body_mapping_validated": false,
+  "sensor_size": [
+    3264,
+    2464
+  ]
+}
