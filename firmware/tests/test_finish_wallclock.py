@@ -16,7 +16,7 @@ int main(void){
   assert(!chassis_stream_finish());
   unsigned elapsed=waited_ms-start;
   unsigned limit=NAV_POSITION_FINISH_TIMEOUT_MS*(1+NAV_POSITION_FINISH_RETRIES);
-  assert(elapsed>=limit && elapsed<limit+53);
+  assert(elapsed>=limit && elapsed<limit+NAV_POSITION_SETTLE_GRACE_MS+53);
  }
  respond=1;query_cost=0;assert(chassis_stream_begin());
  for(unsigned i=0;i<4;i++)stream_last[i]=(int32_t)round(stream_origin[i]);

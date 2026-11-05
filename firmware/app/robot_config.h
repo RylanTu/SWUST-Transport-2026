@@ -6,6 +6,8 @@
 #ifndef MOTION_RAW_LOG_ENABLED
 #define MOTION_RAW_LOG_ENABLED 1
 #endif
+/* 只读驱动诊断：随原始日志生效，不修改参数、不触发动作。 */
+#define MOTOR_READONLY_DIAGNOSTICS 1
 #define MOTION_RAW_LOG_BAUD 1000000U
 /* 只在完整纯运动入口生效，标定/正式视觉等入口保留原串口协议。 */
 #define MOTION_RAW_LOG_ACTIVE (MOTION_RAW_LOG_ENABLED && BASIC_MOTION_ONLY && !DUAL_CAMERA_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !MOTION_CALIBRATION_MODE && !FLOW_RAW_CAPTURE_MODE && !DYNAMIC_GRASP_ENABLED && !NAV_MOTION_STATION_VISION)
@@ -145,7 +147,17 @@
 #error Invalid_NAV_OPTICAL_FLOW_MODE
 #endif
 /* 1记录最终位置等待超时并继续任务。 */
-#define NAV_POSITION_TIMEOUT_CONTINUE_ENABLED 0
+/* 收尾未通过时记录诊断并继续路线，不以误差大小决定是否中断。 */
+#define NAV_POSITION_TIMEOUT_CONTINUE_ENABLED 1
+/* 共同编码器进度：1启用；不改变控制中断周期、路线及补偿。 */
+#ifndef NAV_ENCODER_COMMON_PROGRESS
+#define NAV_ENCODER_COMMON_PROGRESS 0
+#endif
+/* 初始试验范围，不是实车标定的最优值。2个反馈新鲜窗口确认持续落后；
+ * 最多降至半速，下降用1秒、恢复用2秒，保持持续运动，不因反馈异常停车。 */
+#define NAV_COMMON_MIN_RATE 0.5
+#define NAV_COMMON_DECEL_PER_S 0.5
+#define NAV_COMMON_RECOVERY_PER_S 0.25
 #define NAV_POSITION_SETTLE_MS 150U
 /* 四轮位置及航向已达标时，仅追加一次停稳窗口；持续运动仍会超时。 */
 #define NAV_POSITION_SETTLE_GRACE_MS 600U
@@ -153,6 +165,8 @@
 #define NAV_POSITION_SETTLE_PULSES_PER_S 10.0f
 /* 收尾阶段独立于轨迹末周期：共同进度协调四轮，不改变最终位置目标。
  * 30RPM约157mm/s；120RPM/s约628mm/s²，均为轮缘理想滚动值。 */
+/* 1固定终点稳定限速收尾；0保留此前逐反馈调整限速，供对照。 */
+#define NAV_POSITION_STABLE_SETTLE 0
 #define NAV_POSITION_FINISH_MAX_RPM 30.0f
 #define NAV_POSITION_FINISH_ACCEL_RPM_S 120.0f
 /* 制动斜率覆盖最大限速/响应时间，避免误差已缩小时限速还降不下来。 */

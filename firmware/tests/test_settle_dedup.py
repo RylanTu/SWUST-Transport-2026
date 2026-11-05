@@ -4,7 +4,7 @@ import subprocess,tempfile
 from source_for_tests import prepare_test_headers
 ROOT=Path(__file__).resolve().parents[2]
 prepare_test_headers()
-s=(ROOT/'firmware/tests/chassis_position_stream_test.c').read_text().split('int main(void)')[0]
+s=(ROOT/'firmware/tests/chassis_position_stream_test.c').read_text(encoding='utf8').split('int main(void)')[0]
 s=s.replace('"../app/','"').replace('"../drivers/board/','"').replace('"../drivers/motor/','"../firmware/drivers/motor/')
 s=s.replace('#include "../drivers/hmi_uart/optical_flow.h"','#include "optical_flow.h"')
 s=s.replace('void chassis_position_tx_snapshot(', 'static unsigned fail_batch,partial_batch;\nvoid chassis_position_tx_snapshot(')
@@ -20,7 +20,14 @@ int main(void) {
  stream_finish_send_targets(&state,25);assert(commands==8);
  for(unsigned i=0;i<4;i++)stream_finish_error[i]=20;
  state.velocity_valid_mask=15; /* 本用例有有效静止速度，允许升级限速。 */
+ for(unsigned k=0;k<20;k++) {
+  for(unsigned i=0;i<4;i++) {stream_finish_error[i]=k%2?200:-200;stream_finish_speed[i]=k%2?500:-500;}
+  stream_finish_send_targets(&state,25);assert(commands==8);
+ }
+ uint16_t previous[4];memcpy(previous,state.requested_rpm,sizeof(previous));
+ stream_last[0]++; /* 只有新终点才下发。 */
  stream_finish_send_targets(&state,25);assert(commands==12);
+ for(unsigned i=1;i<4;i++)assert(state.requested_rpm[i]==previous[i]);
  stream_finish_send_targets(&state,25);assert(commands==12);
  fail_batch=1;stream_finish_send_targets(&state,25);assert(commands==16);
  stream_finish_send_targets(&state,25);assert(commands==20);
@@ -31,10 +38,11 @@ int main(void) {
  /* 真实发送入口：目标变化必须解除捕获，不能沿用旧目标的1RPM锁定。 */
  state.velocity_valid_mask=15;
  for(unsigned i=0;i<4;i++){stream_finish_error[i]=0;stream_finish_speed[i]=0;}
- stream_finish_send_targets(&state,25);assert(state.control.captured);
+ unsigned held_commands=commands;
+ stream_finish_send_targets(&state,25);assert(commands==held_commands);
  stream_last[0]+=100;stream_finish_error[0]=100;
  stream_finish_send_targets(&state,25);
- assert(!state.control.captured && state.control.previous_rpm[0]>1);
+ assert(!state.control.captured && commands==held_commands+4);
  puts("PASS: confirmed batch dedup, target/speed changes, failed/partial batch retries, new segment sends");
 }
 '''

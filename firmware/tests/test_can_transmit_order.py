@@ -49,6 +49,8 @@ static uint8_t CAN_TransmitStatus(int bus,uint8_t box){
 static void CAN_CancelTransmit(int bus,uint8_t box){assert(bus==0 && box==0 && active);active=0;++cancelled;}
 #include "can_position_trace.h"
 static CanPositionTrace position_tx_staged[4],position_tx_sent[4];
+static uint32_t zero_staged[4],zero_sent_batch,zero_trigger_batch;
+static unsigned zero_trigger_mask;
 static uint32_t pwm_sample_millis(void){return now/1000;}
 static void can_position_trace_sent(const uint8_t *d,unsigned len,uint32_t batch,unsigned sync_address);
 #define CAN_POSITION_TRACE_SENT(cmd) can_position_trace_sent((cmd)->data,(cmd)->len,(cmd)->batch,can_sync_address)
@@ -57,6 +59,7 @@ static void tick(void){operations=0;can_tx_service(now);assert(operations<=1 && 
 static void __WFI(void){tick();dwt.CYCCNT=now;}
 static void drain(void){unsigned n=0;while(can_count && n++<1000)tick();assert(!can_count && !active);}
 static void reset(void){
+ memset(zero_staged,0,sizeof(zero_staged));zero_sent_batch=zero_trigger_batch=zero_trigger_mask=0;
  memset(position_tx_staged,0,sizeof(position_tx_staged));memset(position_tx_sent,0,sizeof(position_tx_sent));
  can_head=can_tail=can_count=0;can_next_ticket=can_next_batch=can_done_ticket=0;
  can_mailbox=CAN_TxStatus_NoMailBox;can_offset=2;can_packet=can_attempt_started=can_gap_active=0;
@@ -70,7 +73,18 @@ static uint32_t batch(unsigned ctx){
  for(unsigned addr=1;addr<=4;addr++){p[0]=addr;assert(!can_enqueue(p,13,ctx,now));}
  return can_enqueue(sync_cmd,4,ctx,now);
 }
+static void zero_batch(void){
+ uint8_t z[8]={0,0xF6,0,0,0,230,1,0x6b};
+ for(unsigned a=1;a<=4;a++){z[0]=a;can_enqueue(z,8,1,now);}
+ can_enqueue(sync_cmd,4,1,now);
+}
 int main(void){
+ reset();zero_batch();assert(!zero_sent_batch);drain();assert(zero_sent_batch==1);
+ reset();zero_batch();fail_frame=3;drain();assert(!zero_sent_batch);
+ fail_frame=0;zero_batch();drain();assert(zero_sent_batch==2);
+ /* 模拟另一组残留同步缓存，四个逐地址触发全部完成才算零速已发。 */
+ reset();can_pending_members=CAN_ARM_MEMBERS;zero_batch();drain();assert(zero_sent_batch==1);
+
  /* Production ISR entry returns without advancing time or touching a mailbox. */
  reset();for(unsigned a=1;a<=4;a++){p[0]=a;can_SendCmd(p,13);}
  can_SendCmd(sync_cmd,4);assert(now==0 && accepted==0 && can_count==5);

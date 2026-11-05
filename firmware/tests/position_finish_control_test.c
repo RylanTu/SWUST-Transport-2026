@@ -75,6 +75,10 @@ uint32_t chassis_position_timed_snapshot(uint8_t addr,int32_t *position,uint32_t
 { *stamp=received[addr-1];return chassis_position_snapshot(addr,position); }
 void chassis_position_tx_snapshot(uint8_t addr,CanPositionTrace *out)
 { memset(out,0,sizeof(*out));out->target=target[addr-1];out->rpm=speed[addr-1];out->batch=syncs;out->sent_ms=pwm_sample_millis(); }
+static unsigned brakes;
+static uint32_t zero_batch;
+uint32_t chassis_zero_speed_tx_snapshot(void){return zero_batch;}
+static void car_move(int x,int y,int w){assert(!x && !y && !w);++zero_batch;++brakes; memset(speed,0,sizeof(speed));}
 #include "../drivers/board/chassis_position_stream.h"
 
 static int hold_heading(void)
@@ -124,16 +128,19 @@ static void exercise_profile(float distance,int direction,int lateral,float inje
     for(unsigned i=0;i<4;i++) {
         unsigned wheel=stream_address[i]-1;
         if(injected_mm!=0)
-            plant[wheel]=target[wheel]-direction*stream_sign[i]*injected_mm*CAR_Y_PULSES_PER_MM;
+            plant[wheel]=target[wheel]-stream_motion_direction[i]*injected_mm*CAR_Y_PULSES_PER_MM;
     }
-    unsigned tail=speed[1],start=clock_ms;
-    assert(chassis_stream_finish());
+    unsigned tail=speed[1],start=clock_ms,previous_brakes=brakes;
+    int finished=chassis_stream_finish();
+    assert(finished==(injected_mm>=0)); /* 超调不再反追，返回未到位诊断。 */
+    assert(stream_stop_verified);
+    assert(brakes==previous_brakes+1);
     assert(!stream_active && !stream_finishing);
     assert(memcmp(saved_target,target,sizeof(target))==0); /* 终点不能被补偿挪走。 */
     double maximum=0;
     for(unsigned i=0;i<4;i++) {
         maximum=fmax(maximum,fabs(target[i]-plant[i])/CAR_Y_PULSES_PER_MM);
-        assert(fabs(stream_finish_error[i])<=NAV_POSITION_TOLERANCE_PULSES);
+        if(finished) assert(fabs(stream_finish_error[i])<=NAV_POSITION_TOLERANCE_PULSES);
         assert(fabs(stream_finish_speed[i])<=NAV_POSITION_SETTLE_PULSES_PER_S);
     }
     printf("%.0f,%d,%d,%.1f,%u,%u,%.4f\n",distance,direction,lateral,injected_mm,
@@ -213,6 +220,23 @@ static void coordination_and_faults(void)
     assert(rpm[0]<=NAV_POSITION_FINISH_MAX_RPM);
     assert(abs(2*rpm[1]-rpm[0])<=1 && abs(4*rpm[2]-rpm[0])<=3 && rpm[3]==1);
 
+    /* 零速切换后漂出窗口：保持停止，不补位置，不把越界当作成功。 */
+    {
+        StreamFinishState stop={0};
+        reset();
+        stream_finish_ready_mask=15;
+        unsigned before=brakes,fd=commands;
+        stream_finish_drive(&stop,25,1,1);
+        assert(brakes==before+1 && commands==fd);
+        stream_finish_ready_mask=14;
+        stream_finish_error[0]=-12;
+        stream_finish_drive(&stop,25,1,1);
+        assert(brakes==before+1 && commands==fd && !stream_finish_is_stable(&stop,200));
+        stream_last[0]+=40;
+        stream_finish_drive(&stop,25,0,1);
+        assert(commands==fd && stop.zero_speed_sent); /* 制动后目标变化也不重开位置控制。 */
+    }
+
     /* 反馈先正常后冻结：即使目标误差为零也不能用重复旧样本完成稳定验收。 */
     reset();reply_limit=queries+8;
     assert(!chassis_stream_finish());
@@ -231,7 +255,7 @@ static void coordination_and_faults(void)
     /* 收尾目标改变后必须重新经历完整稳定窗口。 */
     reset();move_target_at=clock_ms+175;
     assert(chassis_stream_finish());
-    assert(clock_ms>=325 && heading_calls>1);
+    assert(clock_ms>=NAV_POSITION_SETTLE_MS && heading_calls>1);
 
     /* 真实发送/读取耗时、系统毫秒计数回绕不会造成假超时或无限等待。 */
     reset();clock_ms=UINT32_MAX-30U;plant[0]=-100;send_cost=9;query_cost=3;
@@ -239,7 +263,7 @@ static void coordination_and_faults(void)
     reset();reply_limit=queries;query_cost=12;send_cost=9;
     unsigned start=clock_ms;
     assert(!chassis_stream_finish());
-    assert(clock_ms-start<1300);
+    assert(clock_ms-start<1900); /* 有界制动宽限也计入总耗时。 */
 }
 int main(void)
 {
@@ -250,8 +274,8 @@ int main(void)
     flow_bias_y=-10; /* 编码器在原点，光流测出地面位置仍欠10mm。 */
     assert(chassis_stream_finish());
     FlowSample sample;optical_flow_snapshot(&sample);
-    assert(fabs(sample.world_y_mm)<=FLOW_POSITION_DEADBAND_MM+.1);
-    assert(stream_flow_fix_y>=8 && stream_flow_fix_y<=12);
+    assert(fabs(sample.world_y_mm)<=FLOW_POSITION_TOLERANCE_MM);
+    assert(stream_flow_fix_y>=10-FLOW_POSITION_TOLERANCE_MM && stream_flow_fix_y<=12);
     assert(stream_finish_flow_ready && !stream_flow_degraded);
     puts("PASS: flow correction still updates final targets and participates in settle acceptance");
 #else

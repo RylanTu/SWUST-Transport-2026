@@ -9,6 +9,10 @@ s=(root/'firmware/drivers/board/pid.c').read_text(encoding='utf8')
 fixture=(root/'firmware/tests/chassis_position_stream_test.c').read_text(encoding="utf8").split('int main(void)')[0]
 fixture=fixture.replace('"../app/', '"').replace('"../drivers/board/', '"')
 harness=r'''
+#define plan_tick_ms motion_tick_ms
+static unsigned common_active;
+static float common_preview_end;
+
 #include "route_facing_profile.h"
 #include "route_curve_profile.h"
 #ifndef HISTORICAL_PROFILE
@@ -53,6 +57,12 @@ int main(void) {
                 if(step[i]*future[i]<-1) legacy_wrong++;
             }
             waited_ms=real_time;navigation_wheel_preview();
+            int planned_direction[4];
+            for(unsigned i=0;i<4;i++) {
+                int direction=wheel_preview_direction(stream_sign[i]*step[i]);
+                if(direction) assert(stream_motion_direction[i]==direction);
+                planned_direction[i]=stream_motion_direction[i];
+            }
             WheelPreview p=stream_wheel_preview;
             for(unsigned j=1;j<4;j++) assert(p.horizon_ms[j]==p.horizon_ms[0]);
             for(unsigned i=0;i<4;i++) {
@@ -66,6 +76,7 @@ int main(void) {
             chassis_stream_output(l*200/dt/CAR_X_PULSES_PER_MM,f*200/dt/CAR_Y_PULSES_PER_MM,
                 r*60000/dt/3200,real_time,delay_time,0,0,0);
             for(unsigned i=0;i<4;i++) {
+                assert(stream_motion_direction[i]==planned_direction[i]);
                 assert(fabs(stream_travel[i]-expected[i])<.1);
                 assert(fabs(stream_last[i]-(stream_origin[i]+stream_sign[i]*(stream_travel[i]+p.offset[i])))<.51);
                 if(stream_preview_guard_mask&(1U<<i)) assert(stream_preview_feedback_mask&(1U<<i));

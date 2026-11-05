@@ -12,6 +12,9 @@ start=pid.index('                float before=route_stop_progress_ms',pid.index(
 end=pid.index('\n\t\t\t} else {',start)
 ramp=pid[start:end]
 harness=r'''
+#define plan_tick_ms motion_tick_ms
+static unsigned common_active;
+
 #include "translation_profile.h"
 #include "route_curve_profile.h"
 static uint32_t route_ramp_ms,route_brake_ms;

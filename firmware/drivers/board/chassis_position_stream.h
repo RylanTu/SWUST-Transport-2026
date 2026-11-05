@@ -24,10 +24,37 @@ static double stream_actual_position[4];
 static double stream_nominal_position[4];
 static unsigned stream_preview_guard_mask,stream_preview_feedback_mask;
 static int32_t stream_last[4];
+/* 只承接通过严格停稳验收的小残差。下一段从实际位置起步，逐渐恢复
+ * 上一段规划终点；不把实际停车位置永久当作新的路线零点。单位为脉冲。 */
+static uint8_t stream_carry_valid;
+static double stream_carry_endpoint[4],stream_carry_stopped[4];
+static double stream_start_residual[4];
+static double stream_carry_elapsed_ms;
+static double stream_carry_progress(double elapsed,double total)
+{
+    double duration=fmin(total,(double)NAV_ROUTE_RAMP_MS);
+    double u=duration>0 ? fmin(1.0,fmax(0.0,elapsed/duration)):1.0;
+    return u*u*(3.0-2.0*u);
+}
 static uint16_t stream_speed[4];
 static uint8_t stream_active;
 /* 收尾时航向/光流只更新目标，由前台统一发送一组四轮位置命令。 */
 static uint8_t stream_finishing;
+static uint8_t stream_braking; /* 本段单向进入制动，禁止航向回调重开位置控制。 */
+static int stream_motion_direction[4];
+/* 超调判定只取本周期计划位移的方向，包含规划转向前馈，排除PID和残差。
+ * 零位移保留上次方向；未来预览不能提前改变当前行驶方向。 */
+static void stream_record_planned_direction(const double planned[4])
+{
+    unsigned i;
+    if(stream_finishing || stream_braking) return;
+    for(i=0;i<4;i++) {
+        int direction=wheel_preview_direction(stream_sign[i]*planned[i]);
+        if(direction) stream_motion_direction[i]=direction;
+    }
+}
+static unsigned stream_stop_verified;
+static double stream_unsettled_error[4]; /* 超时残差只记录，不静默当作零误差。 */
 static uint32_t stream_finish_heading_elapsed_ms; /* 前台两次纠偏回调之间的真实时间。 */
 static int (*stream_hold_heading)(void);
 static volatile unsigned stream_feedback_start_timeouts,stream_finish_timeouts;
@@ -202,6 +229,10 @@ static int chassis_stream_begin(void)
     int32_t position[4];
     unsigned i,wait;
     stream_active=0;stream_finishing=0;stream_preview_rotation=0;
+    stream_braking=0;stream_stop_verified=0;
+    memset(stream_motion_direction,0,sizeof(stream_motion_direction));
+    memset(stream_start_residual,0,sizeof(stream_start_residual));
+    stream_carry_elapsed_ms=0;
     stream_wheel_preview_valid=0;stream_preview_guard_mask=stream_preview_feedback_mask=0;
     memset(&stream_history,0,sizeof(stream_history));stream_follow_valid_mask=0;
 #if NAV_WHEEL_TRACE_ENABLED
@@ -224,8 +255,18 @@ static int chassis_stream_begin(void)
                (uint32_t)(pwm_sample_millis()-received[i])<=NAV_POSITION_FINISH_FEEDBACK_MAX_AGE_MS) ++fresh;
         }
         if(fresh==4) {
+            /* 等待期间被推车、编码器复位或出现大偏差时，四轮共同废弃旧锚点。
+             * 此检查只能限制误补，不能检测轮子不转的地面滑移。 */
+            for(i=0;i<4;i++) {
+                double actual=(double)position[i]*NAV_POSITION_PULSES_PER_REV/65536.0;
+                if(fabs(actual-stream_carry_stopped[i])>NAV_POSITION_TOLERANCE_PULSES ||
+                   fabs(stream_carry_endpoint[i]-actual)>NAV_POSITION_TOLERANCE_PULSES)
+                    stream_carry_valid=0;
+            }
             for(i=0;i<4;i++) {
                 stream_origin[i]=(double)position[i]*NAV_POSITION_PULSES_PER_REV/65536.0;
+                if(stream_carry_valid)
+                    stream_start_residual[i]=stream_carry_endpoint[i]-stream_origin[i];
                 /* 尚未输出第一个轨迹点时，收尾也只能保持本段原点。 */
                 stream_last[i]=(int32_t)round(stream_origin[i]);
                 stream_travel[i]=0;
@@ -236,6 +277,7 @@ static int chassis_stream_begin(void)
                 stream_sample_tick[i]=received[i];
             }
             wheel_history_push(&stream_history,pwm_sample_millis(),stream_nominal_position);
+            stream_carry_valid=0; /* 一次消费；失败的本段不得继续传递旧锚点。 */
             stream_active=1;
             stream_flow_begin();
             stream_poll_wheel=0;
@@ -244,14 +286,17 @@ static int chassis_stream_begin(void)
         delay_ms(1);
     }
     ++stream_feedback_start_timeouts;
+    stream_carry_valid=0;
     return 0;
 }
 
+static double stream_control_dt_ms; /* 共同进度启用时的真实积分周期。 */
 static void chassis_stream_output(float lateral_rpm,float forward_rpm,float yaw_rpm,
                                  uint32_t elapsed,uint32_t total,
                                  float preview_forward_mm,float preview_lateral_mm,float path_heading)
 {
     double dt=elapsed<total ? fmin((double)NAV_HEADING_CONTROL_PERIOD_MS,(double)(total-elapsed)):0;
+    if(stream_control_dt_ms>0 && !stream_finishing) dt=stream_control_dt_ms;
     /* 行驶按规划周期积分；停车回调受CAN等待影响，不能再假定20ms。
      * 严重调度间断不补发积压纠偏量，由后续新鲜反馈重新接管。 */
     if(stream_finishing) dt=stream_finish_heading_elapsed_ms<=250U ?
@@ -269,12 +314,27 @@ static void chassis_stream_output(float lateral_rpm,float forward_rpm,float yaw_
     float ff=0,fl=0;
     double flow_wheel[4]={0,0,0,0};
     unsigned i;
+    if(stream_braking) return;
     /* 反馈年龄使用系统时钟，不能使用路线时间 elapsed：停车纠偏会把
        路线时间重新传为0，导致减法下溢并误报另外三个轮子反馈过期。 */
     uint32_t feedback_now=pwm_sample_millis();
     /* 此时nominal是上一周期末/本周期起点；不能记录本周期未来终点到当前时刻。 */
     wheel_history_push(&stream_history,feedback_now,stream_nominal_position);
     stream_update_feedback();
+    if(!stream_wheel_preview_valid && !stream_finishing && dt>0) {
+        /* 没有规划预览的直线调用仅使用平移分量，不能猜测yaw中的前馈占比。 */
+        double planned[4]={forward+lateral,forward-lateral,
+                           forward-lateral,forward+lateral};
+        stream_record_planned_direction(planned);
+    }
+    if(!stream_finishing && dt>0) {
+        /* 四轮使用同一进度；补量计入本周期位移、限速及换向保护，
+         * 不加到预览末端造成起步阶跃，也不在停车阶段重新追赶。 */
+        double weight=stream_carry_progress(stream_carry_elapsed_ms+dt,total)-
+                      stream_carry_progress(stream_carry_elapsed_ms,total);
+        for(i=0;i<4;i++) step[i]+=stream_sign[i]*stream_start_residual[i]*weight;
+        stream_carry_elapsed_ms+=dt;
+    }
     stream_preview_guard_mask=stream_preview_feedback_mask=0;
     if(stream_wheel_preview_valid && !stream_finishing) {
         wheel_preview_guard_heading(&stream_wheel_preview,step,(float)dt);
@@ -331,11 +391,16 @@ static void chassis_stream_output(float lateral_rpm,float forward_rpm,float yaw_
             double lag=direction>=0 ? stream_follow_error[i]:-stream_follow_error[i];
             double extra=fmax(0.0,lag-NAV_POSITION_TOLERANCE_PULSES)*60000.0 /
                          (NAV_POSITION_PULSES_PER_REV*NAV_POSITION_CATCHUP_MS);
-            /* 只调整速度，落后量不能叠加到绝对距离目标。 */
+            /* 保持原路线进度，只给落后轮速度余量，不增加绝对距离。
+             * 末段预览窗口内平滑撤掉追赶量，不能在制动末尾重新加速。
+             * FD字段是限速，不是驱动器的速度前馈；实际跟随仍看编码器。 */
+            double tail=(total>elapsed && NAV_POSITION_LOOKAHEAD_MS>0) ?
+                fmin(1.0,(double)(total-elapsed)/NAV_POSITION_LOOKAHEAD_MS):0;
+            tail=tail*tail*(3.0-2.0*tail);
             if(NAV_POSITION_INDIVIDUAL_CATCHUP_ENABLED &&
                (stream_follow_valid_mask&(1U<<i)) && fabs(direction)>.001)
                 speed=(uint16_t)fmin(1000.0,speed+fmin(extra,
-                    fmin(NAV_POSITION_CATCHUP_MAX_RPM,speed*0.3)));
+                    fmin(NAV_POSITION_CATCHUP_MAX_RPM,speed*0.3))*tail);
         } else ++stream_feedback_stale;
 #if FLOW_TEST_MODE
         stop_trace_rpm[i]=speed;
@@ -376,6 +441,12 @@ typedef struct {
     /* 本段至少发一次收尾命令；只有新的完整同步批次确认后才允许去重。 */
     uint32_t sent_before_batch[4];
     unsigned sent_once;
+    unsigned zero_speed_sent;
+    uint32_t brake_before_batch,brake_retry_ms;
+    unsigned brake_confirmed,stop_window;
+    uint32_t stop_since;
+    int32_t brake_target[4]; /* 记录制动时的规划终点，用于识别后续真实目标变化。 */
+    uint16_t requested_rpm[4]; /* 同一终点重试时保持同一限速。 */
 } StreamFinishState;
 
 static void stream_finish_read_feedback(StreamFinishState *state,unsigned wait)
@@ -424,36 +495,44 @@ static void stream_finish_send_targets(StreamFinishState *state,uint32_t elapsed
     unsigned i;
     uint16_t rpm[4];
     CanPositionTrace sent[4];
-    unsigned unchanged=state->sent_once;
+    unsigned unchanged=state->sent_once,repeat=state->sent_once;
     for(i=0;i<4;i++) chassis_position_tx_snapshot(stream_address[i],&sent[i]);
-    if(!state->control.command_initialized) {
-        uint16_t initial[4];
-        unsigned complete=sent[0].batch!=0;
-        for(i=0;i<4;i++) if(sent[i].batch!=sent[0].batch) complete=0;
-        /* 优先继承最近完整发送批次；没有完整快照时仅以现有限速衔接，
-         * 不把此后备值当作驱动器接受或执行证明。 */
-        for(i=0;i<4;i++) initial[i]=complete ? sent[i].rpm:stream_speed[i];
-        chassis_settle_begin(&state->control,initial);
-    }
-    /* 目标变化须解除旧捕获状态，但不改变原稳定验收的重置规则。 */
-    for(i=0;i<4;i++)
-        if(!state->control_target_valid || state->control_target[i]!=stream_last[i])
-            state->control.captured=0;
-    for(i=0;i<4;i++) state->control_target[i]=stream_last[i];
-    state->control_target_valid=1;
-    chassis_settle_feedback_speeds(&state->control,stream_finish_error,
-        stream_finish_speed,state->velocity_valid_mask,elapsed_ms,rpm);
-    /* 绝对目标和整数限速均相同，且四轮属于同一个新完成的同步批次，
-     * 才停止重复下发，让驱动器保持已有目标。邮箱成功不是执行到位，
-     * 编码器、低速、新鲜度和稳定窗口仍按原逻辑逐项验收。
-     * 未确认/部分发送失败/目标或速度变化时，继续整组发送，不误跳过。 */
+    /* 收尾只发布终点变化：已完成同一四轮同步批次则不再干预。
+     * 判定放在限速计算之前，避免CPOS波动或捕获状态改变触发重发。
+     * 这里的完成仅指CAN发送，不代替编码器/速度/新鲜度的停稳验收。 */
     for(i=0;i<4;i++) {
+        if(!state->control_target_valid || state->control_target[i]!=stream_last[i]) repeat=0;
         if(!sent[i].batch || sent[i].batch==state->sent_before_batch[i] ||
            sent[i].batch!=sent[0].batch || sent[i].target!=stream_last[i] ||
-           sent[i].rpm!=rpm[i]) unchanged=0;
-        stream_speed[i]=rpm[i];
+           sent[i].rpm!=state->requested_rpm[i]) unchanged=0;
     }
-    if(unchanged) return;
+    if(repeat && unchanged) return;
+    if(repeat) {
+        /* 部分发送失败/未确认：整组重试原目标与原限速，不追加补偿。 */
+        for(i=0;i<4;i++) rpm[i]=state->requested_rpm[i];
+    } else {
+        state->control.captured=0;
+        /* 每个新终点只定一次限速：按原150ms响应时间折算残差，受原30RPM上限
+         * 约束。不继承上一试验“末周期较高限速取最大值”，也不把速度反馈
+         * 当加速依据。它只是驱动器位置命令上限，不保证实际150ms收敛。
+         * 这里不运行连续限速斜坡，因为相同终点不再重复发布命令。 */
+        (void)elapsed_ms;
+        for(i=0;i<4;i++) {
+            double desired;
+            /* 同步批次必须携带四轮。只有本轮终点改变才重新定限速，
+             * 其余轮沿用已发布的命令，不因别的轮子纠偏而二次追赶。 */
+            if(state->control_target_valid && state->control_target[i]==stream_last[i]) {
+                rpm[i]=state->requested_rpm[i];
+                continue;
+            }
+            state->control_target[i]=stream_last[i];
+            desired=fabs(stream_finish_error[i])*60000.0/
+                (NAV_POSITION_PULSES_PER_REV*NAV_POSITION_FINISH_RESPONSE_MS);
+            rpm[i]=(uint16_t)fmax(1.0,ceil(fmin(NAV_POSITION_FINISH_MAX_RPM,desired)));
+        }
+    }
+    state->control_target_valid=1;
+    for(i=0;i<4;i++) state->requested_rpm[i]=rpm[i];
     for(i=0;i<4;i++) state->sent_before_batch[i]=sent[i].batch;
     state->sent_once=1;
     for(i=0;i<4;i++) {
@@ -466,6 +545,55 @@ static void stream_finish_send_targets(StreamFinishState *state,uint32_t elapsed
             target<0 ? (uint32_t)(-(int64_t)target):(uint32_t)target,true,true);
     }
     Emm_V5_Synchronous_motion(0);
+}
+
+/* 四轮统一进入不可逆的本段制动阶段。误差仍相对规划终点计算，
+ * 航向偏差、目标变化及制动后的漂移都不能重新开启原地位置追赶。 */
+static void stream_finish_drive(StreamFinishState *state, unsigned dt, int heading_ready, int flow_ready)
+{
+    unsigned i;
+    (void)heading_ready;(void)flow_ready;
+    /* 有轮已经越过沿行驶方向的终点时，全车一起制动，禁止单轮回拉。
+     * 方向未知时不猜测；反馈缺失也不继续发布位置追赶。 */
+    for(i=0;i<4;i++)
+        if(stream_motion_direction[i]*stream_finish_error[i]<-NAV_POSITION_TOLERANCE_PULSES) break;
+    if(!state->zero_speed_sent && (stream_braking || i<4 ||
+       (stream_finish_ready_mask==15U && flow_ready) || stream_finish_feedback_mask!=15U)) {
+        state->brake_before_batch=chassis_zero_speed_tx_snapshot();
+        state->brake_retry_ms=pwm_sample_millis();
+        car_move(0,0,0);
+        for(i=0;i<4;i++) state->brake_target[i]=stream_last[i];
+        state->zero_speed_sent=1;
+        stream_braking=1;
+        state->stable=0;
+    }
+    if(state->zero_speed_sent) {
+        uint32_t batch=chassis_zero_speed_tx_snapshot();
+        state->brake_confirmed=batch && batch!=state->brake_before_batch;
+        if(!state->brake_confirmed &&
+           (uint32_t)(pwm_sample_millis()-state->brake_retry_ms)>=NAV_POSITION_FINISH_FEEDBACK_MAX_AGE_MS) {
+            car_move(0,0,0); /* 有界节流重试同一零速命令，不发送反向位置命令。 */
+            state->brake_retry_ms=pwm_sample_millis();
+        }
+        return;
+    }
+    stream_finish_send_targets(state,dt);
+}
+
+/* 停稳事实与到位事实分开。即便残差较大，也可以确认已经停止并返回失败诊断，
+ * 由调用者按“异常继续”策略推进；不能把允许继续伪装成精准到位。 */
+static int stream_finish_stopped(StreamFinishState *state,unsigned wait)
+{
+    unsigned i;
+    if(!state->brake_confirmed || stream_finish_feedback_mask!=15U || stream_finish_quiet_mask!=15U) {
+        state->stop_window=0;return 0;
+    }
+    if(!state->stop_window) {state->stop_window=1;state->stop_since=wait;}
+    if(wait-state->stop_since<NAV_POSITION_SETTLE_MS) return 0;
+    for(i=0;i<4;i++)
+        if((uint32_t)(pwm_sample_millis()-state->received[i])>
+            wait-state->stop_since-NAV_POSITION_SETTLE_MS) return 0;
+    return 1;
 }
 
 static int stream_finish_is_stable(StreamFinishState *state,unsigned wait)
@@ -498,6 +626,7 @@ static int chassis_stream_finish(void)
     unsigned deadline=NAV_POSITION_FINISH_TIMEOUT_MS*(1+NAV_POSITION_FINISH_RETRIES);
     uint32_t heading_stamp=finish_start;
     if(!stream_active) return 1;
+    stream_stop_verified=0;
     memset(&state,0,sizeof(state));
     stream_finishing=1;stream_preview_rotation=0;
     stream_finish_heading_elapsed_ms=0;
@@ -533,11 +662,13 @@ static int chassis_stream_finish(void)
         if(spent<25U) delay_ms(25U-spent);
         wait=pwm_sample_millis()-finish_start;
         stream_finish_read_feedback(&state,wait);
-        if(stream_finish_feedback_mask==0x0f) {
+        stream_finish_flow_ready=stream_flow_ready();
+        {
             uint32_t now=pwm_sample_millis();
-            stream_finish_send_targets(&state,now-command_stamp);
+            stream_finish_drive(&state,now-command_stamp,heading_ready,stream_finish_flow_ready);
             command_stamp=now;
         }
+        stream_stop_verified=stream_finish_stopped(&state,wait);
 #if FLOW_TEST_MODE
         stop_trace_capture(1);
 #endif
@@ -546,20 +677,30 @@ static int chassis_stream_finish(void)
 #endif
         stream_finish_heading_ready=heading_ready;
         stream_finish_wait_ms=wait;
-        stream_finish_flow_ready=stream_flow_ready();
         MOTION_RAW_STREAM(1);
-        if(stream_finish_is_stable(&state,wait)) {
+        if(stream_finish_is_stable(&state,wait) && stream_stop_verified) {
+            for(i=0;i<4;i++) {
+                stream_carry_endpoint[i]=stream_last[i];
+                stream_carry_stopped[i]=stream_last[i]-stream_finish_error[i];
+            }
+            stream_carry_valid=1;
             stream_active=stream_finishing=0;
-            return 1; /* 驱动器继续保持原绝对位置，交给下一次运动接管。 */
+            return 1; /* 四轮在零转速下通过停稳验收。 */
         }
-        /* 只给已到位车辆一次额外停稳机会，绝不放宽位置/航向/光流验收。
+        if(stream_stop_verified && (stream_finish_ready_mask!=15U || !heading_ready || !stream_finish_flow_ready))
+            break; /* 已停稳但未到位，不在原地追赶；交给上层记录并继续。 */
+        /* 超时只追加一次有限制动窗口，不放宽到位验收。
            追加期限从原期限计算，不能因循环耗时或反复抖动无限延期。 */
-        if(wait>=deadline && !stream_finish_grace && stream_finish_ready_mask==0x0f && heading_ready) {
+        if(wait>=deadline && !stream_finish_grace) {
             stream_finish_grace=1;
+            stream_braking=1; /* 超时也必须先进入统一制动，再给有限停稳窗口。 */
+            stream_finish_drive(&state,0,heading_ready,stream_finish_flow_ready);
             deadline+=NAV_POSITION_SETTLE_GRACE_MS;
         }
     }
     ++stream_finish_timeouts;
+    for(i=0;i<4;i++) stream_unsettled_error[i]=stream_finish_error[i];
+    stream_carry_valid=0;
     stream_active=stream_finishing=0;
     return 0;
 }

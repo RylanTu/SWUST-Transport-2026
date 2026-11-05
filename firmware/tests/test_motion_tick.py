@@ -10,6 +10,10 @@ irq=c_function(s,'motion_control_tick')+s[a:b]
 a=s.index('void PID_Calc(');b=s.index('void PIDInit(',a)
 calculation=s[a:b].replace('{','{\n    ++pid_calls;',1)
 prefix=r'''
+#define plan_tick_ms motion_tick_ms
+static unsigned common_active;
+static void navigation_common_step(void) {}
+
 #include <assert.h>
 #include <stdint.h>
 #include <math.h>

@@ -21,7 +21,7 @@ int main(void) {
     assert(stream_feedback_stale==before);
     /* Real elapsed silence must still be detected, regardless of plan time. */
     respond=0;
-    stream_update_feedback(pwm_sample_millis()); /* Consume the final queued reply. */
+    stream_update_feedback(); /* Consume the final queued reply. */
     waited_ms+=NAV_POSITION_FEEDBACK_STALE_MS+1;
     chassis_stream_output(0,0,1,0,NAV_HEADING_CONTROL_PERIOD_MS,0,0,0);
     assert(stream_feedback_stale==before+4);

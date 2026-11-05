@@ -66,13 +66,14 @@ class RawTests(unittest.TestCase):
 #include <stdio.h>
 #include <string.h>
 static uint32_t now,mask,ipsr;
-static unsigned sends,reenter;
+static unsigned sends,reenter,diagnostic_polls;
 static FILE *wire;
 uint32_t pwm_sample_millis(void) {return now;}
 uint32_t __get_PRIMASK(void) {return mask;}
 void __disable_irq(void) {mask=1;}
 void __set_PRIMASK(uint32_t m) {mask=m;}
 uint32_t __get_IPSR(void) {return ipsr;}
+void can_driver_readonly_poll(void) {assert(!mask && !ipsr);diagnostic_polls++;}
 #include "motion_raw_log.c"
 void Serial_SendArray(uint8_t *p,uint16_t n) {
  assert(!mask && !ipsr && n<=70);
@@ -81,8 +82,9 @@ void Serial_SendArray(uint8_t *p,uint16_t n) {
 }
 int main(int argc,char **argv) {
  assert(argc==2);wire=fopen(argv[1],"wb");assert(wire);
- motion_raw_init();motion_raw_poll();assert(sends==1);
+ motion_raw_init();motion_raw_poll();assert(sends==1 && diagnostic_polls==1);
  ipsr=1;motion_raw_push(1,"\0\xff",2);motion_raw_poll();assert(sends==1);
+ assert(diagnostic_polls==1);
  ipsr=0;mask=1;motion_raw_poll();assert(sends==1);mask=0;
  reenter=1;motion_raw_poll();assert(sends==2);
  for(unsigned i=0;i<128;i++) motion_raw_push(9,&i,sizeof(i));

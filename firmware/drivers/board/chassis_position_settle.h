@@ -13,6 +13,8 @@ typedef struct {
     uint16_t previous_rpm[4];
     unsigned captured; /* 四轮位置及有效低速均达标后保持。 */
     unsigned command_initialized;
+    unsigned approach_initialized;
+    uint16_t approach_rpm[4]; /* 本段固定的收尾限速，不随CPOS噪声反复换档。 */
     double limited_rpm[4]; /* 连续限速状态，保留不足1RPM的变化，避免重复取整加速。 */
 } ChassisPositionSettle;
 
@@ -23,6 +25,7 @@ static void chassis_settle_begin(ChassisPositionSettle *state,const uint16_t rpm
     unsigned i;
     state->envelope_rpm=0;
     state->captured=0;
+    state->approach_initialized=0;
     for(i=0;i<4;i++) {
         state->previous_rpm[i]=rpm[i] ? rpm[i]:1;
         state->limited_rpm[i]=state->previous_rpm[i];
@@ -127,6 +130,56 @@ static void chassis_settle_feedback_speeds(ChassisPositionSettle *state,
     for(i=0;i<4;i++) {
         if(state->captured) state->limited_rpm[i]=1;
         else state->limited_rpm[i]+=fraction*(rpm[i]-state->limited_rpm[i]);
+        rpm[i]=(uint16_t)fmax(1,ceil(state->limited_rpm[i]));
+        state->previous_rpm[i]=rpm[i];
+    }
+}
+
+
+/* 固定终点的稳定限速收尾：STM32不再根据每次差分速度切换1/2/3RPM。
+ * 这里只提供驱动器位置闭环的速度上限，不是速度指令或新增位置PID。
+ * 接管限速取已发限速与“初始残差/原150ms响应时间”的较大值，仍受
+ * 原30RPM上限约束。之后保持该限速，避免重新规划驱动器内部轨迹。
+ * 位置/速度均满足后才进入保持；新鲜度、航向及稳定窗口由调用方验收。
+ * 不把无效速度当零，不改变终点，不将到位窗口内的运动视作成功。 */
+static inline void chassis_settle_stable_speeds(ChassisPositionSettle *state,
+        const double error[4],const double velocity[4],unsigned valid_mask,
+        uint32_t elapsed_ms,uint16_t rpm[4])
+{
+    unsigned i,quiet=valid_mask==15U,valid=valid_mask==15U;
+    double maximum=0,fraction=1,dt=fmin(elapsed_ms,50U)/1000.0;
+    if(!state->command_initialized) {
+        const uint16_t seed[4]={1,1,1,1};chassis_settle_begin(state,seed);
+    }
+    for(i=0;i<4;i++) {
+        if(!isfinite(error[i]) || !isfinite(velocity[i])) valid=quiet=0;
+        if(isfinite(error[i])) maximum=fmax(maximum,fabs(error[i]));
+        if(fabs(error[i])>NAV_POSITION_TOLERANCE_PULSES ||
+           fabs(velocity[i])>NAV_POSITION_SETTLE_PULSES_PER_S) quiet=0;
+    }
+    if(!state->approach_initialized) {
+        for(i=0;i<4;i++) {
+            double residual=isfinite(error[i]) ? fabs(error[i])*60000.0/
+                (NAV_POSITION_PULSES_PER_REV*NAV_POSITION_FINISH_RESPONSE_MS):0;
+            state->approach_rpm[i]=(uint16_t)fmax(1,ceil(fmin(NAV_POSITION_FINISH_MAX_RPM,
+                fmax(state->limited_rpm[i],residual))));
+        }
+        state->approach_initialized=1;
+    }
+    if(state->captured && valid && maximum>2*NAV_POSITION_TOLERANCE_PULSES)
+        state->captured=0;
+    if(quiet) state->captured=1;
+    for(i=0;i<4;i++) {
+        double delta=state->approach_rpm[i]-state->limited_rpm[i];
+        double budget=(delta>=0 ? NAV_POSITION_FINISH_ACCEL_RPM_S:
+                                  NAV_POSITION_FINISH_DECEL_RPM_S)*dt;
+        /* 无效速度时允许降限速，但不得据此升限速。 */
+        if(delta>0 && (!(valid_mask&(1U<<i)) || !isfinite(velocity[i]))) fraction=0;
+        if(fabs(delta)>budget) fraction=fmin(fraction,budget/fabs(delta));
+    }
+    for(i=0;i<4;i++) {
+        if(state->captured) state->limited_rpm[i]=1;
+        else state->limited_rpm[i]+=fraction*(state->approach_rpm[i]-state->limited_rpm[i]);
         rpm[i]=(uint16_t)fmax(1,ceil(state->limited_rpm[i]));
         state->previous_rpm[i]=rpm[i];
     }

@@ -43,6 +43,9 @@ uint32_t chassis_position_timed_snapshot(uint8_t addr,int32_t *position,uint32_t
 { *stamp=pwm_sample_millis();return chassis_position_snapshot(addr,position); }
 void chassis_position_tx_snapshot(uint8_t addr,CanPositionTrace *out)
 { memset(out,0,sizeof(*out));out->target=target[addr-1];out->rpm=commanded_speed[addr-1];out->batch=syncs;out->sent_ms=pwm_sample_millis(); }
+static uint32_t zero_batch;
+uint32_t chassis_zero_speed_tx_snapshot(void){return zero_batch;}
+static void car_move(int x,int y,int w){assert(!x && !y && !w);++zero_batch;}
 #include "../drivers/board/chassis_position_stream.h"
 
 int main(void) {

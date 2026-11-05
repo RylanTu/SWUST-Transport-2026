@@ -15,6 +15,8 @@ fixture=(root/'firmware/tests/chassis_position_stream_test.c').read_text()
 fixture=fixture[:fixture.index('int main(void)')]
 fixture=fixture.replace('"../app/', '"').replace('"../drivers/board/', '"')
 harness=r'''
+#define plan_tick_ms motion_tick_ms
+
 #include "motion_status.h"
 #include "heading_pd.h"
 #include "pid_angle_error.h"

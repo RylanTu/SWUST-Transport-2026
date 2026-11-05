@@ -27,9 +27,26 @@ static volatile uint32_t motor_actual_received_ms[6];
 extern uint32_t pwm_sample_millis(void);
 /* ��¼����FD��FF������ɵ����Σ�ʧ��/���ڵĶ����������ѷ��Ϳ��ա� */
 static CanPositionTrace position_tx_staged[4],position_tx_sent[4];
+static uint32_t zero_staged[4],zero_sent_batch,zero_trigger_batch;
+static unsigned zero_trigger_mask;
+uint32_t chassis_zero_speed_tx_snapshot(void)
+{
+    uint32_t saved=__get_PRIMASK(),batch;__disable_irq();
+    batch=zero_sent_batch;__set_PRIMASK(saved);return batch;
+}
+
 static void can_position_trace_sent(const uint8_t *d,unsigned len,uint32_t batch,unsigned sync_address)
 {
     unsigned i;
+    if(len==8 && d[0]>=1 && d[0]<=4 && d[1]==0xF6 && !d[3] && !d[4] && d[6])
+        zero_staged[d[0]-1]=batch;
+    if(d[1]==0xFF && batch) {
+        if(zero_trigger_batch!=batch) {zero_trigger_batch=batch;zero_trigger_mask=0;}
+        for(i=0;i<4;i++)
+            if(zero_staged[i]==batch && (!sync_address || sync_address==i+1))
+                zero_trigger_mask|=1U<<i;
+        if(zero_trigger_mask==15U) zero_sent_batch=batch;
+    }
     if(len==13 && d[0]>=1 && d[0]<=4 && d[1]==0xFD && d[10] && d[11]) {
         CanPositionTrace *p=&position_tx_staged[d[0]-1];
         uint32_t magnitude=((uint32_t)d[6]<<24)|((uint32_t)d[7]<<16)|((uint32_t)d[8]<<8)|d[9];
@@ -192,3 +209,24 @@ uint32_t can_motion_failure_count(void)
 {
     return can_sync_skipped+can_tx_failures+can_queue_dropped;
 }
+
+#if MOTION_RAW_LOG_ACTIVE && MOTOR_READONLY_DIAGNOSTICS
+#include "driver_readonly_plan.h"
+/* 仅从前台日志服务调用。队列空且没有未提交同步组才插入查询；
+ * 持锁检查并入队，不等待回复、不打印、不减少CPOS查询。
+ * 已收到四轮位置后才开始，避免在CAN初始化前访问外设。 */
+void can_driver_readonly_poll(void)
+{
+    static DriverReadonlyPlan plan;
+    uint32_t saved,now;uint8_t cmd[4];unsigned i,len;
+    if(__get_IPSR()!=0 || __get_PRIMASK()!=0 || __get_BASEPRI()!=0) return;
+    for(i=0;i<4;i++) if(!motor_actual_sequence[i]) return;
+    now=pwm_sample_millis();saved=can_tx_lock();
+    if(can_count || can_stage[0].mask || can_stage[1].mask) {
+        __set_BASEPRI(saved);return;
+    }
+    len=driver_readonly_next(&plan,now,cmd);
+    if(len) (void)can_enqueue(cmd,(uint8_t)len,0,DWT->CYCCNT);
+    __set_BASEPRI(saved);
+}
+#endif

@@ -5,6 +5,9 @@
 #include <string.h>
 
 extern uint32_t pwm_sample_millis(void);
+#if MOTOR_READONLY_DIAGNOSTICS
+extern void can_driver_readonly_poll(void);
+#endif
 #define RAW_CAPACITY 128U
 #define RAW_PAYLOAD_MAX 48U
 typedef struct {
@@ -108,7 +111,11 @@ void motion_raw_poll(void)
 {
     RawRecord r;uint8_t frame[70];unsigned n;uint16_t crc;uint32_t saved;
     if(!enabled || poll_busy || __get_IPSR()!=0 || __get_PRIMASK()!=0) return;
-    poll_busy=1;saved=__get_PRIMASK();__disable_irq();
+    poll_busy=1;
+#if MOTOR_READONLY_DIAGNOSTICS
+    can_driver_readonly_poll();
+#endif
+    saved=__get_PRIMASK();__disable_irq();
     if(imu_count && (uint32_t)(pwm_sample_millis()-imu_last_ms)>=2U) flush_imu_locked();
     if(!count) {__set_PRIMASK(saved);poll_busy=0;return;}
     r=records[head];head=(head+1U)%RAW_CAPACITY;--count;__set_PRIMASK(saved);
