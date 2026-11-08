@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from station_refinement import current_refinement
 
 
 DEFAULT_TARGET = (340.0, 140.0)
@@ -326,7 +327,7 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
     outer = chosen & (fits[:, 3] >= fits[chosen, 3].max() * 0.85)
     center = np.average(fits[outer, :2], axis=0, weights=fits[outer, 2])
     result = (float(center[0]), float(center[1]), radius)
-    if frame.shape[:2] == (1080, 1440) and not clipped:
+    if current_refinement() == "polar" and frame.shape[:2] == (1080, 1440) and not clipped:
         # 半径分带会继承种子误差；用多条印刷暗线的角向中位数重新定位。
         # 不改变五帧验收，也不把历史帧圆心当作当前观测。
         from station_ring_polar import polar_center

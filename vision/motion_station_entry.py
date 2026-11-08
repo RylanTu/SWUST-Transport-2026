@@ -21,6 +21,7 @@ def make_service(port):
                        qr_running=self.scanner.running(),
                        mcu_log=getattr(self,'last_mcu_log',''),
                        command=getattr(self,'last_ui_command','等待发车'),
+                       visual_phase=getattr(self,'visual_phase','waiting'),
                        last_reply=getattr(self,'last_ui_reply',''),
                        station_correction_mm=getattr(self,'last_station_mm',None),
                        station_profile_loaded=self.held_station is not None)
@@ -42,6 +43,16 @@ def make_service(port):
                 self.publish()
                 return
             self.last_ui_command=command
+            if command in ('q','1'):
+                self.visual_phase='qr_processing'
+            elif command in ('7','9'):
+                self.visual_phase='station_processing'
+            elif command.startswith('#H,'):
+                self.visual_phase='station_ready'
+            elif command in ('h','c'):
+                self.visual_phase='waiting'
+            self.last_publish=0
+            self.publish()
             print('TRIAL_COMMAND '+command, flush=True)
             if command=='c':
                 self.task_requested=False
@@ -51,7 +62,7 @@ def make_service(port):
             if command in ('h','q','1'):
                 return super().handle_command(command)
             # 只接受当前纯运动固件的显式握手，避免其它固件误用试用矩阵。
-            if command.startswith("#H,") and command.endswith(",M"):
+            if command.startswith("#H,") and command.split(",")[3:4] == ["M"]:
                 return super().handle_command(command)
             if command in ("7", "9") and self.held_station is not None:
                 return super().handle_command(command)
@@ -68,6 +79,8 @@ def make_service(port):
     def send(payload, kind):
         result=original_send(payload,kind)
         service.last_ui_reply=str(payload)
+        if kind==MSG_ERROR:service.visual_phase='error'
+        elif kind==MSG_POSITION:service.visual_phase='station_result'
         if kind==MSG_POSITION and len(str(payload))>=10 and str(payload)[8:10]=='2A':
             packet=str(payload)
             if packet[:8].isdigit():

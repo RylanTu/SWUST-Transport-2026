@@ -28,13 +28,18 @@ def serve(host, port, token, profile, archive, run=True):
                  config['target'], config['camera'])
     pool = ThreadPoolExecutor(max_workers=5)
     capacity = threading.BoundedSemaphore(1)
+    from station_archive import StationArchive
+    writer = StationArchive(archive)
 
-    def detect(blob):
+    from station_refinement import refinement_scope, validate_refinement
+
+    def detect(blob, refinement):
         frame = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR)
         if frame is None or frame.shape != (1080, 1920, 3):
             raise ValueError('STATION FRAME SIZE')
         view = station_view(frame, True, config['target'], config['camera'])
-        result = find_station_center(view, target=config['target'])
+        with refinement_scope(refinement):
+            result = find_station_center(view, target=config['target'])
         if result is None or result.get('kind', 'center') != 'center':
             return None
         return [float(result['u']), float(result['v'])]
@@ -82,32 +87,20 @@ def serve(host, port, token, profile, archive, run=True):
                     raise ValueError('STATION TRUNCATED BODY')
                 blobs = unpack_frames(body)
                 received = time.perf_counter()
-                # 保留相机原始压缩图，不二次压缩；每次请求独立目录和元数据。
-                folder = archive / (str(time.time_ns()) + '-' + request_id)
-                folder.mkdir()
-                for index, blob in enumerate(blobs):
-                    (folder / ('frame-%d.jpg' % index)).write_bytes(blob)
-                centers = list(pool.map(detect, blobs))
+                refinement = validate_refinement(self.headers.get('X-Station-Refinement', 'edge'))
+                centers = list(pool.map(lambda blob: detect(blob, refinement), blobs))
                 result = dict(request_id=request_id, calibration_sha256=digest,
-                              centers=centers, received_at=time.time(),
+                              centers=centers, refinement=refinement, received_at=time.time(),
                               upload_ms=(received-started)*1000,
-                              compute_save_ms=(time.perf_counter()-received)*1000)
+                              compute_ms=(time.perf_counter()-received)*1000)
                 try:
                     result['center'] = average_centers(centers)
                     result['ok'] = True
                 except ValueError as exc:
                     result.update(ok=False, error=str(exc))
-                (folder / 'result.json').write_text(json.dumps(result, indent=2), encoding='utf8')
-                # 有界留档，最多400批；仅清理本服务创建的帧与结果文件。
-                folders = sorted(p for p in archive.iterdir() if p.is_dir() and (p/'result.json').exists())
-                for old in folders[:-400]:
-                    for name in ['result.json'] + ['frame-%d.jpg' % i for i in range(5)]:
-                        (old/name).unlink(missing_ok=True)
-                    try:
-                        old.rmdir()
-                    except OSError:
-                        pass
+                # 回复优先；磁盘写入、目录轮换不占用请求响应路径。
                 self.reply(200, result)
+                writer.submit(str(time.time_ns())+'-'+request_id, blobs, result)
             except (ValueError, KeyError, TypeError, cv2.error) as exc:
                 self.reply(400, dict(error=str(exc), request_id=request_id))
             except (OSError, TimeoutError):
@@ -117,12 +110,14 @@ def serve(host, port, token, profile, archive, run=True):
 
     server = ThreadingHTTPServer((host, port), Handler)
     server.batch_pool = pool
+    server.archive_writer = writer
     if run:
         try:
             server.serve_forever()
         finally:
             server.server_close()
             pool.shutdown()
+            writer.close()
     return server
 
 

@@ -61,7 +61,7 @@ int main(void){
   RouteConfig c={z};moves=0;nav_road_reversed=1;
   navigate_temp_to_start(&c);
   assert(fabsf(x-2250)<.01f&&fabsf(y-(z==1?150:2250))<.01f);
-  assert(moves==(z==1?1:2));assert(!zero_only&&!nav_road_reversed);
+  assert(moves==1);assert(!zero_only&&!nav_road_reversed);
  }
 #if MOTION_CALIBRATION_MODE
  assert(motion_calibration_count()==13);

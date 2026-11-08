@@ -5,6 +5,7 @@ import time
 import uuid
 from urllib.request import Request, urlopen
 import numpy as np
+from station_refinement import current_refinement
 from station_batch_protocol import pack_frames, profile_digest, average_centers
 
 
@@ -66,13 +67,17 @@ def locate(cameras, camera, target):
                               data=pack_frames(blobs), headers={
                                   'Authorization': 'Bearer '+os.environ['SWUST_WORKER_TOKEN'],
                                   'X-Request-ID': request_id, 'X-Calibration': digest,
+                                  'X-Station-Refinement': current_refinement(),
                                   'Content-Type': 'application/octet-stream'})
             with urlopen(request, timeout=1.5) as response:
                 payload = response.read(65537)
             if len(payload) > 65536 or time.monotonic()-captured > 1.5:
                 raise TimeoutError('STATION REMOTE STALE')
             try:
-                center = validate_reply(json.loads(payload), request_id, digest)
+                reply = json.loads(payload)
+                if reply.get('refinement', 'edge') != current_refinement():
+                    raise ValueError('STATION REFINEMENT MISMATCH')
+                center = validate_reply(reply, request_id, digest)
             except StationImageRejected as exc:
                 print('STATION_IMAGE_RETRY attempt=%d reason=%s elapsed_ms=%.0f' %
                       (attempt+1, exc, (time.monotonic()-started)*1000), flush=True)

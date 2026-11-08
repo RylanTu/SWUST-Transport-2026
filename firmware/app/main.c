@@ -2217,7 +2217,10 @@ static int nav_station_visual_align(void)
     station_prefetched_command=0;
     Serial_ClearRxPacket();
     sprintf(reply,"H%08lX",(unsigned long)token);
-    Serial_Printf("#H,%08lX,%.2f,M\n",(unsigned long)token,ARM_TRAY_YAW_DEG);
+    /* 路段游标已在到站时推进：最后一次暂存后只剩回库。
+     * 模式随握手固定，后续移动复核不重新计次。E同心边缘，P额外极坐标。 */
+    Serial_Printf("#H,%08lX,%.2f,M,%c\n",(unsigned long)token,ARM_TRAY_YAW_DEG,
+                  current_station==ST_TEMP && nav_mission.cursor==NAV_LEG_COUNT-1 ? 'P':'E');
     while(waited<2000) {
         if(Serial_GetRxMessage(SERIAL_MSG_STATUS) &&
            !memcmp((const void *)Serial_RxPacket,reply,9)) break;
@@ -2228,7 +2231,8 @@ static int nav_station_visual_align(void)
     hmi_show_vision_state("STATION MANUAL CAL");
     for(iteration=0;iteration<10;++iteration) {
         float forward,lateral,distance;
-        delay_ms1(120);
+        /* 到站首帧及修正移动后等待；静止复核直接请求新鲜帧。 */
+        if(iteration==0 || stable==0) delay_ms1(120);
         if(!wait_serial_message('7',SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) {Serial_Printf("~STVIS:POSITION:NO_REPLY\n");return 0;}
         /* 只接受完整三圆中心；不执行旧相机的两圆搜索。 */
         if(Serial_RxPacket[8]!='2' || Serial_RxPacket[9]!='A') return 0;
@@ -2456,11 +2460,12 @@ static void nav_go_path(const RouteConfig *config, Station target,
             points[point_count-1].x=points[point_count-2].x+dx;
             points[point_count-1].y=points[point_count-2].y+dy;
         }
-        /* 一号无障碍路线的扫码折返点向后延长400mm，去回共用同一实点。
-         * 只改局部路径，不移动公共节点；回程起点也须平移，避免多走400mm。 */
+        /* 一号无障碍路线的扫码折返点向后延长410mm（原400mm再加10mm）。
+         * 去程终点和折返起点共用同一实点，不移动公共节点；
+         * 折返必须同步更新起点，避免将新增10mm带到原料区停车位置。 */
         if(eligible && config->start_zone==1 && config->obstacle_mask==0) {
             float extra_f,extra_l;
-            nav_path_axes(0,400.0f,center_through,&extra_f,&extra_l);
+            nav_path_axes(0,410.0f,center_through,&extra_f,&extra_l);
             if(current_station==ST_START && target==ST_QR) {
                 points[point_count-1].x+=extra_f;
                 points[point_count-1].y+=extra_l;
@@ -2870,17 +2875,8 @@ void navigate_temp_to_start(const RouteConfig *config)
         const NavPoint *center=&nav_start_points[config->start_zone-1];
         const NavPoint *node=&nav_points[nav_current_node];
         float forward,lateral;
-        /* 二号回库先横移到启停区中轴，再纵向入库。原斜线会扫到底侧白区。
-         * 一号上侧没有该白区，仍使用原斜线。出库轨迹独立保留。 */
-        if(config->start_zone==2) {
-            PID_set_finish_zero_only(1);
-            nav_world_translate(center->x-node->x,center->y-node->y,NAV_START_SPEED);
-            PID_set_finish_zero_only(0);
-            nav_step_checkpoint("START CENTER",nav_current_node);
-            nav_road_reversed=0;
-            return;
-        }
-        /* Both axes share one position trajectory, using the current yaw. */
+        /* 两个发车点均保持当前航向，双轴同步斜线进入各自发车中心。
+         * 最后一段仍采用零速停车，不追加位置回补；出库路线独立不变。 */
         nav_road_axes(center->x-node->x,center->y-node->y,&forward,&lateral);
         if(forward!=0 || lateral!=0) {
             PID_set_finish_zero_only(1);
