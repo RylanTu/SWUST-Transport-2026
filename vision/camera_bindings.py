@@ -7,4 +7,4 @@ GRIPPER_CAMERA = "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.4:1.0-video-in
 # 实机UVC原生尺寸；工作图缩放不改变这些采集尺寸。
 CAMERA_SIZES = dict(station=(1920, 1080), qr=(1280, 960), gripper=(1280, 960))
 
-CAMERA_FPS = dict(station=30, qr=120, gripper=120)
+CAMERA_FPS = dict(station=30, qr=30, gripper=120)

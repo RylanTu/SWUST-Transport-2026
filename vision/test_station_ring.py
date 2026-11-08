@@ -19,6 +19,18 @@ from station_ring import (find_station_center, fine_station_crop,
 
 
 class StationRingTests(unittest.TestCase):
+    def test_1080p_lighting_retry_keeps_full_source(self):
+        import station_ring as ring
+        image = np.full((1080, 1920, 3), 210, np.uint8)
+        with patch.object(ring, '_threshold_ring_candidates', return_value=[]), patch.object(ring.cv2, 'HoughCircles', return_value=None):
+            self.assertIsNone(ring.find_station_center(image))
+
+    def test_1080p_seed_retry_keeps_full_source(self):
+        import station_ring as ring
+        image = np.full((1080, 1920, 3), 210, np.uint8)
+        with patch.object(ring, '_threshold_ring_candidates', return_value=[(150,240,50),(320,240,50)]), patch.object(ring.cv2, 'HoughCircles', return_value=None):
+            self.assertIsNone(ring.find_station_center(image))
+
     def test_intact_ground_ring_with_digit_skips_occlusion_scan(self):
         import station_ring as ring
         image = np.full((480, 640, 3), 210, np.uint8)

@@ -616,6 +616,8 @@ static int stream_finish_is_stable(StreamFinishState *state,unsigned wait)
     return 1;
 }
 
+/* 指定动作结束即零速，不追赶、不等待停稳；返回2区别于验收成功1。 */
+static unsigned stream_finish_zero_only;
 static int chassis_stream_finish(void)
 {
     StreamFinishState state;
@@ -628,6 +630,18 @@ static int chassis_stream_finish(void)
     if(!stream_active) return 1;
     stream_stop_verified=0;
     memset(&state,0,sizeof(state));
+    if(stream_finish_zero_only) {
+        stream_finish_zero_only=0;
+        stream_braking=1;
+        stream_hold_heading=0;
+        stream_carry_valid=0;
+        car_move(0,0,0);
+        stream_active=stream_finishing=0;
+        stream_finish_feedback_mask=stream_finish_ready_mask=stream_finish_quiet_mask=0;
+        stream_finish_wait_ms=stream_finish_stable_ms=0;
+        stream_finish_heading_ready=stream_finish_flow_ready=0;
+        return 2; /* 用户指定立即返回，不代表位置/速度/航向通过验收。 */
+    }
     stream_finishing=1;stream_preview_rotation=0;
     stream_finish_heading_elapsed_ms=0;
     stream_finish_feedback_mask=stream_finish_ready_mask=0;

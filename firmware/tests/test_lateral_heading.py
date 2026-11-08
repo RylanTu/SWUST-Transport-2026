@@ -9,6 +9,8 @@ harness=r'''
 #include <assert.h>
 #include <stdio.h>
 #include "heading_pd.h"
+#include "route_path_profile.h"
+static RoutePathProfile route_path;
 static int center_cross_heading,route_path_active,route_curve_active,route_path_face_heading;
 static float vx,vy,targetValue,translation_pd_target,translation_heading_integral;
 static HeadingPD translation_pd;
@@ -29,6 +31,12 @@ int main(void){
  check(100,.00001f,0,0,NAV_HEADING_KP);
  check(100,0,1,0,NAV_HEADING_KP);check(100,0,0,1,NAV_HEADING_KP);
  check(0,0,0,0,NAV_HEADING_KP);
+ /* 路径入口的vx/vy是占位值：必须按实际路径选择横移P。 */
+ route_path.count=1;route_path.parts[0].ay=1;
+ check(1,1,1,0,NAV_LATERAL_HEADING_KP);
+ route_path.parts[0].ax=1;route_path.parts[0].ay=0;
+ check(1,1,1,0,NAV_HEADING_KP);
+ route_path.count=0;
  center_cross_heading=1;check(0,100,0,0,NAV_CENTER_HEADING_KP);
  puts("PASS: real heading function, left/right gain, forward/reverse/diagonal/curve isolation, zero I");
 }

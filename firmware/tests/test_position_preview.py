@@ -70,6 +70,21 @@ static int hold(void) {
     return hold_calls>=3;
 }
 int main(void) {
+    /* 横移两种入口必须使用相同P；前后、斜移和弯道不得误用。 */
+    heading_pid.kp=3;heading_pid.kd=6;heading_pid.maxOutput=30;
+    vx=1;vy=0;
+    assert(fabsf(translation_heading_output(1,0)-NAV_LATERAL_HEADING_KP)<.001f);
+    RoutePathPoint lateral_points[2]={{0,0},{0,1000}};
+    assert(route_path_build(&route_path,lateral_points,2,150));
+    route_path_active=1;vx=vy=1;
+    assert(fabsf(translation_heading_output(1,0)-NAV_LATERAL_HEADING_KP)<.001f);
+    RoutePathPoint diagonal_points[2]={{0,0},{100,1000}};
+    assert(route_path_build(&route_path,diagonal_points,2,150));
+    assert(fabsf(translation_heading_output(1,0)-3)<.001f);
+    RoutePathPoint forward_points[2]={{0,0},{1000,0}};
+    assert(route_path_build(&route_path,forward_points,2,150));
+    assert(fabsf(translation_heading_output(1,0)-3)<.001f);
+    route_path_active=0;vx=vy=0;
     heading_pd_reset(&translation_pd,0);
     heading_pid_sequence=0; assert(PID_motion_error()==MOTION_OK);
     imu_sequence=1;now=0;assert(translation_heading_valid());

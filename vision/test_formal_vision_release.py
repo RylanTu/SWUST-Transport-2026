@@ -86,8 +86,8 @@ class ReleaseTests(unittest.TestCase):
         """启动真实PC识别服务，用本机HTTP验收，结束仅关闭本次启动的进程。"""
         import socket
         from urllib.request import Request, urlopen
-        # .cmd入口使用Windows PowerShell，不能只验证开发环境的pwsh。
-        shell = shutil.which('powershell') or shutil.which('pwsh')
+        # 项目统一使用PowerShell 7，测试与现有启动环境一致。
+        shell = shutil.which('pwsh') or str(Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')
         with socket.socket() as reserve:
             reserve.bind(('127.0.0.1', 0))
             port = reserve.getsockname()[1]

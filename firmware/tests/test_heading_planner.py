@@ -80,6 +80,18 @@ static void check(unsigned zone,uint32_t mask){
  assert(!nav_heading_choice[0].facing && !nav_heading_choice[1].facing && !nav_heading_choice[7].facing);
 }
 int main(void){
+ /* 规划器与执行器必须使用同一个补偿开关；比较中间几何段而非只看最终耗时。 */
+ {
+   NavLeg leg={0};RoutePathProfile expected;
+   leg.count=3;leg.nodes[0]=7;leg.nodes[1]=6;leg.nodes[2]=3;
+   nav_plan_index=3;
+   nav_plan_motion_ms_mode(&leg,150,NAV_ROUTE_SPEED,1,0);
+   assert(route_path_build(&expected,nav_plan_points,3,150));
+   route_path_upgrade_motion_adjusted(&expected,1,0,NAV_CURVE_DISTANCE_COMP_ENABLED,1,0,0);
+   assert(expected.count==nav_plan_path.count);
+   for(unsigned i=0;i<expected.count;i++)
+     assert(fabsf(expected.parts[i].length-nav_plan_path.parts[i].length)<.001f);
+ }
  { NavLeg invalid={0};
    nav_plan_optimize(2,0,255,&invalid);
    nav_plan_optimize(2,0,2,0);

@@ -80,6 +80,14 @@ def main():
     if ready.exists():
         ready.unlink()
     manifest = verify_release(folder)
+    # 正式扫码沿用实测配置，避免继承旧测试环境。
+    os.environ.update(
+        SWUST_QR_NATIVE_MJPEG="1",
+        SWUST_QR_EXPOSURE_US="2000",
+        SWUST_QR_WORKER_URL=manifest["worker_url"],
+        SWUST_QR_ONLY="0",
+        SWUST_RECOGNITION_CAMERA=manifest["bindings"]["qr"],
+    )
     check_devices(manifest["bindings"])
     port = serial.Serial("/dev/ttyUSB0", 115200, timeout=0.1, exclusive=True)
     try:

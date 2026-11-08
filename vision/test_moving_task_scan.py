@@ -37,13 +37,14 @@ class MovingTaskScannerTests(unittest.TestCase):
         frame = SimpleNamespace(shape=(1080, 1920, 3))
         self.assertEqual(scope['task_scan_frame'](frame), 'small')
         cv2.resize.assert_called_once_with(frame, (960, 540), interpolation=3)
-        self.assertEqual(scanner_scope()['MovingTaskScanner']().frames.maxlen, 48)
+        self.assertIsNone(scanner_scope()['MovingTaskScanner']().frames.maxlen)
 
     def test_fast_qr_uses_960_by_540_zbar_only(self):
         tree = ast.parse(Path(__file__).with_name('recognition.py').read_text(encoding='utf-8'))
         node = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == 'read_moving_task_qr')
-        cv2 = SimpleNamespace(resize=Mock(return_value='small'),
+        small = SimpleNamespace(shape=(540, 960, 3))
+        cv2 = SimpleNamespace(resize=Mock(return_value=small),
                               cvtColor=Mock(return_value='gray'),
                               INTER_AREA=3, COLOR_BGR2GRAY=6)
         scope = dict(cv2=cv2, RecognitionError=RuntimeError,

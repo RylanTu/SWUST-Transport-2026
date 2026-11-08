@@ -15,7 +15,7 @@ def calibration_digest(config):
     from recognition import COLOR_CALIBRATION
     if COLOR_CALIBRATION.load_error or COLOR_CALIBRATION.active:
         raise ValueError('DYNAMIC COLOR CALIBRATION')
-    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v2')
+    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v9-closing-association')
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 

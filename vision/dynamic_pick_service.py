@@ -14,8 +14,11 @@ from collections import deque
 from pathlib import Path
 import cv2
 import numpy as np
+from dynamic_parallel_descent import descent_clear
+from dynamic_close_tracking import associate_closing_target
 from arm_pose_history import ArmPoseHistory
-from dynamic_grasp import Limits, Tracker, pixel_to_base
+from dynamic_grasp import Limits, Tracker, CircularTracker, pixel_to_base
+from dynamic_capture_lane import CaptureLane, closure_path_clear, rolling_closure_path_clear
 
 
 def packet(session, sequence, action, pose=(0, 0, 0), age_ms=0, close_ms=0):
@@ -40,6 +43,8 @@ class Geometry:
         self.k = np.asarray(config['camera_matrix'], float)
         self.distortion = np.asarray(config['distortion'], float)
         self.tc = np.asarray(config['tool_from_camera'], float)
+        self._undistort_maps = None
+        self._undistort_size = None
         if self.k.shape != (3, 3) or self.tc.shape != (4, 4):
             raise ValueError('DYNAMIC MATRIX')
         if not all(np.isfinite(v).all() for v in (self.k, self.distortion, self.tc)):
@@ -59,6 +64,15 @@ class Geometry:
         radius = self.c['base_radius_mm'] + push
         return np.array([[co, -si, 0, radius*co], [si, co, 0, radius*si],
                          [0, 0, 1, self.c['home_grip_z_mm']-lift], [0, 0, 0, 1.]])
+
+    def undistort(self, frame):
+        """镜头内参不随机构移动；缓存映射，避免每帧重新生成全图映射。"""
+        size = (frame.shape[1], frame.shape[0])
+        if self._undistort_size != size:
+            self._undistort_maps = cv2.initUndistortRectifyMap(
+                self.k, self.distortion, None, self.k, size, cv2.CV_16SC2)
+            self._undistort_size = size
+        return cv2.remap(frame, *self._undistort_maps, interpolation=cv2.INTER_LINEAR)
 
     def camera(self, pose):
         return self.tool(pose).dot(self.tc)
@@ -131,11 +145,30 @@ def detect(frame, geometry, pose, material, predicted=None):
     大尺寸近景不会被旧算法的65px半径上限丢掉。完整圆验证失败则保持，不猜中心。
     """
     from recognition import material_top_circles, color_mask
-    from material_circle_fast import target_circles
+    from material_circle_fast import target_circles, contour_first_top
     height, width = frame.shape[:2]
     if [width, height] != geometry.c['image_size']:
         raise ValueError('DYNAMIC IMAGE SIZE')
     matrix = geometry.camera(pose)
+    if geometry.c.get('plane_rectified',False):
+        # 顶面是已知高度的平面：先消除透视再检测圆，避免将斜视椭圆硬当圆。
+        # 该路径需要可靠手眼/高度，保留显式配置，不默认套用到实车。
+        corners=np.array([[0,0],[width-1,0],[width-1,height-1],[0,height-1]],np.float32)
+        world=np.array([pixel_to_base(p,geometry.k,matrix,material['top_z_mm'])[:2] for p in corners])
+        lo=world.min(axis=0);hi=world.max(axis=0)
+        if predicted is not None:
+            lo=np.maximum(lo,np.asarray(predicted)-60);hi=np.minimum(hi,np.asarray(predicted)+60)
+        scale=36/material['top_radius_mm']
+        size=np.ceil((hi-lo)*scale).astype(int)
+        if np.any(size<=0) or np.any(size>2048):return []
+        transform=cv2.getPerspectiveTransform(corners,((world-lo)*scale).astype(np.float32))
+        flat=cv2.warpPerspective(geometry.undistort(frame),transform,tuple(size),borderValue=(180,180,180))
+        detector=contour_first_top if geometry.c.get('contour_first',False) else material_top_circles
+        previous=None if predicted is None else (np.asarray(predicted)-lo)*scale
+        rows=target_circles(flat,material['color'],detector,color_mask,36,previous=previous)
+        if not rows and previous is not None:
+            rows=target_circles(flat,material['color'],detector,color_mask,36)
+        return [np.array([r['u'],r['v']])/scale+lo for r in rows]
     center = predicted if predicted is not None else pixel_to_base(
         (width/2, height/2), geometry.k, matrix, material['top_z_mm'])[:2]
     center3 = np.r_[center, material['top_z_mm']]
@@ -147,10 +180,14 @@ def detect(frame, geometry, pose, material, predicted=None):
     scale = 36/max(1., sum(projected)/2)
     if not .15 <= scale <= 3:
         return []
-    image = cv2.undistort(frame, geometry.k, geometry.distortion)
+    image = geometry.undistort(frame)
     image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-    rows = target_circles(image, material['color'], material_top_circles, color_mask, 36,
+    detector=contour_first_top if geometry.c.get('contour_first',False) else material_top_circles
+    rows = target_circles(image, material['color'], detector, color_mask, 36,
                           previous=uv*scale if predicted is not None else None)
+    if not rows and predicted is not None:
+        # 局部跟踪失败才重新搜索目标颜色连通域，不直接放宽圆心验收。
+        rows = target_circles(image, material['color'], detector, color_mask, 36)
     points = []
     for row in rows:
         point = pixel_to_base((row['u']/scale, row['v']/scale), geometry.k, matrix, material['top_z_mm'])
@@ -188,6 +225,32 @@ class DynamicPickService:
             if not math.isfinite(config[name]) or not 0 <= config[name] <= .1:
                 raise ValueError('DYNAMIC LATENCY')
         self.settings = config
+        # 默认使用受反馈附近步长约束的连续下降，旧配置可显式关闭对照。
+        self.settings.setdefault('pipelined_descent', True)
+        self.continuous = config.get('continuous_follow', False) is True
+        lane = config.get('capture_lane')
+        self.lane = CaptureLane(lane, self.geometry) if lane else None
+        closure = config.get('closure_geometry')
+        rolling=config.get('rolling_follow')
+        if rolling:
+            rates=np.asarray(rolling.get('axis_rates'),float)
+            period=float(rolling.get('period_seconds',0))
+            if (not self.continuous or not closure or rolling.get('validated') is not True
+                    or rates.shape!=(3,) or not np.isfinite(rates).all() or np.any(rates<=0)
+                    or rates[2]>400 or not .01<=period<=.08):
+                raise ValueError('ROLLING FOLLOW NEED CAL')
+            dwell=rolling.get('minimum_dwell_seconds')
+            if dwell is not None and (not math.isfinite(dwell) or dwell<=0):
+                raise ValueError('DWELL CAL')
+        if lane and not closure:
+            raise ValueError('CAPTURE LANE NEED CLOSURE CAL')
+        if closure:
+            if (closure.get('validated') is not True
+                    or not 0 < closure['material_radius_mm'] < closure['open_radius_mm']
+                    or not 0 < closure['center_tolerance_mm'] <= 3
+                    or not np.isfinite([closure['material_radius_mm'], closure['open_radius_mm'],
+                                        closure['center_tolerance_mm']]).all()):
+                raise ValueError('CLOSURE NEED CAL')
 
     def close(self):
         if self.reader is not None:
@@ -200,7 +263,11 @@ class DynamicPickService:
         if self.reader is None:
             return
         if self.closing:
-            # 闭爪执行期间MCU可能阻塞等待PWM，不能按普通40ms遥测频率误判失联。
+            if getattr(self,'close_confirmation',False):
+                if now-self.last_command > .5 or now-self.started_at > self.limits.timeout_seconds:
+                    self.cancel()
+                return
+            # 给闭合及MCU收尾留出结果时限；V3闭合期间仍处理遥测与短程跟随。
             if now-self.close_sent_at > self.limits.close_seconds + .8:
                 print('DYNAMIC close result timeout', flush=True)
                 self.cancel()
@@ -218,6 +285,8 @@ class DynamicPickService:
             if (len(fields) == 4 and self.session is not None and self.closing
                     and int(fields[1]) == self.session and int(fields[2]) == self.close_sequence
                     and fields[3] == 'ACCEPTED'):
+                if not self.close_accepted:
+                    self.close_accepted_at = time.monotonic()
                 self.close_accepted = True
             return
         if fields[0] == '#X':
@@ -225,8 +294,9 @@ class DynamicPickService:
                 print('DYNAMIC completed:', command, flush=True)
                 self.close()
             return
-        if fields[0] != '#D' or len(fields) != 11 or fields[-1] != '2':
+        if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4'):
             return
+        self.last_decision = None  # 搜索/返回不沿用上一次跟随判断，避免日志伪装成新验收。
         session, seq, color = map(int, fields[1:4])
         stamp_ms = int(fields[4])
         pose = np.array([float(x) for x in fields[5:8]])
@@ -237,6 +307,9 @@ class DynamicPickService:
             if self.session != session:
                 self.close()
                 self.load()
+                self.close_confirmation = fields[-1] == '4'
+                if self.continuous and fields[-1] not in ('3', '4'):
+                    raise ValueError('DYNAMIC NEED NONBLOCKING MCU V3')
                 self.session = session
                 self.color = color
                 self.last_sequence = None
@@ -249,7 +322,8 @@ class DynamicPickService:
                 self.started_at = now
                 self.last_report = 0
                 self.history = ArmPoseHistory(.12)
-                self.tracker = Tracker(self.limits)
+                orbit=self.settings.get('target_orbit')
+                self.tracker = CircularTracker(self.limits,orbit) if orbit else Tracker(self.limits)
                 from dynamic_inference import InferenceBackend
                 self.backend = InferenceBackend(self.settings, detect)
                 self.material = dict(self.settings['materials'][str(color)], color=str(color))
@@ -278,6 +352,8 @@ class DynamicPickService:
             self.history.append_axis('yaw_deg', feedback_time, pose[2])
             if self.closing:
                 self.check_close_receipt(now)
+                if self.continuous or self.close_confirmation:
+                    self.closing_follow(session,seq,pose,now)
                 return
             result = self.reader.snapshot(self.history.latest_common_time())
             if result is None:
@@ -305,6 +381,19 @@ class DynamicPickService:
             if self.tracker.count >= 3 and stamp >= self.tracker.stamp:
                 previous = self.tracker.predict(stamp)
             candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous)
+            now = time.monotonic()
+            if now-stamp > self.limits.max_frame_age:
+                self.hold(session,seq)
+                return
+            # 返回动作也通过同一三轴目标协议；无目标时不能卡在左侧等下一圈。
+            # 多候选不猜颜色身份，按丢失处理。恢复过程中不接受新目标打断抬升。
+            lane_candidate = None
+            if candidates and (previous is not None or len(candidates) == 1):
+                lane_candidate = min(candidates, key=lambda p: np.linalg.norm(p-previous)) if previous is not None else candidates[0]
+                if previous is not None and np.linalg.norm(lane_candidate-previous)>self.limits.max_prediction_error:
+                    lane_candidate = None  # 不用关联失败的候选续期目标可见时间。
+            if self.lane is not None and self.lane_move(session, seq, pose, now, stamp, lane_candidate):
+                return
             if not candidates:
                 self.hold(session, seq)
                 return
@@ -330,7 +419,7 @@ class DynamicPickService:
         """只重发原编号、原目标，且不刷新原图像年龄；超出时效就中止。
 
         MCU只接受最近8条遥测的编号且只执行一次，重传不能把旧截获点变成新目标。
-        有ACCEPTED后只等结果，不再发任何运动目标。
+        有ACCEPTED后不再重发闭爪；连续模式由closing_follow继续发短程跟随。
         """
         if self.close_accepted:
             return
@@ -341,9 +430,116 @@ class DynamicPickService:
             self.port.write(self.close_packet)
             self.close_retried = True
 
+    def closing_follow(self, session, seq, pose, now):
+        """闭合期间保持高度、继续小幅跟随；夹指遮挡只允许短时沿原目标预测。
+
+        不能把夹指或侧壁的新候选直接当物块；必须与历史预测关联。
+        图像断供超过原时效即中止，不能凭预测不断续期旧目标。
+        """
+        if not getattr(self,'close_confirmation',False) and now > self.close_sent_at+self.limits.close_seconds+.04:
+            return  # 已到预计闭合终点，等MCU结果，不能持续拖着夹住的物块移动。
+        self._closing_follow_update(session,seq,pose,now)
+
+    def _closing_follow_update(self, session, seq, pose, now):
+        """一次新图关联与短程跟随；V4完成握手不使用仿真的接触真值。"""
+        observed = False
+        result=self.reader.snapshot(self.history.latest_common_time())
+        if result is not None:
+            stamp,frame=result
+            if stamp!=self.last_frame and 0<=now-stamp<=self.limits.max_frame_age:
+                exposure=self.history.at(stamp)
+                capture_pose=[exposure[k] for k in ('push_mm','lift_mm','yaw_deg')]
+                predicted=self.tracker.predict(stamp)
+                points=self.backend.detect(frame,self.geometry,capture_pose,self.material,predicted)
+                self.last_frame=stamp
+                point=associate_closing_target(self.tracker,stamp,points)
+                if point is not None:
+                    # 检测结束后的真实年龄也须验收；2mm仅用于开始闭合。
+                    observed = self.tracker.observe(str(self.color),stamp,point,time.monotonic())
+        now = time.monotonic()  # 闭口识别也必须计入耗时，不能用检测前时间发旧指令。
+        if self.tracker.count<3 or now-self.tracker.stamp>self.limits.max_frame_age:
+            raise ValueError('DYNAMIC CLOSE TARGET LOST')
+        # 只用闭合结束之后曝光且本次成功关联的新图作完成依据。
+        # 当前夹爪无接触传感器：这里只确认视觉对中，不声称检测到了夹持力。
+        tool = self.geometry.tool(pose)[:3,3]
+        if (getattr(self,'close_confirmation',False) and self.close_accepted and observed
+                and self.tracker.stamp >= self.close_accepted_at+self.limits.close_seconds
+                and np.linalg.norm(self.tracker.predict(now)-tool[:2]) <= self.limits.capture_error
+                and abs(tool[2]-self.close_grasp_z) <= self.limits.height_tolerance):
+            self.port.write(packet(session,seq,4,pose,(now-self.tracker.stamp)*1000,0))
+            self.last_decision=dict(phase='close_visual_confirmed')
+            return
+        future=self.intercept_xy(pose, now)
+        goal=self.geometry.inverse(future,self.close_grasp_z,pose[2])
+        if not self.geometry.corridor(pose,goal):
+            raise ValueError('DYNAMIC CLOSE FOLLOW LIMIT')
+        # 合法目标较远时按MCU原短程范围逐包追赶，不放大速度或关节边界。
+        # 所有轴共用比例，保持朝向目标的关节空间方向；不能独立裁剪扭曲路径。
+        delta=goal-pose
+        fraction=1./max(1.,float(np.max(np.abs(delta)/[8.,1.5,3.])))
+        goal=pose+delta*fraction
+        self.last_decision=dict(phase='closing_follow',target_age_ms=(now-self.tracker.stamp)*1000,
+                                bounded_step=fraction<1.,goal=goal.tolist())
+        self.port.write(packet(session,seq,1,goal,(now-self.tracker.stamp)*1000,0))
+        self.last_goal=goal.copy()
+
     def hold(self, session, sequence):
         self.stable_since = None
+        self.last_goal = None
         self.port.write(packet(session, sequence, 0))
+
+    def estimate_tool_xy(self, tool, velocity, age):
+        """反馈间隙的有限外推，不把上一段速度延长到已发送目标之外。
+
+        这是名义估计，不声称驱动已执行目标；无已知目标时直接使用反馈。
+        连续模式使用该估计，旧配置保持原行为便于独立对照。
+        """
+        if not self.continuous or not self.settings.get('bounded_tool_prediction',False):
+            return tool[:2]+velocity*max(0,age)
+        goal=getattr(self,'last_goal',None)
+        if goal is None:return tool[:2].copy()
+        remaining=self.geometry.tool(goal)[:2,3]-tool[:2]
+        delta=velocity*max(0,age)
+        return tool[:2]+np.clip(delta,np.minimum(remaining,0),np.maximum(remaining,0))
+
+    def intercept_xy(self, pose, now, closing_seconds=0):
+        """有限角速度的短时截获；400°/s为固件指令上限，不代表负载实测速度。
+
+        迭代估算转到运动目标所需时间，和传输、闭口时间相加；没有把转盘
+        绕盘心的角速度直接当成机械臂角速度。超出Tracker时域仍拒绝外推。
+        """
+        lead=self.settings['command_latency_seconds']
+        rolling=self.settings.get('rolling_follow') if self.continuous else None
+        if rolling:
+            if rolling.get('validated') is not True:
+                raise ValueError('ROLLING FOLLOW NEED CAL')
+            # 目标被保持到下一包，不只瞄准包刚生效的瞬间。
+            lead+=float(rolling['period_seconds'])/2
+        travel=0.
+        for _ in range(3):
+            point=self.tracker.predict(now+lead+travel+closing_seconds)
+            angle=self.geometry.inverse(point,self.material['grasp_z_mm'],pose[2])[2]
+            travel=abs(angle-pose[2])/400.
+        return self.tracker.predict(now+lead+travel+closing_seconds)
+
+    def lane_move(self, session, seq, pose, now, stamp, candidate=None):
+        old_phase = self.lane.phase
+        goal = self.lane.step(pose, now, candidate)
+        if self.lane.phase != old_phase:
+            print('DYNAMIC lane=%s reason=%s' % (self.lane.phase, self.lane.reason), flush=True)
+        if goal is None:
+            return False
+        self.stable_since = None
+        self.last_pose = None
+        # 只清除已过时的运动估计；会话所需颜色不变。越界后的入口等待由lane
+        # 保留，不能保留一整圈旧速度冒充新鲜观测，目标回来仍需新图重新锁定。
+        self.tracker.reset()
+        if not self.geometry.corridor(pose, goal):
+            raise ValueError('CAPTURE LANE RETURN LIMIT')
+        goal = pose + np.clip(goal-pose, [-24,-10,-10], [24,10,10])
+        self.port.write(packet(session,seq,1,goal,(now-stamp)*1000,0))
+        self.last_goal=goal.copy()
+        return True
 
     def command(self, session, seq, pose, feedback_time, image_stamp):
         now = time.monotonic()  # 检测耗时纳入图像年龄，禁止以处理结束时间刷新旧观测。
@@ -363,7 +559,7 @@ class DynamicPickService:
                 return
             velocity = (tool[:2]-old_tool[:2])/dt
         self.last_pose = (feedback_time, tool)
-        xy = tool[:2]+velocity*max(0, now-feedback_time)
+        xy = self.estimate_tool_xy(tool,velocity,now-feedback_time)
         aligned = np.linalg.norm(current-xy) <= self.limits.capture_error
         matched = np.linalg.norm(self.tracker.velocity-velocity) <= self.limits.capture_relative_speed
         if aligned and matched:
@@ -371,38 +567,89 @@ class DynamicPickService:
                 self.stable_since = now
         else:
             self.stable_since = None
-        stable = self.stable_since is not None and now-self.stable_since >= self.limits.stable_seconds
-        floor = self.material['grasp_z_mm'] + (0 if stable else self.limits.approach_clearance)
+        stable = aligned if self.continuous else (
+            self.stable_since is not None and now-self.stable_since >= self.limits.stable_seconds)
+        parallel_clear = self.continuous and descent_clear(
+            self.settings.get('parallel_descent'), current-xy, self.tracker.velocity-velocity,
+            self.settings['command_latency_seconds']+min(max(dt,0),.08))
+        # 开爪可在经过验证的入口余量内追踪下降；闭合仍要求原capture_error。
+        # 禁止把较宽入口余量用于闭口或抓取成功判断。
+        floor = self.material['grasp_z_mm'] + (0 if stable or parallel_clear else self.limits.approach_clearance)
         z = tool[2]
-        recovering = not stable and z < floor-self.limits.height_tolerance
+        recovering = not (stable or parallel_clear) and z < floor-self.limits.height_tolerance
         if recovering:
             # 低位失配先竖直退回净空，不能贴着相邻物块横扫追赶。
             z = min(floor, z+self.limits.descent_rate*min(dt, .08))
         elif np.linalg.norm(current-xy) <= self.limits.approach_error:
-            z = min(z, max(floor, z-self.limits.descent_rate*min(dt, .08)))
+            descent_origin=z
+            if self.continuous and self.settings.get('pipelined_descent',False):
+                previous_goal=getattr(self,'last_goal',None)
+                if previous_goal is not None:
+                    # 反馈可能尚未反映上一条下降命令。继续推进已发出的下降
+                    # 轨迹，避免每次都从旧反馈重新走同一小步、实际速度减半。
+                    # 后面的关节步长仍限于反馈附近10mm；不无限累积欠行程。
+                    planned_z=self.geometry.tool(previous_goal)[2,3]
+                    descent_origin=min(z,max(floor,planned_z))
+            z = min(z, max(floor, descent_origin-self.limits.descent_rate*min(dt, .08)))
         lead = self.settings['command_latency_seconds']
         close = stable and abs(tool[2]-self.material['grasp_z_mm']) <= self.limits.height_tolerance
-        future = self.tracker.predict(now+lead+(self.limits.close_seconds if close else 0))
+        self.last_decision=dict(parallel_descent_clear=bool(parallel_clear),error_mm=float(np.linalg.norm(current-xy)),aligned=bool(aligned),height_mm=float(tool[2]),close_requested=bool(close),rejection=None)
+        self.last_decision.update(slow_count=self.tracker.slow_count,stop_earliest=self.tracker.stop_earliest,
+                                  target_speed=float(np.linalg.norm(self.tracker.velocity)))
+        rolling=self.settings.get('rolling_follow') if self.continuous else None
+        if close and rolling and rolling.get('minimum_dwell_seconds') is not None:
+            finish=now+lead+self.limits.close_seconds+float(rolling['period_seconds'])
+            if not self.tracker.closure_window_safe(finish,rolling['minimum_dwell_seconds']):
+                close=False
+                self.last_decision['rejection']='restart_window'
+        future = self.intercept_xy(pose,now,self.limits.close_seconds if close and not rolling else 0)
         if recovering:
             future = tool[:2]
+            if self.settings.get('pipelined_descent',False) and getattr(self,'last_goal',None) is not None:
+                # 低位退让只抬升，保留已下发的水平终点。用延迟反馈坐标
+                # 重新下发“保持”会把正在跟随的机构往回拉，形成反复回摆。
+                future=self.geometry.tool(self.last_goal)[:2,3]
         goal = self.geometry.inverse(future, z, pose[2])
         # 每包小步更新，始终保留三轴同时运动；极端跳变先保持。
         if not self.geometry.corridor(pose, goal):
+            if self.lane is not None:
+                self.lane.recover('inverse target outside joint box')
+                self.lane_move(session,seq,pose,now,image_stamp)
+                return
             self.hold(session, seq)
             return
         if not close:
             goal = pose + np.clip(goal-pose, [-24, -10, -10], [24, 10, 10])
         if close and (abs(goal[0]-pose[0]) > 8 or abs(goal[2]-pose[2]) > 3):
+            self.last_decision['rejection']='close_short_step'
             close = False  # 截获距离超过MCU短程范围，继续跟随，不能冲过去夹。
             goal = self.geometry.inverse(self.tracker.predict(now+lead), z, pose[2])
+        closure = self.settings.get('closure_geometry')
+        if close and closure:
+            if closure.get('validated') is not True:
+                raise ValueError('CLOSURE NEED CAL')
+            path_clear = (rolling_closure_path_clear(self.geometry,pose,self.tracker,
+                    now+lead,self.limits.close_seconds,float(rolling['period_seconds']),
+                    closure['material_radius_mm'],closure['open_radius_mm'],closure['center_tolerance_mm'],
+                    rolling['axis_rates']) if rolling else closure_path_clear(self.geometry, pose, goal, self.tracker,
+                    now+lead, self.limits.close_seconds, closure['material_radius_mm'],
+                    closure['open_radius_mm'], closure['center_tolerance_mm']))
+            if not path_clear:
+                close = False
+                self.last_decision['rejection']='closure_path'
+                # 闭口路径不满足时继续跟随，不执行截获闭爪。
+                goal = self.geometry.inverse(self.tracker.predict(now+lead), z, pose[2])
+                goal = pose + np.clip(goal-pose, [-24,-10,-10], [24,10,10])
         command = packet(session, seq, 2 if close else 1, goal,
                          (now-image_stamp)*1000, self.limits.close_seconds*1000)
         self.port.write(command)
+        self.last_goal=goal.copy()
         if close:
             self.close_packet = command
             self.close_sequence = seq
             self.close_sent_at = now
             self.close_accepted = self.close_retried = False
+            self.close_grasp_z = self.material['grasp_z_mm']
         if close or now-getattr(self, 'last_report', 0) >= .25:
             print('DYNAMIC session=%d seq=%d phase=%s age_ms=%.1f error_mm=%.2f relative_mm_s=%.2f pose=%s goal=%s yaw=pwm_estimated' %
                   (session, seq, 'close' if close else 'follow-descend', (now-image_stamp)*1000,

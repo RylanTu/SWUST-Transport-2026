@@ -20,6 +20,7 @@
 #include "route_curve_profile.h"
 #include "translation_profile.h"
 #include "route_path_profile.h"
+#include "route_measured_adjustment.h"
 #include "route_feed_profile.h"
 #include "route_facing_profile.h"
 #include "turn_settle.h"
@@ -39,6 +40,12 @@ static void motion_raw_stream(unsigned phase);
 #endif
 
 #define pi  3.1415926/180
+
+/* 只改变指定动作的收尾，行驶中航向控制不变。 */
+void PID_set_finish_zero_only(unsigned enabled)
+{
+    stream_finish_zero_only=enabled ? 1U:0U;
+}
 
 float feedbackValue = 0; //这里获取到被控对象的反馈值
 float feedbackValue_pre = 0;
@@ -146,11 +153,13 @@ static void navigation_route_step(float from,float to,float *forward,float *late
     if(to<=from) return;
     if(route_path_fixed_start_mm>0 && from<route_path_fixed_start_mm) {
         split=fminf(to,route_path_fixed_start_mm);
-        /* Keep the existing fixed-yaw, two-axis diagonal motion to the road. */
+        /* 出库路径坐标已在 nav_path_axes 中乘过行驶方向，倒车时须还原。
+         * 此段保持发车0度航向，两轴同步出库；道路段在下方单独应用方向。
+         * 漏乘会让一号倒车出库的前后、横移同时反向，二号正向不受影响。 */
         route_path_position_adjusted(&route_path,from,0,&x0,&y0);
         route_path_position_adjusted(&route_path,split,0,&x1,&y1);
-        *forward+=x1-x0;
-        *lateral+=y1-y0;
+        *forward+=route_path_drive_direction*(x1-x0);
+        *lateral+=route_path_drive_direction*(y1-y0);
         from=split;
     }
     if(to<=from) return;
@@ -428,13 +437,24 @@ static unsigned translation_imu_recover,rotation_imu_recover;
 static uint32_t heading_pid_sequence;
 unsigned PID_motion_error(void) { return motion_error; }
 
-/* 普通纯横移使用独立P配置（当前恢复为3）；曲线、斜移和前后运动保持原增益。
+/* 整段纯横移使用独立P配置；曲线、斜移和前后运动保持原增益。
  * vx为车身横向，vy为车身前后方向，不是场地X/Y。横移仍共用原D滤波，I保持配置值。
  * 收尾沿用本段方向；圆角不根据瞬时速度切换增益，以免弯内出现输出跳变。 */
 static float translation_heading_output(float error,uint32_t elapsed_ms)
 {
     float kp=center_cross_heading ? NAV_CENTER_HEADING_KP:heading_pid.kp;
-    if(!route_path_active && !route_curve_active && vx!=0.0f && vy==0.0f)
+    unsigned i;
+    int lateral_only=!route_curve_active && !route_path_active && vx!=0.0f && vy==0.0f;
+    if(route_path_active && !route_path_face_heading && !route_curve_active && route_path.count) {
+        /* 路径入口用vx/vy非零占位，不能用占位值判断横移。
+         * 按整段几何选择增益，避免圆角内随瞬时速度切换P。 */
+        lateral_only=1;
+        for(i=0;i<route_path.count;i++)
+            if(route_path.parts[i].radius!=0 ||
+               fabsf(route_path.parts[i].bx-route_path.parts[i].ax)>.0001f)
+                lateral_only=0;
+    }
+    if(lateral_only)
         kp=NAV_LATERAL_HEADING_KP;
     float ki=center_cross_heading ? NAV_CENTER_HEADING_KI:NAV_HEADING_KI;
     float integral_limit=center_cross_heading ? NAV_CENTER_HEADING_I_MAX_OUTPUT:
@@ -659,6 +679,7 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
 #if NAV_TRANSLATION_CONTROL_MODE == 1
     /* 只对实际启动的位置流收尾；速度测试和原地转向沿用各自停止方式。 */
     if(stream_active) position_finished=chassis_stream_finish();
+    if(position_finished==2) PID_test_log("~STOP:ZERO ONLY:NO VERIFY\n");
     /* 用户要求：发送失败只在前台记录，不改变运动结果、不额外停车。 */
     if(can_motion_failure_count()!=send_failures)
         PID_test_log("~WARN:CAN TX FAILURES:%lu\n",
@@ -917,9 +938,24 @@ static uint8_t pid_car_move_path(const RoutePathPoint *points,unsigned count,
     if(face_heading && !allow_shallow_join &&
        !route_path_build_smooth(&route_path,points,count,radius)) return 0;
 #else
+#if NAV_MEASURED_ACTION_COMP_ENABLED && !MOTION_CALIBRATION_MODE
+    (void)cancel_forward_right_exit;(void)entry_adjust;(void)exit_adjust;
+    if(face_heading) {
+        unsigned measured_case;
+        /* 先生成无旧补偿的几何，再套对应动作实测值；不叠加历史26/44/30mm调整。 */
+        route_path_upgrade_motion_adjusted(&route_path,calibration_direction,allow_shallow_join,0,0,0,0);
+        measured_case=route_measured_adjust(&route_path,calibration_direction,speed,allow_shallow_join);
+#if FLOW_SERIAL_LOG_ENABLED
+        PID_test_log("~ACTIONCOMP:CASE%u\n",measured_case);
+#else
+        (void)measured_case;
+#endif
+    }
+#else
     if(face_heading) route_path_upgrade_motion_adjusted(&route_path,calibration_direction,allow_shallow_join,
                                               NAV_CURVE_DISTANCE_COMP_ENABLED,cancel_forward_right_exit,
                                               entry_adjust,exit_adjust);
+#endif
 #endif
     if(!route_feed_build_scan_corner_soft(&route_feed,&route_path,speed,NAV_CURVE_SPEED,
                              NAV_ROUTE_RAMP_MS,slow_corner,NAV_CENTER_CURVE_SPEED,
@@ -1014,7 +1050,8 @@ void car_move_distance(float x,float y,int a_in,int speed_in)
 void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
                                      void (*work)(void))
 {
-    double calibrated_x=x*NAV_FORWARD_DISTANCE_SCALE, calibrated_y=y*NAV_LATERAL_DISTANCE_SCALE;
+    double calibrated_x=x*NAV_FORWARD_DISTANCE_SCALE;
+    double calibrated_y=car_straight_lateral_distance(x,y)*NAV_LATERAL_DISTANCE_SCALE;
     double distance=sqrt(calibrated_x*calibrated_x+calibrated_y*calibrated_y);
     TranslationProfile profile;
     if (!isfinite(distance) || !isfinite(speed) || distance<0.01f || speed<=0.0f) return;

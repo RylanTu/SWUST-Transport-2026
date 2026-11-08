@@ -29,6 +29,28 @@ def stable_pose(panel):
     return pose
 
 
+
+def station_pose(panel):
+    """三圆相机仅随回转轴运动，不依赖前推/升降软件基准。
+
+    只读查询；NOT READY时另读PWM角，绝不隐式建立基准或移动机构。
+    IMU字段由代理在收到有效应答后提供；动作未知仍禁止采样。
+    """
+    pose = dict(panel.motion("query", 0, False))
+    if pose.get("uncertain"):
+        raise ValueError("上次动作结果未知，请先核对机构状态")
+    if not np.isfinite(pose.get("imu_yaw_deg", float("nan"))):
+        raise ValueError("IMU无有效新反馈，请检查陀螺仪连接")
+    if "yaw_deg" not in pose:
+        servo = panel.motion("servo_query", 0, False)
+        if servo.get("uncertain"):
+            raise ValueError("回转动作结果未知，请先核对机构状态")
+        pose["yaw_deg"] = servo.get("yaw_deg", float("nan"))
+    if not np.isfinite(pose["yaw_deg"]) or not 0 <= pose["yaw_deg"] <= 360:
+        raise ValueError("无法读取有效回转PWM角")
+    return pose
+
+
 def freeze_context(model):
     """冻结角点必须与同版几何、内参配对；修改草稿后不再接受旧照片。"""
     return digest(
@@ -108,7 +130,7 @@ def execute(panel, action, data):
             notice="0→8为棋盘X正向，0→45为Y正向；PWM角仅为输出估计，须独立验收",
         )
     elif action in ("held_reference", "held_capture"):
-        before = stable_pose(panel)
+        before = station_pose(panel)
         _, k, d = m.lens("station")
         samples, ids = [], set()
         for _ in range(5):
@@ -126,11 +148,11 @@ def execute(panel, action, data):
             ):
                 raise ValueError("需要完整可信的三个圆环")
             samples.append([result["u"], result["v"]])
-        after = stable_pose(panel)
+        after = station_pose(panel)
         if (
             abs(after["yaw_deg"] - before["yaw_deg"]) > 0.1
-            or abs((after["imu_yaw_deg"] - before["imu_yaw_deg"] + 180) % 360 - 180)
-            > 0.1
+            or (not (action == "held_capture" and data.get("override_imu") is True)
+                and abs((after["imu_yaw_deg"] - before["imu_yaw_deg"] + 180) % 360 - 180) > 0.1)
         ):
             raise ValueError("采样期间角度不稳定")
         if np.max(np.ptp(samples, axis=0)) > 0.5:
@@ -146,7 +168,12 @@ def execute(panel, action, data):
                 before["imu_yaw_deg"],
                 meta,
                 data.get("validation") is True,
+                override_imu=data.get("override_imu") is True,
             )
+            if data.get("override_imu") is True:
+                # 人工覆盖仅作用于这次采样；保留原始读数，不伪造零航向。
+                m.data["held"][-1]["imu_after_deg"] = after["imu_yaw_deg"]
+                m.save()
         return dict(center=center, std_px=np.std(samples, axis=0).tolist())
     elif action == "hand_fit":
         return m.fit_hand()

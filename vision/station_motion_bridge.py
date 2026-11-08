@@ -9,6 +9,7 @@ U/V 相对标准停车姿态的偏差单位为 0.1 像素，倾角偏差为 0.01
 import argparse
 import json
 import math
+import os
 import uuid
 from urllib.error import HTTPError, URLError
 import threading
@@ -46,11 +47,21 @@ class LatestCamera:
     """常驻取流线程只保留最新帧，避免定位请求读到队列中的历史画面。"""
     def __init__(self, device, size=(1920, 1080)):
         self.size = tuple(size)
-        self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
-        self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
-        self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
-        self.capture.set(cv2.CAP_PROP_FPS, CAMERA_FPS["station" if device == STATION_CAMERA else "gripper"])
+        if os.name == 'posix':
+            # 定位/标定保留原尺寸；只更换解码器，不缩图或重新JPEG编码。
+            fps = CAMERA_FPS['station' if device == STATION_CAMERA else 'gripper']
+            pipeline = (
+                'v4l2src device=%s ! image/jpeg,width=%d,height=%d,framerate=%d/1 ! '
+                'jpegparse ! nvv4l2decoder mjpeg=1 ! nvvidconv ! video/x-raw,format=BGRx ! '
+                'videoconvert ! video/x-raw,format=BGR ! appsink max-buffers=1 drop=true sync=false'
+            ) % (json.dumps(str(device)), size[0], size[1], fps)
+            self.capture = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
+        else:
+            self.capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
+            self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+            self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+            self.capture.set(cv2.CAP_PROP_FPS, CAMERA_FPS["station" if device == STATION_CAMERA else "gripper"])
         # 使用UVC原生枚举，避免OpenCV版本把0.75截断成手动曝光。
         from qr_capture import configure_qr_exposure
         try:

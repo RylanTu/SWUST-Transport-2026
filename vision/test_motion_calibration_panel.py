@@ -114,5 +114,40 @@ class PanelTests(unittest.TestCase):
         )
 
 
+    def test_station_without_arm_baseline_queries_pwm_only(self):
+        self.panel.motion.side_effect = [
+            dict(ready=False, uncertain=False, imu_yaw_deg=0.3),
+            dict(uncertain=False, yaw_deg=155.2),
+        ]
+        pose = adapter.station_pose(self.panel)
+        self.assertEqual(pose["yaw_deg"], 155.2)
+        self.assertEqual([c.args for c in self.panel.motion.call_args_list],
+                         [("query", 0, False), ("servo_query", 0, False)])
+
+    def test_station_rejects_unknown_and_missing_imu(self):
+        for pose in [dict(uncertain=True, imu_yaw_deg=0),
+                     dict(uncertain=False), dict(uncertain=False, imu_yaw_deg=float('nan'))]:
+            self.panel.motion.return_value = pose
+            with self.assertRaises(ValueError):
+                adapter.station_pose(self.panel)
+
+    def test_imu_override_keeps_raw_reading_and_arm_guard(self):
+        m = self.panel.advanced
+        meta = m.lenses.profile("station")["device_binding"]
+        m.held_reference([320,240],155.2,0.3,meta)
+        with self.assertRaises(ValueError):
+            m.add_held([340,240],[0,-40],155.2,2.5,meta)
+        m.add_held([340,240],[0,-40],155.2,2.5,meta,override_imu=True)
+        self.assertEqual(m.data["held"][-1]["imu_yaw_deg"],2.5)
+        self.assertTrue(m.data["held"][-1]["imu_check_overridden"])
+        with self.assertRaises(ValueError):
+            m.add_held([340,240],[0,40],160,2.5,meta,override_imu=True)
+
+    def test_hand_still_requires_baseline(self):
+        self.panel.motion.return_value = dict(self.pose, ready=False)
+        with self.assertRaises(ValueError):
+            adapter.stable_pose(self.panel)
+
+
 if __name__ == "__main__":
     unittest.main()

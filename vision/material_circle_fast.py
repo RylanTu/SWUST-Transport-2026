@@ -7,6 +7,44 @@ _map_key = None
 _maps = None
 
 
+def contour_edge_candidates(frame, expected_radius):
+    """完整边缘轮廓拟合代替Hough投票，只产生候选，仍走原顶面验收。
+
+    圆台颜色轮廓可能包含侧壁，因此拟合灰度边缘，不使用颜色区域质心。
+    仅接收接近圆形、覆盖充分且残差小的轮廓；倾斜/缺边交回原检测器。
+    """
+    gray=cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(5,5),1)
+    edges=cv2.Canny(gray,15,40)
+    distance=cv2.distanceTransform(255-edges,cv2.DIST_L2,3)
+    contours=cv2.findContours(edges,cv2.RETR_LIST,cv2.CHAIN_APPROX_NONE)[-2]
+    seeds=[]
+    for contour in contours:
+        if len(contour)<40:continue
+        (u,v),(a,b),_=cv2.fitEllipse(contour)
+        if min(a,b)<=0 or min(a,b)/max(a,b)<.90:continue
+        radius=(a+b)/4
+        if abs(radius-expected_radius)>expected_radius*.15:continue
+        xy=contour[:,0,:].astype(float)-[u,v]
+        fit=np.linalg.lstsq(np.column_stack((2*xy,np.ones(len(xy)))),(xy*xy).sum(axis=1),rcond=None)[0]
+        r2=fit[2]+fit[0]**2+fit[1]**2
+        if r2<=0:continue
+        r=np.sqrt(r2);delta=xy-fit[:2]
+        error=np.sqrt(np.mean((np.linalg.norm(delta,axis=1)-r)**2))
+        sectors=np.floor((np.arctan2(delta[:,1],delta[:,0])+np.pi)*16/(2*np.pi)).astype(int)%16
+        if error>1 or len(np.unique(sectors))<14:continue
+        center=np.array([u,v])+fit[:2]
+        if not any(np.linalg.norm(center-np.array(s[:2]))<2 for s in seeds):
+            seeds.append((center[0],center[1],r,0))
+    return gray,np.array([seeds],np.float32) if seeds else None,[distance]
+
+
+def contour_first_top(frame, expected_radius, **kwargs):
+    """快速完整顶面成功即返回；否则使用原Hough/遮挡恢复，不放宽验收。"""
+    from recognition import material_top_circles
+    rows=material_top_circles(frame,expected_radius,candidate_mode='contour',**kwargs)
+    return rows or material_top_circles(frame,expected_radius,**kwargs)
+
+
 def material_color_mask(hsv, code, bands):
     """只适度放宽阴影和低饱和反光的亮度、饱和度下限，不扩大色相或黑色范围；与顶面验证共用掩膜，保存的样本和圆环阈值不变。"""
     mask = np.zeros(hsv.shape[:2], np.uint8)

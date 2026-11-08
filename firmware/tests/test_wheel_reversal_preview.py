@@ -39,7 +39,7 @@ int main(void) {
         RoutePathPoint points[3]={{0,0},{1400,0},{1400,side*1400}};
         assert(route_path_build(&route_path,points,3,150));
         route_path_upgrade_motion_adjusted(&route_path,direction,0,NAV_CURVE_DISTANCE_COMP_ENABLED,0,0,0);
-        assert(route_feed_build_scan_corner_soft(&route_feed,&route_path,NAV_ROUTE_SPEED,NAV_CURVE_SPEED,
+        assert(route_feed_build_scan_corner_soft(&route_feed,&route_path,NAV_ROUTE_SPEED,HISTORICAL_PROFILE ? 70 : NAV_CURVE_SPEED,
             HISTORICAL_PROFILE ? 900 : NAV_ROUTE_RAMP_MS,0,NAV_CENTER_CURVE_SPEED,0,NAV_QR_SPEED,HISTORICAL_PROFILE ? 600 : NAV_ROUTE_BRAKE_MS,
             NAV_CENTER_CURVE_BRAKE_MS,NAV_CENTER_CURVE_RAMP_MS));
         route_path_active=route_path_face_heading=1;route_path_drive_direction=direction;
@@ -136,9 +136,12 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     c=Path(directory)/'reversal.c';exe=Path(directory)/'reversal.exe'
     c.write_text(fixture+harness+functions+suite,encoding='utf8')
-    flags=profile_flags(directory,FLOW_TEST_MODE=0)
     # 同时保留旧900/600ms下的精确复现值及当前缓启停时序的完整目标/限速验证。
     for tick,historical in ((20,0),(25,0),(25,1)):
+        switches=dict(FLOW_TEST_MODE=0)
+        if historical:
+            switches['NAV_CURVE_DISTANCE_COMP_ENABLED']=1  # 历史精确复现采用当时的补偿配置。
+        flags=profile_flags(directory,**switches)
         subprocess.run(['gcc',f'-DHISTORICAL_PROFILE={historical}',f'-DNAV_HEADING_CONTROL_PERIOD_MS={tick}','-std=c99','-Wall','-Werror','-Wno-unused-function','-Wno-unused-variable',
                         '-I',str(root/'firmware/app'),'-I',str(root/'firmware/drivers/board'),
                         *flags,str(c),'-lm','-o',str(exe)],check=True)

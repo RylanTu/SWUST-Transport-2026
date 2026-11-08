@@ -37,10 +37,17 @@ int main(void){
     assert(nav_heading_choice[i].before_ms>0);
     assert(nav_heading_choice[i].after_ms==nav_heading_choice[i].before_ms);
    }
-   assert(nav_heading_choice[i].reverse==(i==3 || i==4 || i==6 || (zone==1 && i==0)));
+   assert(nav_heading_choice[i].reverse==(i==3 || i==4 || i==6 || (zone==1 && (i==0 || i==7))));
    from=leg->nodes[leg->count-1];
   }
   assert(from==(zone==1?2:8));
+  /* 回库第一条道路必须沿暂存区-180度离站，不再原地掉头。 */
+  { RouteConfig cfg={zone,0};nav_mission.cursor=7;
+    nav_road_reversed=nav_outer_leg_reversed(&cfg,ST_TEMP,ST_START);
+    assert(nav_road_reversed==(zone==1));
+    assert(fabsf(fabsf(nav_leg_heading(&nav_mission.legs[7],0))-180.0f)<.01f);
+  }
+
   if(zone==1) {
    assert(nav_mission.legs[0].count==2 && nav_mission.legs[0].nodes[0]==2);
    RouteConfig cfg={1,0};nav_mission.cursor=0;
@@ -54,6 +61,7 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);c=p/'planner.c';exe=p/'planner.exe';c.write_text(harness+graph+execution_prefix+execution+suite,encoding='utf8')
- subprocess.run(['gcc']+profile_flags(d,BASIC_MOTION_ONLY=1)+['-O2','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-I'+str(ROOT/'firmware/app'),'-I'+str(ROOT/'firmware/drivers/board'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
+ # 正式路线回归独立于当前用户选择的动作标定入口，不修改实际源码模式。
+ subprocess.run(['gcc']+profile_flags(d,BASIC_MOTION_ONLY=1,MOTION_CALIBRATION_ACTION=0)+['-O2','-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-misleading-indentation','-I'+str(ROOT/'firmware/app'),'-I'+str(ROOT/'firmware/drivers/board'),str(c),str(ROOT/'firmware/app/robot_parameters.c'),'-lm','-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 

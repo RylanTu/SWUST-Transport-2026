@@ -23,12 +23,17 @@ void set_zhuashou_kai(void);
 /* 所有舵机接口角度都为实际输出角，不加偏置。 */
 void set_yuantai_Angle(float target, float time);
 void set_yuantai_calibration_angle(float target);
+/* PWM插值角，单位为度；不是舵机实际角度回读。必须显式声明浮点返回类型。 */
+float arm_yaw_estimated_deg(void);
 int yuantai_motion_done(void);
 int arm_yaw_outside_tray(void);
 uint32_t pwm_millis(void);
 uint32_t pwm_sample_millis(void);
 int wukuaipingtai_motion_done(void);
 void set_zhuashou_Angle(float target_abs, float speed);
+void zhuashou_start_angle(float target, unsigned duration_ms);
+int zhuashou_motion_done(void);
+void zhuashou_hold_current(void);
 void set_wukuaipingtai_Angle(float target_abs, float speed);
 void set_wukuaipingtai_weizhi(int pos);
 void set_wukuaipingtai_after_arm_yaw(int pos,float physical_angle);

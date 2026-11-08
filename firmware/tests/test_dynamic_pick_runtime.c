@@ -16,6 +16,7 @@
 #define YAW_RAW_CENTER_ANGLE_DEG 180
 #define TRAY_DROPOFF_LIFT_MM 35
 #define ARM_RETRACT_PUSH_MM 10
+#define ARM_FORWARD_YAW_DEG 180
 #define S_CPOS 10
 typedef struct {uint8_t color_order[2][3];} TaskPlan;
 typedef struct {unsigned grasp_ok;} MatchStats;
@@ -28,6 +29,8 @@ static float pending[7],command_push=40,command_lift,yaw=180;
 static uint8_t mailbox[15],ready;
 static unsigned mode,closed,stops,sends;
 static unsigned close_duration=60,used_duration,accepted_ack;
+static uint32_t close_started;
+static unsigned cancelled,follow_updates;
 static uint32_t pwm_sample_millis(void){return clock_ms;}
 static uint32_t failed_batch;
 uint32_t can_motion_failure_count(void){return failed_batch;}
@@ -54,11 +57,22 @@ static void Serial_Printf(char *fmt,...){
     if(strncmp(fmt,"#D",2))return;
     va_start(args,fmt);session=va_arg(args,int);seq=va_arg(args,int);va_end(args);
     sends++;memset(mailbox,0,15);
+    if(mode==7 && closed)return;
     put(0,session+(mode==1));put(2,seq);
     mailbox[4]=mode==3?3:(sends<2?1:2);
     put(5,440);put(7,20);put(9,1800);put(11,20);put(13,close_duration);ready=1;
+    if(closed && mode==5){mailbox[4]=1;put(5,450);follow_updates++;}
+    if(closed && mode==6)mailbox[4]=3;
+    if(closed && mode==9 && sends==3)put(2,2); /* 原编号重试，不重启计时 */
+    if(closed && mode==11)mailbox[4]=0;
+    /* V4视觉在闭合结束后发完成包；模式12故意一直跟随，不能自动成功。 */
+    if(closed && clock_ms-close_started>=used_duration &&
+       mode!=6 && mode!=8 && mode!=11 && mode!=12) mailbox[4]=4;
+    if(closed && mode==12)mailbox[4]=1;
 }
-static void grip_close_timed(unsigned ms){closed++;used_duration=ms;clock_ms+=ms;}
+void grip_close_start(unsigned ms){closed++;used_duration=ms;close_started=clock_ms;}
+int grip_close_done(void){return mode!=8 && (uint32_t)(clock_ms-close_started)>=used_duration;}
+void grip_close_cancel(void){cancelled++;}
 static void hmi_show_vision_state(const char *s){(void)s;}
 static void move_all(float p,int a,int b,int l,int c,int d,float y,int e){(void)a;(void)b;(void)c;(void)d;(void)e;command_push=p;command_lift=l;yaw=y;}
 static void set_zhuashou_kai(void){}
@@ -71,6 +85,7 @@ static void reset(unsigned m){
     mode=m;clock_ms=10000;closed=stops=sends=0;ready=0;command_push=40;command_lift=0;yaw=180;
     memset(encoder,0,sizeof encoder);memset(encoder_seq,0,sizeof encoder_seq);
     memset(encoder_ms,0,sizeof encoder_ms);accepted_ack=used_duration=0;
+    cancelled=follow_updates=0;failed_batch=0;
 }
 int main(void){
     float p,l,y;reset(0);assert(dynamic_pick_one(1,&p,&l,&y)==1);
@@ -82,6 +97,14 @@ int main(void){
     close_duration=40;reset(0);assert(dynamic_pick_one(1,&p,&l,&y));assert(used_duration==40&&accepted_ack==1);
     unsigned fast_time=clock_ms;
     close_duration=250;reset(0);assert(dynamic_pick_one(1,&p,&l,&y));assert(used_duration==250&&accepted_ack==1);
-    assert(clock_ms-fast_time==210);
+    assert(clock_ms-fast_time>=210 && clock_ms-fast_time<=250);
+    reset(5);assert(dynamic_pick_one(1,&p,&l,&y));assert(follow_updates>0 && fabsf(p-45)<.05f && closed==1);
+    reset(6);assert(!dynamic_pick_one(1,&p,&l,&y));assert(closed==1 && cancelled==1);
+    reset(7);assert(!dynamic_pick_one(1,&p,&l,&y));assert(cancelled==1);
+    reset(8);assert(!dynamic_pick_one(1,&p,&l,&y));assert(cancelled==1);
+    reset(9);assert(dynamic_pick_one(1,&p,&l,&y));assert(closed==1 && accepted_ack==2);
+    reset(11);assert(!dynamic_pick_one(1,&p,&l,&y));assert(cancelled==1);
+    reset(12);assert(!dynamic_pick_one(1,&p,&l,&y));assert(closed==1 && cancelled==1);
+    reset(5);clock_ms=0xfffffff0U;assert(dynamic_pick_one(1,&p,&l,&y));assert(closed==1);
     puts("dynamic runtime: capture, stale session, missing encoder, abort passed");return 0;
 }

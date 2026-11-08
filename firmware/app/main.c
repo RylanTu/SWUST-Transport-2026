@@ -555,9 +555,64 @@ void robot_run(void)
 #if BASIC_MOTION_ONLY
     /* Use the validated screen mission for either start zone and obstacle mask. */
     mypid.integral = 0;
-    hmi_show_vision_state("MOTION ONLY");
-    if (!navigate_start_to_qr(&route_config))
+#if NAV_DYNAMIC_QR_TEST
+    /* 复用实际出库/连续扫码路线，BASIC_MOTION_ONLY继续屏蔽机械臂和抓放。
+     * 不用wait_serial_message('1')：旧接口对扫码无限重试，会把停车后的静态扫码
+     * 混入测试。这里只消费行驶请求的异步回包，到站最多等待3秒，不重发请求。
+     * 现协议不带采集时间；到站后才收到的结果不能据此证明采集发生于行驶中。 */
+    task_plan_ready=0;qr_request_inflight=0;
+    if(!vision_online) safe_stop(&match_stats,"VISION OFFLINE");
+    hmi_show_vision_state("MOVING QR TEST");
+    if(!navigate_start_to_qr(&route_config)) {
+        Serial_ClearRxPacket();Serial_SendByte('1');qr_request_inflight=1;
         navigate_qr_to_raw(&route_config);
+    }
+    {
+        unsigned waited;
+        for(waited=0;waited<3000;waited+=10) {
+            if(Serial_GetRxMessage(SERIAL_MSG_TASK)) {
+                if(!parse_task_plan(&task_plan)) safe_stop(&match_stats,"TASK INVALID");
+                task_plan_ready=1;break;
+            }
+            if(Serial_GetRxMessage(SERIAL_MSG_ERROR)) break;
+            delay_ms1(10);
+        }
+    }
+    qr_request_inflight=0;
+    if(task_plan_ready) {
+        hmi_show_task(&task_plan);
+        safe_stop(&match_stats,"QR TEST OK");
+    }
+    safe_stop(&match_stats,"QR TEST NO CODE");
+#else
+    hmi_show_vision_state("MOTION + VISION");
+#if NAV_MOTION_QR_ENABLED
+    task_plan_ready=0;qr_request_inflight=0;
+#endif
+    if (!navigate_start_to_qr(&route_config)) {
+#if NAV_MOTION_QR_ENABLED
+        Serial_ClearRxPacket();Serial_SendByte('1');qr_request_inflight=1;
+#endif
+        navigate_qr_to_raw(&route_config);
+    }
+#if NAV_MOTION_QR_ENABLED
+    /* 到站只接收已经启动的扫码结果，不重新扫码、不改路线、不执行抓放。
+     * 缺码只显示测试失败，继续完整运动；动态/静态采集时刻以视觉日志区分。 */
+    {
+        unsigned waited;
+        for(waited=0;waited<3000 && !task_plan_ready;waited+=10) {
+            if(Serial_GetRxMessage(SERIAL_MSG_TASK)) {
+                task_plan_ready=parse_task_plan(&task_plan);break;
+            }
+            if(Serial_GetRxMessage(SERIAL_MSG_ERROR)) break;
+            delay_ms1(10);
+        }
+        if(task_plan_ready) {hmi_show_task(&task_plan);hmi_show_vision_state("QR OK");}
+        else hmi_show_vision_state("QR NO CODE");
+        qr_request_inflight=0;
+        Serial_SendByte('c'); /* 结束本轮扫码，释放采集队列；不影响三圆相机。 */
+    }
+#endif
     navigate_raw_to_rough(&route_config);
     navigate_rough_to_temp(&route_config);
     navigate_temp_to_raw(&route_config);
@@ -565,6 +620,7 @@ void robot_run(void)
     navigate_rough_to_temp(&route_config);
     navigate_temp_to_start(&route_config);
     safe_stop(&match_stats, "ROUTE TEST DONE");
+#endif /* NAV_DYNAMIC_QR_TEST */
 #else
     if (!vision_online)
     {
@@ -1190,13 +1246,13 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
     char calibration_command[16];
     uint16_t reboot_sequence=0;
     uint8_t reboot_requested=0;
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
 	uint16_t vision_heartbeat=0;
 #endif
     memset(&state,0,sizeof(state));
     memset(&calibration,0,sizeof(calibration));
     state.current.start_zone=1;state.valid=1;
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
 	Serial_ClearRxPacket();
 	Serial_SendByte('h');
 #endif
@@ -1209,7 +1265,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             if(cal_receive(&calibration,payload)) hmi_calibration_reply(&calibration);
         }
         if(cal_tick(&calibration)) hmi_calibration_reply(&calibration);
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
 		if (Serial_GetRxMessage(SERIAL_MSG_STATUS))
 		{
             if(Serial_RxPacket[0]=='r' && Serial_RxPacket[1]=='e' &&
@@ -1265,7 +1321,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             else if(!calibration.active && !screen_imu_hold)
             {
                 calibration.request.kind=0; /* 编辑路线表示退出标定模式。 */
-                if((packet.kind==2 || packet.kind==3) && !BASIC_MOTION_ONLY && !vision_online) {
+                if((packet.kind==2 || packet.kind==3) && NAV_TASK_SCAN_ENABLED && !vision_online) {
                     hmi_set_text("t2","CAM WAIT");
                     continue;
                 }
@@ -1285,7 +1341,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             heartbeat=0;
         }
         if(state.started) break;
-        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && (BASIC_MOTION_ONLY || vision_online) && !screen_imu_hold && swith_out()==0);
+        reply=(calibration.active || screen_imu_hold)?255:prestart_tick(&state,allow_physical_start && (!NAV_TASK_SCAN_ENABLED || vision_online) && !screen_imu_hold && swith_out()==0);
         if(reply!=255) {hmi_prestart_reply(&state);heartbeat=0;}
         if(++heartbeat>=50)
         {
@@ -1293,7 +1349,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
             else if(!calibration.active && !screen_imu_hold) hmi_prestart_reply(&state);
             heartbeat=0;
         }
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
         if (!calibration.active && ++vision_heartbeat >= 250)
 		{
 			Serial_ClearRxPacket();
@@ -1651,7 +1707,7 @@ uint8_t nav_prepare_mission(uint8_t zone,uint32_t mask,uint16_t sequence)
         nav_plan_optimize(zone,mask,i,&nav_mission.legs[i]);
         if(nav_outer_right_arm_active(zone,mask) && !nav_heading_choice[i].facing) {
             nav_heading_choice[i].facing=0;
-            nav_heading_choice[i].reverse=(i==3 || i==4 || i==6 || (zone==1 && i==0));
+            nav_heading_choice[i].reverse=(i==3 || i==4 || i==6 || (zone==1 && (i==0 || i==7)));
         }
         nav_mission.total_mm+=nav_leg_distance(&nav_mission.legs[i]);
         for(j=0;j<nav_mission.legs[i].count;++j)
@@ -1688,6 +1744,7 @@ static const NavLeg *nav_cached_leg(uint8_t zone,uint32_t mask,uint8_t from,uint
 /* 地图标定开关在robot_config.h设置。 */
 static const NavPoint nav_node_trims[9] = NAV_TRIM_INITIALIZER;
 static const NavPoint nav_start_points[2] = NAV_START_INITIALIZER;
+static const NavPoint nav_start_entries[2] = NAV_START_ENTRY_INITIALIZER;
 static const float nav_station_yaw[5] = NAV_STATION_YAW_INITIALIZER;
 static const float nav_dock_mm[5] = NAV_DOCK_INITIALIZER;
 static uint8_t nav_current_node = 2;
@@ -1891,6 +1948,8 @@ static uint8_t nav_turn_checked(float yaw)
 
 static void nav_turn(float yaw)
 {
+    /* 转向入口只转向，禁止先平移让位或转后补回。
+     * 无视觉测试只缩短前一平移段；后续仍按原道路距离执行，不补回。 */
     if(!nav_turn_checked(yaw)) safe_stop(&match_stats,"TURN NOT READY");
 }
 
@@ -2083,7 +2142,9 @@ static uint8_t nav_outer_leg_reversed(const RouteConfig *config,Station from,Sta
     if(nav_mission.cursor<NAV_LEG_COUNT && nav_heading_choice[nav_mission.cursor].facing)
         return nav_heading_choice[nav_mission.cursor].reverse;
     if(nav_outer_right_arm_active(config->start_zone,config->obstacle_mask))
-        return (config->start_zone==1 && from==ST_START && to==ST_QR) || (from==ST_ROUGH && to==ST_TEMP) ||
+        /* 一号上侧回库倒车离站，保持暂存区-180度；二号下侧仍前进。 */
+        return (config->start_zone==1 && ((from==ST_START && to==ST_QR) ||
+               (from==ST_TEMP && to==ST_START))) || (from==ST_ROUGH && to==ST_TEMP) ||
                (from==ST_TEMP && to==ST_RAW);
     return NAV_TEMP_REVERSE_DEPARTURE_ENABLED && from==ST_TEMP;
 }
@@ -2139,74 +2200,59 @@ static int nav_physical_calibration_direction(Station from,Station to,int motor_
 }
 
 #if BASIC_MOTION_ONLY && NAV_MOTION_STATION_VISION
-static int nav_station_visual_sample(float feature[3])
-{
-    delay_ms1(120);
-    if(!wait_serial_message('J',(uint8_t)'Z',VISION_TIMEOUT_MS)) return 0;
-    return station_visual_decode(Serial_RxPacket,feature);
-}
-
-static int nav_station_visual_move(float forward,float lateral,float angle)
-{
-    (void)angle; /* Vision never changes the IMU heading target. */
-    if(fabsf(forward)>.05f || fabsf(lateral)>.05f)
-        PID_car_move_distance(forward,lateral,nav_heading_target,NAV_FINE_ALIGN_SPEED);
-    return PID_motion_error()==MOTION_OK;
-}
-
+/* 纯运动试用已测矩阵，不再在线往返探测、不改变抓放状态。
+ * M握手明确限定人工接受的试用配置；未加载成功绝不退回旧像素目标。 */
 static int nav_station_visual_align(void)
 {
-    static float jac[3][3];static unsigned calibrated;
-    float base[3],after[3],restore[3],step[3],total=0,previous_cost=0;
-    unsigned axis,i,iteration;
-    hmi_show_vision_state(calibrated?"STATION ALIGN":"STATION PROBE");
-    if(!nav_station_visual_sample(base)) return 0;
-    if(!calibrated) {
-        for(axis=0;axis<2;axis++) {
-            float amount=10.0f,actual=amount;
-            if(!nav_station_visual_move(axis==0?amount:0,axis==1?amount:0,0)) return 0;
-            if(!nav_station_visual_sample(after)) return 0;
-            if(!nav_station_visual_move(axis==0?-amount:0,axis==1?-amount:0,axis==2?-amount:0)) return 0;
-            if(!nav_station_visual_sample(restore)) return 0;
-            /* Average the two baseline observations to reduce return drift. */
-            for(i=0;i<2;i++) jac[i][axis]=(after[i]-(base[i]+restore[i])*.5f)/actual;
-            if(axis<2 && hypotf(after[0]-base[0],after[1]-base[1])<2.0f) return 0;
-            for(i=0;i<3;i++) base[i]=restore[i];
-        }
-        jac[0][2]=jac[1][2]=jac[2][0]=jac[2][1]=0; jac[2][2]=1;
-        base[2]=0;
-        if(!station_visual_solve(jac,base,step)) return 0;
-        calibrated=1;
+    uint32_t token=pwm_millis();
+    uint16_t waited=0;
+    unsigned iteration,stable=0;
+    float total=0,previous=-1;
+    char reply[16];
+    if(!yuantai_motion_done() || fabsf(arm_yaw_estimated_deg()-ARM_TRAY_YAW_DEG)>.3f)
+    {
+        Serial_Printf("~STVIS:ARM:DEG%.2f:DONE%d\n",arm_yaw_estimated_deg(),yuantai_motion_done());
+        return 0;
     }
-    for(iteration=0;iteration<10;iteration++) {
-        float cost=base[0]*base[0]+base[1]*base[1];
-        base[2]=0;
-        char text[64];
-        snprintf(text,sizeof(text),"UV %.1f %.1f IMU HOLD",(double)base[0],(double)base[1]);
-        hmi_set_text("t2",text);
-        if(fabsf(base[0])<=NAV_MOTION_STATION_TOLERANCE_PX && fabsf(base[1])<=NAV_MOTION_STATION_TOLERANCE_PX) {
-            if(!nav_station_visual_sample(after)) return 0;
-            if(fabsf(after[0])<=NAV_MOTION_STATION_TOLERANCE_PX && fabsf(after[1])<=NAV_MOTION_STATION_TOLERANCE_PX) {
-                hmi_show_vision_state("STATION ALIGNED");return 1;
-            }
-            for(i=0;i<3;i++) base[i]=after[i];continue;
+    station_prefetched_command=0;
+    Serial_ClearRxPacket();
+    sprintf(reply,"H%08lX",(unsigned long)token);
+    Serial_Printf("#H,%08lX,%.2f,M\n",(unsigned long)token,ARM_TRAY_YAW_DEG);
+    while(waited<2000) {
+        if(Serial_GetRxMessage(SERIAL_MSG_STATUS) &&
+           !memcmp((const void *)Serial_RxPacket,reply,9)) break;
+        if(Serial_GetRxMessage(SERIAL_MSG_ERROR)) {Serial_Printf("~STVIS:HANDSHAKE:ERROR\n");return 0;}
+        delay_ms1(10);waited+=10;
+    }
+    if(waited>=2000) {Serial_Printf("~STVIS:HANDSHAKE:TIMEOUT\n");return 0;}
+    hmi_show_vision_state("STATION MANUAL CAL");
+    for(iteration=0;iteration<10;++iteration) {
+        float forward,lateral,distance;
+        delay_ms1(120);
+        if(!wait_serial_message('7',SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) {Serial_Printf("~STVIS:POSITION:NO_REPLY\n");return 0;}
+        /* 只接受完整三圆中心；不执行旧相机的两圆搜索。 */
+        if(Serial_RxPacket[8]!='2' || Serial_RxPacket[9]!='A') return 0;
+        station_decode_offset(0,&forward,&lateral);
+        if(fabsf(forward)<=NAV_MOTION_STATION_TOLERANCE_MM &&
+           fabsf(lateral)<=NAV_MOTION_STATION_TOLERANCE_MM) {
+            if(++stable>=2) {hmi_show_vision_state("STATION ALIGNED");return 1;}
+            continue;
         }
-        if(iteration && cost>previous_cost*1.6f+4) return 0;
-        previous_cost=cost;
-        if(!station_visual_solve(jac,base,step)) return 0;
-        {
-            float scale=.65f;
-            if(hypotf(step[0],step[1])*scale>NAV_MOTION_STATION_STEP_MM) scale=NAV_MOTION_STATION_STEP_MM/hypotf(step[0],step[1]);
-            if(fabsf(step[2])*scale>3) scale=3/fabsf(step[2]);
-            for(i=0;i<3;i++) step[i]*=scale;
-        }
-        total+=hypotf(step[0],step[1]);
+        stable=0;distance=hypotf(forward,lateral);
+        if(previous>0 && distance>previous*1.6f+2.0f) return 0;
+        previous=distance;
+        /* 按标定偏差一次走完，不再乘0.65或拆成40mm小步。
+         * 移动后重新识别验收，累计行程和发散检查仍用于拒绝异常结果。 */
+        total+=distance;
         if(total>NAV_MOTION_STATION_TOTAL_MM) return 0;
-        if(!nav_station_visual_move(step[0],step[1],0)) return 0;
-        if(!nav_station_visual_sample(base)) return 0;
+        /* 与平移标定使用同一底盘入口；IMU目标不变。离站不反向撤销修正。 */
+        PID_car_move_distance(forward,lateral,nav_heading_target,NAV_FINE_ALIGN_SPEED);
+        if(PID_motion_error()!=MOTION_OK) return 0;
+        nav_camera_x+=forward;nav_camera_y+=lateral;
     }
     return 0;
 }
+
 #endif
 
 /* Execute exactly the continuous runs selected by the partition planner.
@@ -2356,8 +2402,8 @@ static void nav_go_path(const RouteConfig *config, Station target,
         float start_entry_y=0.0f;
         if(point_count>ROUTE_PATH_MAX_POINTS) safe_stop(&match_stats,"START PATH LONG");
         if(start_connector) {
-            start_entry_x=nav_points[leg->nodes[0]].x;
-            start_entry_y=nav_points[leg->nodes[0]].y;
+            start_entry_x=nav_start_entries[config->start_zone-1].x;
+            start_entry_y=nav_start_entries[config->start_zone-1].y;
 
         }
         if(start_connector)
@@ -2392,8 +2438,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
                 points[point_index].x=points[point_index-1].x+forward;
                 points[point_index].y=points[point_index-1].y+lateral;
             }
-            if(nav_node_trims[node].x!=0 || nav_node_trims[node].y!=0)
-                eligible=0;
+            /* 作业靠近量不改变经过节点的道路几何，只在最终工位定角后执行。 */
         }
         if(eligible) {
             float dx=points[point_count-1].x-points[point_count-2].x;
@@ -2411,6 +2456,19 @@ static void nav_go_path(const RouteConfig *config, Station target,
             points[point_count-1].x=points[point_count-2].x+dx;
             points[point_count-1].y=points[point_count-2].y+dy;
         }
+        /* 一号无障碍路线的扫码折返点向后延长400mm，去回共用同一实点。
+         * 只改局部路径，不移动公共节点；回程起点也须平移，避免多走400mm。 */
+        if(eligible && config->start_zone==1 && config->obstacle_mask==0) {
+            float extra_f,extra_l;
+            nav_path_axes(0,400.0f,center_through,&extra_f,&extra_l);
+            if(current_station==ST_START && target==ST_QR) {
+                points[point_count-1].x+=extra_f;
+                points[point_count-1].y+=extra_l;
+            } else if(current_station==ST_QR) {
+                points[0].x+=extra_f;
+                points[0].y+=extra_l;
+            }
+        }
         /* 沿用道路几何与积分缓启停；掉头使用原有回退路径。 */
         if(eligible) {
             PID_set_scan_vertex(path_scan);
@@ -2426,6 +2484,10 @@ static void nav_go_path(const RouteConfig *config, Station target,
 
         }
         if(path_heading && !eligible) safe_stop(&match_stats,"FACE PATH INVALID");
+        /* 回库道路段也不在段尾补位置/角度；随后用原航向连接发车中心。 */
+        if(eligible && (target==ST_START ||
+           (config->start_zone==1 && current_station==ST_START && target==ST_QR)))
+            PID_set_finish_zero_only(1);
         if(eligible &&
            (nav_heading_choice[nav_mission.cursor].facing ?
             nav_execute_planned(leg,points,path_radius,path_speed,target):
@@ -2447,8 +2509,10 @@ static void nav_go_path(const RouteConfig *config, Station target,
             }
             if(target==ST_START) nav_park_extended=1;
             nav_current_node=leg->nodes[leg->count-1];
+            PID_set_finish_zero_only(0);
             if(path_heading && !nav_heading_choice[nav_mission.cursor].facing) nav_heading_target=road_finish_heading;
-            nav_step_checkpoint("ROAD END",nav_current_node);
+            if(!(config->start_zone==1 && target==ST_QR))
+                nav_step_checkpoint("ROAD END",nav_current_node);
             i=leg->count;
         } else if(path_heading) {
             nav_require_motion();
@@ -2607,7 +2671,6 @@ static void nav_go_path(const RouteConfig *config, Station target,
     nav_mission.cursor += consumed_legs;
     current_station = target;
 #if !NAV_POINT_CALIBRATION_MODE
-    nav_apply_node_trim(target_node);
 #if !BASIC_MOTION_ONLY
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
     {
@@ -2622,14 +2685,17 @@ static void nav_go_path(const RouteConfig *config, Station target,
         nav_world_translate(0,nav_points[1].y<nav_points[4].y ?
                                -longitudinal_extra:longitudinal_extra,NAV_TRIM_SPEED);
 #endif
-    nav_face_arrival(target);
+    /* 一号扫码到达保持道路0度，省去重复定角，随后直接反向。 */
+    if(!(config->start_zone==1 && target==ST_QR)) nav_face_arrival(target);
+    nav_apply_node_trim(target_node);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, NAV_DOCK_SPEED);
     nav_require_motion();
 #if BASIC_MOTION_ONLY && NAV_MOTION_STATION_VISION
     if((target==ST_ROUGH || target==ST_TEMP) && !nav_station_visual_align())
         safe_stop(&match_stats,"STATION VIS ERR");
 #endif
-    nav_step_checkpoint("DOCK END",target_node);
+    if(!(config->start_zone==1 && target==ST_QR))
+        nav_step_checkpoint("DOCK END",target_node);
 #if !BASIC_MOTION_ONLY
     if (target == ST_RAW || target == ST_ROUGH || target == ST_TEMP)
     {
@@ -2741,14 +2807,14 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
                            nav_points[nav_current_node].y-nav_start_points[config->start_zone-1].y);
 #endif
     /* 视觉关闭时仍合并扫码前后两段，使纯跑图轨迹与正式比赛一致。 */
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
     Serial_SendByte('q');
 #endif
 #if !NAV_POINT_CALIBRATION_MODE
     if (nav_join_qr_route(config,&joined))
     {
         /* 经过扫码点时Jetson仍解码采样窗口，离开任务板前请求首个有效任务。 */
-#if !BASIC_MOTION_ONLY
+#if NAV_TASK_SCAN_ENABLED
         Serial_ClearRxPacket();
         Serial_SendByte('1');
         qr_request_inflight = 1;
@@ -2804,10 +2870,23 @@ void navigate_temp_to_start(const RouteConfig *config)
         const NavPoint *center=&nav_start_points[config->start_zone-1];
         const NavPoint *node=&nav_points[nav_current_node];
         float forward,lateral;
+        /* 二号回库先横移到启停区中轴，再纵向入库。原斜线会扫到底侧白区。
+         * 一号上侧没有该白区，仍使用原斜线。出库轨迹独立保留。 */
+        if(config->start_zone==2) {
+            PID_set_finish_zero_only(1);
+            nav_world_translate(center->x-node->x,center->y-node->y,NAV_START_SPEED);
+            PID_set_finish_zero_only(0);
+            nav_step_checkpoint("START CENTER",nav_current_node);
+            nav_road_reversed=0;
+            return;
+        }
         /* Both axes share one position trajectory, using the current yaw. */
         nav_road_axes(center->x-node->x,center->y-node->y,&forward,&lateral);
-        if(forward!=0 || lateral!=0)
+        if(forward!=0 || lateral!=0) {
+            PID_set_finish_zero_only(1);
             PID_car_move_distance(forward,lateral,nav_heading_target,NAV_START_SPEED);
+            PID_set_finish_zero_only(0);
+        }
         nav_require_motion();
         nav_step_checkpoint("START CENTER",nav_current_node);
     }
@@ -2976,8 +3055,8 @@ static void nav_leave_station(void)
     nav_require_motion();
 #endif
     /* 保持默认半圈航向，仅修正小量视觉角度偏移。 */
-    nav_turn(nav_road_reversed ? nav_station_yaw[ST_TEMP]:0);
     nav_undo_node_trim();
+    nav_turn(nav_road_reversed ? nav_station_yaw[ST_TEMP]:0);
 }
 
 /* ==================== 原料区抓取、车上转运与加工区抓放 ==================== */
@@ -3688,6 +3767,14 @@ void grip_close_timed(unsigned close_ms)
     set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE, (float)close_ms);
 }
 
+/* 动态抓取不等待PWM：由运行状态机继续接收三轴跟随指令。 */
+void grip_close_start(unsigned close_ms)
+{
+    zhuashou_start_angle(GRIP_CLOSE_COMMAND_ANGLE, close_ms);
+}
+int grip_close_done(void) { return zhuashou_motion_done(); }
+void grip_close_cancel(void) { zhuashou_hold_current(); }
+
 void grip_close_and_wait(void)
 {
 	/* 夹爪0°直接对应PWM计数500，不加角度偏置。 */
@@ -4043,8 +4130,8 @@ void placement_calibration_run(void)
     car_move(0,0,0);
     hmi_show_vision_state("PLACEMENT CAL");
     /* 保持当前朝向，不在标定入口自动转动车身。 */
-    /* Jetson标定启动脚本负责停止正式视觉。调试固件上电不移动机构，
-     * 直接进入人工标定；只有收到显式P指令后才执行准备位动作。 */
+    /* Jetson标定入口负责停止正式视觉。三圆锁角模式上电输出155.2°，
+     * 此处不自动移动升降/前推；显式P指令才执行准备位动作。 */
     push_limit_mm=RAW_DEBUG_PUSH_LIMIT_MM;
 #if DUAL_CAMERA_CALIBRATION_MODE
     hmi_show_vision_state("DUAL CAMERA CAL");
@@ -4077,6 +4164,13 @@ void placement_calibration_run(void)
             status="RAW GRAB V7";
 #endif
         }
+#if THREE_CIRCLE_FIXED_YAW_ACTIVE
+        /* 三圆采样必须保持相机回转外参。明确拒绝改角/动态试抓，
+         * 不静默改写目标后假报DONE；查询、基准及升降/前推仍可使用。
+         * B会设置前方角且重新建立推杆基准，因此也禁止。 */
+        else if(op=='j'||op=='r'||op=='R'||op=='Z'||op=='d'||op=='B')
+            status="YAW LOCKED";
+#endif
 #if DUAL_CAMERA_CALIBRATION_MODE
         /* 重装回转舵机后的独立点动：不调用准备位，不移动其它轴。
          * q只读PWM；j以0.1度为单位，每次最多5度。PWM不是实测机械角。

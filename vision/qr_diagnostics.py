@@ -64,6 +64,13 @@ class QRFrameRecorder:
                 except queue.Empty:
                     continue
                 stem = "%03d-%.3fs" % (index, elapsed)
+                # 证据解码在写盘线程执行，不阻塞采集。
+                from qr_mjpeg import decode_jpeg
+                if isinstance(raw, bytes):
+                    (self.folder / (stem + "-camera.jpg")).write_bytes(raw)
+                    raw = decode_jpeg(raw)
+                if isinstance(decoded_input, bytes):
+                    decoded_input = decode_jpeg(decoded_input)
                 raw_ok = cv2.imwrite(
                     str(self.folder / (stem + "-raw.jpg")),
                     raw,

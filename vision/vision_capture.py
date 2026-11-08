@@ -48,6 +48,17 @@ class Cameras:
                 self.ring_capture = open_camera(
                     STATION_CAMERA, cv2.CAP_V4L2, group="ring", size=size
                 )
+                # UVC启动首帧曝光尚未收敛，实测会触发耗时的全图兜底。
+                # 只在新打开时预热，不更改正式检测的双帧确认或原图精拟合。
+                try:
+                    for _ in range(4):
+                        ok, frame = self.ring_capture.read()
+                        if not ok or frame is None:
+                            raise RecognitionError("STATION WARMUP FRAME ERROR")
+                except Exception:
+                    self.ring_capture.release()
+                    self.ring_capture = None
+                    raise
         if not self.ring_capture.isOpened():
             raise RecognitionError("CAMERA ERROR")
         return self.ring_capture
@@ -57,14 +68,15 @@ class Cameras:
             source = os.getenv("SWUST_RECOGNITION_CAMERA", QR_CAMERA)
             device = int(source) if source.isdigit() else source
             try:
-                configure_qr_exposure(device)
+                exposure = configure_qr_exposure(device)
             except (OSError, ValueError) as exc:
                 raise RecognitionError("QR EXPOSURE") from exc
             print(
-                "QR_EXPOSURE device=%s auto_exposure=1 auto_frame_rate=0" % source,
+                "QR_EXPOSURE device=%s settings=%s" % (source, exposure),
                 flush=True,
             )
-            capture = open_camera(device, group=None)
+            from qr_mjpeg import open_task_camera
+            capture = open_task_camera(device)
             try:
                 if not capture.isOpened():
                     raise RecognitionError("CAMERA ERROR")
@@ -84,6 +96,8 @@ class Cameras:
         return capture
 
     def close_positioning(self):
+        from station_remote import close as close_station_native
+        close_station_native(self)
         if (
             self.ring_capture is not None
             and self.ring_capture is not self.material_capture

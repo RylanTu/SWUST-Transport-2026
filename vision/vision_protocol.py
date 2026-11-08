@@ -11,6 +11,7 @@ class VisionSerial:
     def __init__(self, serial_port):
         self.port = serial_port
         self.pending = ""
+        self.discard_line = False
 
     def send(self, data, message_type=MSG_STATUS):
         payload = data.encode("ascii", errors="replace")[:15].ljust(15, b"\0")
@@ -27,11 +28,19 @@ class VisionSerial:
             self.pending += self.port.read(self.port.in_waiting).decode(
                 "ascii", errors="ignore"
             )
+        # 超长残行必须丢弃到换行，不能把后半段当作单字节运动/识别指令。
+        if self.discard_line:
+            if "\n" not in self.pending:
+                self.pending = ""
+                return None
+            _, self.pending = self.pending.split("\n", 1)
+            self.discard_line = False
         self.pending = self.pending.lstrip("\r\n ")
         if self.pending.startswith(("~", "&", "#")):
             if "\n" not in self.pending:
-                if len(self.pending) > (160 if self.pending.startswith("#") else 32):
+                if len(self.pending) > 4096:
                     self.pending = ""
+                    self.discard_line = True
                 return None
             command, self.pending = self.pending.split("\n", 1)
             if command.startswith("#D,"):

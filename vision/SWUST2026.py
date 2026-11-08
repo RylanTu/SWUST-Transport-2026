@@ -92,6 +92,9 @@ class VisionService:
 
     def handle_command(self, command):
         command = command.strip()
+        # 动态扫码路线测试复用正式服务，但不接受抓放、标定或定位命令。
+        if os.getenv('SWUST_QR_ONLY') == '1' and command not in ('h', 'q', '1', 'end'):
+            return
         self.last_command_time = time.monotonic()
         print("接收到:", command, flush=True)
         try:
@@ -109,8 +112,12 @@ class VisionService:
             if command.startswith("#H,"):
                 from held_station_profile import load_held_station
                 self.held_station = None
-                _, token, yaw = command.split(',')
-                self.held_station = load_held_station(float(yaw))
+                parts = command.split(',')
+                if len(parts) not in (3, 4) or (len(parts) == 4 and parts[3] != 'M'):
+                    raise ValueError('HELD REQUEST')
+                _, token, yaw = parts[:3]
+                manual = len(parts) == 4 and os.getenv('SWUST_MOTION_STATION_TEST') == '1'
+                self.held_station = load_held_station(float(yaw), allow_manual=manual)
                 self.serial.send('H'+token, MSG_STATUS)
             elif command.startswith("#"):
                 if self.dynamic is None:
@@ -178,7 +185,7 @@ class VisionService:
                     self.cameras,
                     self.serial.send,
                     "fine" if fine else "coarse",
-                    archive=command in ("9", "0"),
+                    archive=command in ("9", "0") or os.getenv("SWUST_STATION_TRACE_ALL") == "1",
                     calibrated_camera=self.held_station['camera'] if self.held_station else None,
                     calibrated_target=self.held_station['target'] if self.held_station else None,
                 )
@@ -228,7 +235,8 @@ class VisionService:
     def run(self):
         try:
             if os.name == "posix":
-                for prepare in (self.cameras.prepare_task, self.cameras.material):
+                preparations = (self.cameras.prepare_task,) if (os.getenv('SWUST_QR_ONLY') == '1' or os.getenv('SWUST_MOTION_STATION_TEST') == '1') else (self.cameras.prepare_task, self.cameras.material)
+                for prepare in preparations:
                     try:
                         prepare()
                     except (

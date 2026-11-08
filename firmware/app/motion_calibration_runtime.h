@@ -12,6 +12,7 @@ static void motion_calibration_run(void)
     static const int sign[4]={1,-1,1,-1};
     unsigned index,i,count=motion_calibration_count();
     char stage[64],line[96],last_result[96]="",yaw_text[80]="MEASURE CENTER; PRESS START";
+    PID_test_log("~MCALACTION:SELECT%u\n",MOTION_CALIBRATION_ACTION);
     PID_test_log("~MCALCFG:MODE%u:ITEM%u:COUNT%u:REPEATS%u:F%.8f:L%.8f:PPREV%.0f:SPEED%.1f:TICK%u\n",
         MOTION_CALIBRATION_MODE,MOTION_CALIBRATION_ITEM,count,MOTION_CALIBRATION_REPEATS,
         (double)CAR_Y_PULSES_PER_MM,(double)CAR_X_PULSES_PER_MM,
@@ -32,16 +33,16 @@ static void motion_calibration_run(void)
         }
         if(step.curve) {
             snprintf(stage,sizeof(stage),"CAL %u/%u #%u %s RESET",step.id,count,step.case_id,step.name);
-            snprintf(line,sizeof(line),"RESET POSE; R%.0f LINE%.0f",(double)NAV_CURVE_RADIUS_MM,
-                     (double)MOTION_CALIBRATION_CURVE_STRAIGHT_MM);
+            snprintf(line,sizeof(line),"G%u R%.0f IN%.1f OUT%.1f S%.0f",step.group+1,
+                     (double)NAV_CURVE_RADIUS_MM,(double)step.entry_mm,(double)step.exit_mm,(double)step.speed);
         } else {
             snprintf(stage,sizeof(stage),"CAL %u/%u #%u %s %.0fmm",step.id,count,step.case_id,step.name,
                      (double)(fabsf(step.forward_mm)+fabsf(step.lateral_mm)));
             snprintf(line,sizeof(line),"CMD F%.0f L%.0f S%.0f",(double)step.forward_mm,
-                      (double)step.lateral_mm,(double)MOTION_CALIBRATION_SPEED);
+                      (double)step.lateral_mm,(double)step.speed);
         }
         /* 等待下一段时仍保留上段结果，不能被页面重载立即覆盖。 */
-        distance_test_screen_start(stage,yaw_text,last_result[0] ? last_result:line);
+        distance_test_screen_start(stage,MOTION_CALIBRATION_MODE==5?line:yaw_text,last_result[0] ? last_result:line);
         if(!distance_test_yaw(&yaw)) { safe_stop(&match_stats,"CAL IMU MISSING");return; }
         if(!distance_test_wheels(before)) { safe_stop(&match_stats,"CAL ENC MISSING");return; }
         for(i=0;i<4;i++)
@@ -52,8 +53,9 @@ static void motion_calibration_run(void)
             safe_stop(&match_stats,"CAL PATH INVALID");return;
         }
         if(step.curve) {
-            float leg=MOTION_CALIBRATION_CURVE_STRAIGHT_MM+route_smooth_extent(NAV_CURVE_RADIUS_MM);
-            nominal_f=step.drive*leg;nominal_l=step.drive*step.turn*leg;
+            float extent=route_smooth_extent(NAV_CURVE_RADIUS_MM);
+            nominal_f=step.drive*(step.entry_mm+extent);
+            nominal_l=step.drive*step.turn*(step.exit_mm+extent);
         }
         /* 禁止继承上一任务的单次回调、扫码减速或工位专用弯道调整。 */
         PID_set_overlap_work(0);PID_set_arrival_work(0,0);PID_set_scan_vertex(0);
@@ -61,6 +63,8 @@ static void motion_calibration_run(void)
         PID_set_path_cancel_forward_right_exit(0);
         PID_set_path_distance_adjustment(0,0);
         started=pwm_sample_millis();
+        PID_test_log("~MCALSIZE:ID%u:GROUP%u:IN%.3f:OUT%.3f:SPEED%.1f\n",step.id,step.group+1,
+            (double)step.entry_mm,(double)step.exit_mm,(double)step.speed);
         PID_test_log("~MCALBEGIN:ID%u:CASE%u:KIND%u:DIR%u:REP%u:MS%lu:NOM_F%.3f:NOM_L%.3f:PLAN_F%.3f:PLAN_L%.3f:YAW%.3f:DRIVE%d:TURN%d\n",
             step.id,step.case_id,step.curve,step.direction,step.repeat,(unsigned long)started,
             (double)nominal_f,(double)nominal_l,(double)target_f,(double)target_l,
@@ -68,8 +72,8 @@ static void motion_calibration_run(void)
         hmi_set_text("t1",stage);hmi_set_text("t3","RUNNING - WAIT FOR RESULT");
         if(step.curve)
             result=PID_car_move_path_facing_with_corner(points,3,NAV_CURVE_RADIUS_MM,
-                yaw,MOTION_CALIBRATION_SPEED,0,step.drive,0,0);
-        else PID_car_move_distance(step.forward_mm,step.lateral_mm,yaw,MOTION_CALIBRATION_SPEED);
+                yaw,step.speed,0,step.drive,0,0);
+        else PID_car_move_distance(step.forward_mm,step.lateral_mm,yaw,step.speed);
         reason=PID_motion_error();
         /* 结束位置是停车后的新鲜反馈。弯道的轮轴积分不是地面X/Y终点。 */
         end_valid=distance_test_yaw(&end_yaw);

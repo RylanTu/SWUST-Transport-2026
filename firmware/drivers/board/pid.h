@@ -43,6 +43,7 @@ uint8_t PID_car_move_path_with_corner(const RoutePathPoint *points,unsigned coun
                                    float radius,float angle,float speed,unsigned slow_corner,
                                    void (*work)(void),void (*arrival)(void));
 void PID_set_scan_vertex(unsigned vertex);
+void PID_set_finish_zero_only(unsigned enabled);
 /* One-shot physical calibration direction, independent of motor travel sign. */
 void PID_set_path_calibration_direction(int direction);
 void PID_set_path_cancel_forward_right_exit(unsigned cancel);

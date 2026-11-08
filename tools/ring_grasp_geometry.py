@@ -1,0 +1,55 @@
+"""非副本Demo半环的离线几何检查；不把接触量换算成未经标定的夹持力。
+
+半环尺寸来自output/ring-grasp-20261106/cad-read.txt。
+张开运动暂以两半环平移参数化，不能代表齿轮连杆的实际闭合轨迹。
+"""
+import numpy as np
+
+INNER = 14.7
+OUTER = 21.0
+BAND_HEIGHT = 14.1005050633883
+ARC_DEG = 167.696
+# CAD截面，忽略不到0.3mm的局部倒圆；单位mm，z从物块底面算起。
+PROFILE = ((0.,25.), (8.,25.), (52.,15.), (60.,15.))
+
+
+def material_radius(z):
+    if not 0 <= z <= 60:
+        return None
+    return float(np.interp(z, [p[0] for p in PROFILE], [p[1] for p in PROFILE]))
+
+
+def half_ring_faces(fraction, open_offset=17.3):
+    """返回工具坐标中的半环内壁/外壁/端面，用于遮挡渲染。
+
+    工具z=0暂定义为内壁高度中点。开口位移、轴向偏移必须实物标定。
+    """
+    faces=[]
+    for sign in (-1,1):
+        a=np.deg2rad(np.linspace(-ARC_DEG/2,ARC_DEG/2,49))
+        shift=sign*open_offset*(1-float(np.clip(fraction,0,1)))
+        rings=[]
+        for z,r in ((-BAND_HEIGHT/2,INNER),(-BAND_HEIGHT/2,OUTER),
+                    (BAND_HEIGHT/2,INNER),(BAND_HEIGHT/2,OUTER)):
+            rings.append(np.c_[sign*r*np.cos(a)+shift,r*np.sin(a),np.full(len(a),z)])
+        for i in range(len(a)-1):
+            for u,v in ((0,1),(2,3),(0,2),(1,3)):
+                faces.append(np.array([rings[u][i],rings[u][i+1],rings[v][i+1],rings[v][i]]))
+        for i in (0,-1):faces.append(np.array([rings[k][i] for k in (0,1,3,2)]))
+    return faces
+
+
+def closed_contact(offset_xy, band_center_above_base):
+    """完整包络所需径向让位量（保守上界），不是判定抓牢的阈值。
+
+    半环缺口/材料弹性/摩擦/被推移均未验证；即便让位量很小也不判成功。
+    轴向无重叠时直接标记无接触，不能当成零误差成功。
+    """
+    lo=max(0.,band_center_above_base-BAND_HEIGHT/2)
+    hi=min(60.,band_center_above_base+BAND_HEIGHT/2)
+    if hi<=lo:return dict(axial_overlap_mm=0.,required_radial_relief_mm=None)
+    radius=material_radius(lo)  # 轮廓随高度单调不增，最低接触截面最宽。
+    eccentricity=float(np.linalg.norm(offset_xy))
+    return dict(axial_overlap_mm=hi-lo,material_contact_radius_mm=radius,
+                required_radial_relief_mm=max(0.,radius+eccentricity-INNER),
+                centered_interference_mm=max(0.,radius-INNER))

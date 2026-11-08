@@ -3,7 +3,7 @@
 #include <stdlib.h>
 /* 仅由main.c包含。底盘停稳后运行；不修改导航或三圆的车身航向。
  * D载荷：session/sequence(u16 LE),动作(u8),推/降/角(i16,0.1单位),
- * 图像年龄(u16 ms),闭合时间(u16 ms)。0保持，1追踪，2截获闭爪，3中止。
+ * 图像年龄(u16 ms),闭合时间(u16 ms)。0保持，1追踪，2截获闭爪，3中止，4视觉完成。
  * 每次请求带新序号；旧会话、重复包、过期图像都不能重新启动机构。
  * 收包和遥测共用1ms采样时钟，不能用20ms PWM更新节拍替代真实接收时间。 */
 uint32_t arm_position_snapshot(uint8_t addr,int32_t *position);
@@ -13,6 +13,9 @@ float arm_yaw_estimated_deg(void);
 /* 连续目标只更新终点，TIM2每20ms按不超过400°/s推进，不重启普通S曲线。 */
 void arm_yaw_track_target(float angle);
 void arm_adopt_feedback_position(float push,float lift);
+void grip_close_start(unsigned close_ms);
+int grip_close_done(void);
+void grip_close_cancel(void);
 
 static unsigned dyn_u16(const uint8_t *p) {return (unsigned)p[0]|((unsigned)p[1]<<8);}
 static float dyn_q10(const uint8_t *p) {return (float)(int16_t)dyn_u16(p)*0.1f;}
@@ -41,6 +44,9 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
     float scale=DYNAMIC_GRASP_ENCODER_PULSES_PER_REV/65536.0f;
     uint8_t initialized=0,packet[15],success=0;
     unsigned close_ms=0;
+    uint8_t closing=0;
+    uint16_t close_sequence=0;
+    uint32_t close_started=0;
     ++session;if(!session) ++session;
     ps=arm_position_snapshot(6,&ep);ls=arm_position_snapshot(5,&el);
     while(Serial_TakeDynamic(packet)) {}
@@ -57,6 +63,9 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
             yaw=arm_yaw_estimated_deg();
         }
         if(now-last_push>DYNAMIC_GRASP_FEEDBACK_MS || now-last_lift>DYNAMIC_GRASP_FEEDBACK_MS) break;
+        /* PWM插值结束与标定闭合时长共同验收；期间仍经过下面的收包/遥测循环。 */
+        /* 闭合结束仍处理跟随，直到新图完成握手；由总任务时限和反馈时效兜底。
+         * 不再因60ms闭爪计时到期而把尚未对中的目标判成功。 */
         if(now-last_send>=40) {
             Emm_V5_Read_Sys_Params(5,S_CPOS);
             Emm_V5_Read_Sys_Params(6,S_CPOS);
@@ -66,7 +75,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                abs((int32_t)(last_push-last_lift))<=20) {
                 ++seq;if(!seq) ++seq;
                 sent_at[seq%8]=now;
-                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,2\n",session,seq,colour,
+                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,4\n",session,seq,colour,
                               (unsigned long)now,push,lift,arm_yaw_estimated_deg(),
                               (unsigned long)(now-last_push),(unsigned long)(now-last_lift));
             }
@@ -76,18 +85,33 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
             unsigned action=packet[4];
             uint32_t send_failures;
             float p=dyn_q10(packet+5),z=dyn_q10(packet+7),a=dyn_q10(packet+9);
+            /* 丢ACK的原闭爪包只补发确认，不能重启闭合计时或重复执行。 */
+            if(closing && dyn_u16(packet)==session && action==2 && echoed==close_sequence) {
+                Serial_Printf("#A,%u,%u,ACCEPTED\n",session,echoed);
+                continue;
+            }
             if(dyn_u16(packet)!=session || (uint16_t)(seq-echoed)>=8 ||
                ((int16_t)(echoed-last_used)<=0 && action!=3) || now-sent_at[echoed%8]>120 ||
                dyn_u16(packet+11)>120 || now-sent_at[echoed%8]+dyn_u16(packet+11)>160) continue;
             last_used=echoed;last_command=now;
             if(action==3) break;
-            if(action==0) {dyn_stop();continue;}
+            /* 完成包只表示视觉新图对中；必须同时验收本地PWM闭合完成。
+             * 不执行包内位置，避免完成消息造成额外位移。未闭合时不能提前锁存。 */
+            if(action==4) {
+                if(closing && (uint32_t)(now-close_started)>=close_ms && grip_close_done()) {
+                    success=1;break;
+                }
+                continue;
+            }
+            if(action==0) {if(closing) break;dyn_stop();continue;}
             /* 双重工作域：主控保留硬限位，视觉再检查标定的扫掠安全区。
              * 原料区低位必须离开车载盘，不接受跨越整车的目标跳变。 */
             /* 重装后沿用正前方两侧各50度的追踪范围。 */
             if(action>2 || p<25 || p>190 || z<0 || z>135 ||
                a<ARM_FORWARD_YAW_DEG-50.0f || a>ARM_FORWARD_YAW_DEG+50.0f ||
                fabsf(p-push)>25 || fabsf(z-lift)>12 || fabsf(a-yaw)>12) break;
+            /* 闭口期间只允许小幅水平跟随，不得抬升、继续下降或突然扫向别处。 */
+            if(closing && (fabsf(z-lift)>1.5f || fabsf(p-push)>8 || fabsf(a-yaw)>3)) break;
             if(action==2 && (dyn_u16(packet+13)<40 || dyn_u16(packet+13)>400 ||
                fabsf(z-lift)>1.5f || fabsf(p-push)>8 || fabsf(a-yaw)>3)) break;
             send_failures=can_motion_failure_count();
@@ -97,25 +121,27 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
             /* 前台同步调用有界等待CAN队列完成；已知发送失败时不能继续闭爪或宣告成功。 */
             if(can_motion_failure_count()!=send_failures) break;
             arm_yaw_track_target(a);
-            if(action==2) {
+            if(action==2 && !closing) {
                 close_ms=dyn_u16(packet+13);
                 /* 最终短程截获只允许近距离，闭爪按PWM到位验收，不能声称有夹持传感器。 */
                 if(close_ms<40 || close_ms>400 || fabsf(z-lift)>1.5f ||
                    fabsf(p-push)>8 || fabsf(a-yaw)>3) break;
-                /* ACCEPTED只表示通过时效/限位验收；#X才是动作收尾结果。
-                 * session+echoed是闭爪唯一编号；本函数一旦接受便退出收包环，重复包不再执行。 */
+                /* ACCEPTED仅代表接受；闭合由TIM2执行，前台继续处理跟随目标。 */
                 Serial_Printf("#A,%u,%u,ACCEPTED\n",session,echoed);
-                grip_close_timed(close_ms);
-                success=1;
-                break;
+                close_sequence=echoed;close_started=pwm_sample_millis();closing=1;
+                grip_close_start(close_ms);
             }
         }
         if(now-last_command>DYNAMIC_GRASP_COMMAND_MS) {
+            if(closing) break;
             dyn_stop(); /* 丢帧先停轴，仍允许短暂重识别；任务总超时后失败返回。 */
             last_command=now;
         }
+        now=pwm_sample_millis();
+        /* PWM到位本身不退出；V4视觉完成包与新鲜反馈共同结束跟随。 */
         delay_ms1(2);
     }
+    if(closing && !success) grip_close_cancel();
     dyn_stop();
     /* 必须重新读取停止后的编码器，不能将最后指令当实际位置交给旧抓放接口。 */
     {
@@ -157,6 +183,10 @@ static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchSta
         set_zhuashou_kai();
         set_wukuaipingtai_weizhi(slot+1);
         if(!dynamic_pick_one(plan->color_order[batch][slot],&push,&lift,&yaw)) return 0;
+        /* 抓取后先竖直离盘15mm，再进入原有回收/转盘存料路径。
+         * 升降坐标向下为正；保持前推和回转，避免带着低位物块横拖。 */
+        lift=fmaxf(0.0f,lift-15.0f);
+        move_all(push,ARM_PUSH_SPEED_RPM,200,(int)floorf(lift),ARM_LIFT_SPEED_RPM,200,yaw,13);
         arm_retract_pose_to_yaw(push,(int)ceilf(lift),yaw,placement_tray.yaw_command_deg,
                                 ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         wait_tray_index();

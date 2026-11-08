@@ -1,5 +1,5 @@
 ﻿param([switch]$EnableAutostart,[switch]$LocalOnly,
- [ValidateSet('station','dynamic')][string]$Mode='station',
+ [ValidateSet('station','dynamic','qr')][string]$Mode='station',
  [string]$DynamicCalibrationPath,
  [string]$HeldCalibrationPath,
  [string]$CalibrationPath=(Join-Path $PSScriptRoot '../output/two-camera-calibration-20261029/dual_camera_parameters.json'))
@@ -7,6 +7,14 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $python=Join-Path $root 'tmp/vision-env/Scripts/python.exe'
 $token=Join-Path $root 'tmp/station-motion-token.txt'
+if($Mode -eq 'qr'){
+ # 动态扫码使用原电脑worker和Jetson正式入口，不要求抓放标定文件。
+ $qrArgs=@((Join-Path $PSScriptRoot 'configure_qr_connection.py'))
+ if($LocalOnly){$qrArgs+='--local-only'}
+ & $python @qrArgs
+ if($LASTEXITCODE -ne 0){throw '动态扫码连接准备失败，查看上方日志'}
+ exit
+}
 if($Mode -eq 'dynamic'){
  if(!$DynamicCalibrationPath -or !$HeldCalibrationPath){throw '动态正式模式需要 -DynamicCalibrationPath 和 -HeldCalibrationPath 两份验收导出。'}
  & (Join-Path $PSScriptRoot 'start_formal_vision.ps1') -DynamicCalibrationPath $DynamicCalibrationPath -HeldCalibrationPath $HeldCalibrationPath -LocalOnly:$LocalOnly -EnableAutostart:$EnableAutostart

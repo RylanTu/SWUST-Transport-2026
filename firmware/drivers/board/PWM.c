@@ -220,6 +220,36 @@ int wukuaipingtai_motion_done(void)
     return tray_yaw_gate.slot == 0 && wukuaipingtai.moving_flag == 0;
 }
 
+/* 动态夹取专用非阻塞接口：短临界区提交完整插值参数，TIM2继续推进。 */
+void zhuashou_start_angle(float target, unsigned duration_ms)
+{
+    uint32_t irq=__get_PRIMASK();
+    __disable_irq();
+    zhuashou.start_angle=zhuashou.current_angle;
+    zhuashou.target_angle=target;
+    zhuashou.t=0;
+    zhuashou.time=(float)duration_ms;
+    zhuashou.moving_flag=1;
+    __set_PRIMASK(irq);
+}
+int zhuashou_motion_done(void)
+{
+    uint32_t irq=__get_PRIMASK();
+    int done;
+    __disable_irq();
+    done=(zhuashou.moving_flag==0);
+    __set_PRIMASK(irq);
+    return done;
+}
+void zhuashou_hold_current(void)
+{
+    uint32_t irq=__get_PRIMASK();
+    __disable_irq();
+    zhuashou.target_angle=zhuashou.current_angle;
+    zhuashou.moving_flag=0;
+    __set_PRIMASK(irq);
+}
+
 void set_zhuashou_Angle(float target, float time){
     Servo_t *servo = &zhuashou;
     if((servo->moving_flag && fabsf(target-servo->target_angle)<0.1f) ||

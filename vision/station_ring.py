@@ -224,7 +224,10 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
     contours = list(cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[-2])
     fits = []
 
+    used_occluded = False
+
     def observed_contours():
+        nonlocal used_occluded
         yield from contours
         # 若已有两个完整且分离的同心边缘，直接保留椭圆结果，不再扫描全部原图边缘作遮挡兜底。
 
@@ -234,6 +237,7 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
             for a, b in combinations(fits, 2)
         ):
             return
+        used_occluded = True
         yield from _occluded_ring_contours(edges, (u - left, v - top), radius)
 
     for contour in observed_contours():
@@ -266,7 +270,9 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
         fitted_radius = math.sqrt(ew * eh) / 2
         if not (0.45 * radius <= fitted_radius <= 1.6 * radius):
             continue
-        if math.hypot(cx + left - u, cy + top - v) > max(4, radius * 0.1):
+        # 候选圆受物块遮挡可偏离真实圆心；这里仅限制搜索范围，不是验收精度。
+        # 允许外侧地面圆环纠正种子，后续仍须通过残差、覆盖率及多半径同心验证。
+        if math.hypot(cx + left - u, cy + top - v) > max(4, radius * 0.25):
             continue
         points = contour[:, 0, :].astype(float) - (cx, cy)
         theta = math.radians(angle)
@@ -319,7 +325,15 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
 
     outer = chosen & (fits[:, 3] >= fits[chosen, 3].max() * 0.85)
     center = np.average(fits[outer, :2], axis=0, weights=fits[outer, 2])
-    return (float(center[0]), float(center[1]), radius), True
+    result = (float(center[0]), float(center[1]), radius)
+    if frame.shape[:2] == (1080, 1440) and not clipped:
+        # 半径分带会继承种子误差；用多条印刷暗线的角向中位数重新定位。
+        # 不改变五帧验收，也不把历史帧圆心当作当前观测。
+        from station_ring_polar import polar_center
+        refined, supported = polar_center(frame, result)
+        if supported:
+            return refined, True
+    return result, True
 
 
 def load_station_target(path=None):
@@ -518,8 +532,11 @@ def find_station_center(
     seed_rows=None,
     retry_lighting=True,
     fast_search=True,
+    fast_only=False,
 ):
     """小图搜索后用采集原像素拟合；精坐标保留1920×1080裁剪体系，粗坐标保持640×480体系。"""
+    # 重试从完整采集图重新进入，不能把1080p的1440宽裁剪图再次当原图。
+    source_frame = frame
     shape = frame.shape[:2]
     if diagnostics is not None:
         diagnostics["ground_rings"] = 0
@@ -569,7 +586,7 @@ def find_station_center(
         seeds = _threshold_ring_candidates(gray)
         if len(seeds) >= 2:
             quick = find_station_center(
-                frame,
+                source_frame,
                 target=target,
                 diagnostics=diagnostics,
                 native_refine=native_refine,
@@ -584,6 +601,12 @@ def find_station_center(
                 return quick
         if diagnostics is not None:
             diagnostics["candidate_method"] = "hough_fallback"
+    # 启动前两帧只试已验证的轮廓路径，失败交给下一张新图。
+    # 后续帧仍走原有全图/光照兜底；不放宽圆环几何验收。
+    if fast_only and not fine and previous is None and seed_rows is None:
+        if diagnostics is not None:
+            diagnostics["candidate_method"] = "fast_deferred"
+        return None
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gray = cv2.GaussianBlur(gray, (9, 9), 2)
     if not retry_lighting:
@@ -595,7 +618,7 @@ def find_station_center(
         if not retry_lighting or fine:
             return None
         return find_station_center(
-            frame,
+            source_frame,
             target=target,
             diagnostics=diagnostics,
             native_refine=native_refine,
@@ -659,7 +682,7 @@ def find_station_center(
         # 只有噪声搜索增加筛选；复用已有种子，清晰三圆不重复检测。
 
         guide = find_station_center(
-            frame, target=target, native_refine=False, seed_rows=circles
+            source_frame, target=target, native_refine=False, seed_rows=circles
         )
         if (
             guide is not None
@@ -667,7 +690,7 @@ def find_station_center(
             and all(r < x < 640 - r and r < y < 480 - r for x, y, r in guide["circles"])
         ):
             return find_station_center(
-                frame,
+                source_frame,
                 target=target,
                 previous=guide["circles"],
                 diagnostics=diagnostics,
@@ -768,7 +791,7 @@ def find_station_center(
         # 跟踪限定在本次请求并用当前像素验证，圆移走或消失立即恢复全幅搜索。
 
         return find_station_center(
-            frame,
+            source_frame,
             fine=False,
             target=target,
             diagnostics=diagnostics,
@@ -963,3 +986,4 @@ def station_joint_center(
         line_angle_deg=float(line["line_angle_deg"]),
         line_circles=line.get("circles"),
     )
+

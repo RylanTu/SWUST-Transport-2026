@@ -1,6 +1,7 @@
 """每次暂存定位限量异步保存证据。"""
 
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -14,7 +15,7 @@ class StationTraceWriter:
     def __init__(self, folder, keep=80):
         self.folder = Path(folder)
         self.keep = keep
-        self.queue = Queue(maxsize=2)
+        self.queue = Queue(maxsize=8)
         Thread(target=self._run, daemon=True).start()
 
     def submit(self, images, metadata):
@@ -74,6 +75,9 @@ class StationTrace:
             precision=precision, target=list(target), started_at=time.time(), frames=[]
         )
         self.images = {}
+        self.session = uuid.uuid4().hex
+        self.all_frames = os.getenv("SWUST_STATION_TRACE_ALL") == "1"
+        self.metadata.update(session=self.session, dropped_frames=0)
 
     def observe(self, raw, full, crop, result, diagnostics):
         if not self.images:
@@ -99,7 +103,17 @@ class StationTrace:
             }
         else:
             observation["result"] = None
+        observation["frame_index"] = len(self.metadata["frames"]) + 1
         self.metadata["frames"].append(observation)
+        if self.all_frames:
+            # 保留完整采集视野；编码和写盘由后台执行，不画框污染原始像素。
+            accepted = self.writer.submit(
+                {"raw": raw.copy()},
+                dict(session=self.session,
+                     precision=self.metadata["precision"], target=self.metadata["target"],
+                     **observation))
+            if not accepted:
+                self.metadata["dropped_frames"] += 1
 
     def finish(self, status, packet=None):
         self.metadata.update(status=status, packet=packet, finished_at=time.time())

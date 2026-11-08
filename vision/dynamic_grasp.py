@@ -66,6 +66,7 @@ class Tracker:
     def reset(self):
         self.identity=None;self.point=None;self.velocity=np.zeros(2);self.stamp=None;self.count=0
         self.stopped=False;self.slow_count=0
+        self.motion_seen=False;self.stop_earliest=None;self.last_motion_start=None;self.stop_anchor=None
 
     def observe(self,identity,stamp,point,now):
         point=np.asarray(point,dtype=float)
@@ -84,7 +85,18 @@ class Tracker:
                 self.reset();return False
             # 转盘会间歇停止，不能按6~10秒一圈持续外推。
             # 两帧低速确认停转后立即清除旧速度，不让低通滤波拖着夹爪继续走。
-            self.slow_count=self.slow_count+1 if np.linalg.norm(speed)<=self.limits.capture_relative_speed else 0
+            slow=np.linalg.norm(speed)<=self.limits.capture_relative_speed
+            if self.stop_anchor is not None and np.linalg.norm(point-self.stop_anchor)>self.limits.max_prediction_error:
+                # 已明显离开停点才结束这次停顿。相机随动引起的小幅检测抖动
+                # 不能反复重置停顿起点，把接近结束的停顿伪装成刚开始。
+                self.stop_anchor=None;self.stop_earliest=None
+            if slow and self.stop_anchor is None:
+                # 停止最早发生于上一张仍在运动的观测之后；不能从当前接收时刻计时。
+                self.stop_earliest=self.last_motion_start if self.motion_seen else None
+                self.stop_anchor=point.copy()
+            if not slow and self.stop_anchor is None:
+                self.motion_seen=True;self.last_motion_start=self.stamp
+            self.slow_count=self.slow_count+1 if slow else 0
             self.stopped=self.slow_count>=2
             self.velocity=np.zeros(2) if self.stopped else (speed if self.count==1 else .5*self.velocity+.5*speed)
         self.point=point;self.stamp=stamp;self.count+=1
@@ -94,6 +106,57 @@ class Tracker:
         if self.count<3 or not 0<=when-self.stamp<=self.limits.max_prediction:
             raise ValueError('预测超出已验证时域')
         return self.point+self.velocity*(when-self.stamp)
+
+    def closure_window_safe(self, finish, minimum_dwell):
+        """间歇盘停顿末端不启动闭爪；下限须由实际盘标定，不能当成精确周期。
+
+        第一次看见已静止目标无法知道它已停多久，故不猜剩余时间。
+        正在运动不增加稳定等待，仍由原短时轨迹/时效/误差条件验收。
+        """
+        if not math.isfinite(minimum_dwell) or minimum_dwell<=0:
+            raise ValueError('DWELL CAL')
+        if self.count<3 or not math.isfinite(finish) or not 0<=finish-self.stamp<=self.limits.max_prediction:
+            return False
+        return self.stop_anchor is None or (self.stop_earliest is not None
+                                     and finish<self.stop_earliest+minimum_dwell)
+
+
+class CircularTracker(Tracker):
+    """已标定圆心的短时角速度预测，仅供验证后的轨道配置使用。
+
+    保留观测半径，不将检测点强制吸附到标称radius_mm；后者是轨道标定
+    元数据，不是消除径向误差的依据。停转、跳点和图像时效仍由基类验收。
+    """
+    def __init__(self, limits, orbit):
+        if orbit.get('validated') is not True:raise ValueError('ORBIT NEED CAL')
+        self.center=np.asarray(orbit['center_xy_mm'],float)
+        self.radius=float(orbit['radius_mm'])
+        if self.center.shape!=(2,) or not np.isfinite(self.center).all() or not math.isfinite(self.radius) or self.radius<=0:
+            raise ValueError('ORBIT CONFIG')
+        super().__init__(limits)
+
+    def reset(self):
+        super().reset();self.omega=0.
+
+    def observe(self,identity,stamp,point,now):
+        old_point=None if self.point is None else self.point.copy()
+        old_stamp=self.stamp;old_count=self.count;old_omega=self.omega
+        ready=super().observe(identity,stamp,point,now)
+        if self.stamp!=stamp or self.count<2:return ready
+        if old_point is not None and old_stamp is not None and stamp>old_stamp:
+            a=old_point-self.center;b=self.point-self.center
+            if min(np.linalg.norm(a),np.linalg.norm(b))<1e-6:
+                self.reset();return False
+            speed=math.atan2(a[0]*b[1]-a[1]*b[0],float(np.dot(a,b)))/(stamp-old_stamp)
+            self.omega=0. if self.stopped else (speed if old_count==1 else .5*old_omega+.5*speed)
+            self.velocity=self.omega*np.array([-b[1],b[0]])
+        return ready
+
+    def predict(self,when):
+        # 沿用原时效验收；不把圆周模型当作延长丢图时间的理由。
+        super().predict(when)
+        angle=self.omega*(when-self.stamp);c,s=math.cos(angle),math.sin(angle)
+        return self.center+np.array([[c,-s],[s,c]]).dot(self.point-self.center)
 
 
 class DynamicGrasp:

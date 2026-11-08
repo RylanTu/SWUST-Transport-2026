@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ class RecoveryTests(unittest.TestCase):
    self.assertEqual(b.position()['u'],100)
   self.assertEqual(len(calls),4)
  def test_cancel_during_decode_cannot_publish(self):
-  scanner=qr.MovingTaskScanner();scanner.frames.append(object())
+  scanner=qr.MovingTaskScanner();scanner.frames.append((time.monotonic(), object()))
   def decode(frame):scanner.close();return {'value':'123+123'}
   with patch.object(qr,'read_moving_task_qr',side_effect=decode),patch.object(qr,'task_valid',return_value=True),patch.object(qr,'archive_result'):
    scanner._decode()

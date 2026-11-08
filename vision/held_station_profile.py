@@ -6,10 +6,15 @@ from pathlib import Path
 import numpy as np
 
 
-def load_held_station(yaw, path=None):
+def load_held_station(yaw, path=None, allow_manual=False):
     location = path or os.getenv('SWUST_HELD_STATION_CONFIG', str(Path(__file__).with_name('held_station_calibration.json')))
     data = json.loads(Path(location).read_text(encoding='utf-8'))
-    if data.get('mount_revision') != 'guide-forward-25-v1' or data.get('validated') is not True:
+    # 人工接受只允许显式纯运动试用入口；正式加载仍要求独立验收。
+    manual = (allow_manual and data.get('acceptance') == 'manual_unvalidated'
+              and data.get('scope') == 'motion_only_station'
+              and data.get('validated') is False
+              and data.get('body_mapping_validated') is False)
+    if data.get('mount_revision') != 'guide-forward-25-v1' or (data.get('validated') is not True and not manual):
         raise ValueError('HELD NEED CAL')
     if data.get('camera_role') != 'station' or data.get('camera_moves_with') != ['yaw']:
         raise ValueError('HELD CAMERA ROLE')
@@ -23,7 +28,7 @@ def load_held_station(yaw, path=None):
     if matrix.shape != (3, 3) or not np.isfinite(matrix).all() or matrix[0, 0] <= 0 or matrix[1, 1] <= 0 or not np.isfinite(distortion).all():
         raise ValueError('HELD LENS CAL')
     mapping = np.asarray(data['camera']['body_mm_from_working_pixel'], float)
-    if data.get('body_mapping_validated') is not True or mapping.shape != (2, 2) or not np.isfinite(mapping).all() or np.linalg.cond(mapping) > 100:
+    if (data.get('body_mapping_validated') is not True and not manual) or mapping.shape != (2, 2) or not np.isfinite(mapping).all() or np.linalg.cond(mapping) > 100:
         raise ValueError('HELD BODY MAPPING')
     if data.get('sensor_size') != [1920, 1080]:
         raise ValueError('HELD SENSOR CAL')

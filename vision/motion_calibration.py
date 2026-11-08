@@ -265,7 +265,7 @@ class MotionCalibration:
         )
         self.save()
 
-    def add_held(self, center, actual_mm, yaw, imu, meta, validation=False):
+    def add_held(self, center, actual_mm, yaw, imu, meta, validation=False, override_imu=False):
         self.binding("station", meta)
         ref = self.data["reference"]
         if ref is None:
@@ -274,7 +274,7 @@ class MotionCalibration:
         finite(actual_mm, (2,))
         finite([yaw, imu], (2,))
         imu_error = (imu - ref["imu"] + 180) % 360 - 180
-        if abs(yaw - ref["yaw"]) > 0.3 or abs(imu_error) > 0.3:
+        if abs(yaw - ref["yaw"]) > 0.3 or (abs(imu_error) > 0.3 and not override_imu):
             raise ValueError("回转角或车头角变化超过0.3°，平移样本不能混入旋转")
         if np.linalg.norm(actual_mm) < 5 or np.linalg.norm(actual_mm) > 60:
             raise ValueError("相对标准位置的实测位移须在5～60mm内")
@@ -289,6 +289,9 @@ class MotionCalibration:
                 mm=list(actual_mm),
                 validation=bool(validation),
                 frame=meta,
+                yaw_deg=float(yaw), imu_yaw_deg=float(imu),
+                imu_delta_deg=float(imu_error),
+                imu_check_overridden=bool(override_imu),
             )
         )
         self.save()

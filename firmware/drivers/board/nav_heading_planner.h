@@ -62,8 +62,10 @@ static float nav_plan_motion_ms_mode(const NavLeg *leg, float radius, float spee
     if (facing)
     {
         int station_forward = nav_plan_index == 3 || nav_plan_index == 4 || nav_plan_index == 6;
+        /* 耗时评估与实际执行共用补偿开关，不能在关闭补偿后仍按旧入弯/出弯偏移选路。 */
         route_path_upgrade_motion_adjusted(
-            &nav_plan_path, station_forward ? 1 : (reverse ? -1 : 1), 0, 1, station_forward,
+            &nav_plan_path, station_forward ? 1 : (reverse ? -1 : 1), 0,
+            NAV_CURVE_DISTANCE_COMP_ENABLED, station_forward,
             nav_plan_index == 4 ? 26.0f : 0.0f, nav_plan_index == 4 ? -30.0f : 0.0f);
     }
     if (!route_feed_build_scan_corner_soft(&nav_plan_feed, &nav_plan_path, speed, NAV_CURVE_SPEED,

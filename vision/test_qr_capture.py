@@ -12,6 +12,7 @@ class QrExposureTests(unittest.TestCase):
         nonblock.start()
         self.addCleanup(nonblock.stop)
 
+    @patch.dict(qr_capture.os.environ, SWUST_QR_EXPOSURE_US='0')
     def test_auto_exposure_is_set_without_manual_shutter(self):
         controls = {}
         def ioctl(fd, request, data, *args):
@@ -32,6 +33,21 @@ class QrExposureTests(unittest.TestCase):
         self.assertEqual(controls[qr_capture.EXPOSURE_AUTO_PRIORITY], 0)
         self.assertEqual(opened.call_args[0][0], '/dev/v4l/by-path/qr-video-index0')
         closed.assert_called_once_with(7)
+
+    def test_manual_shutter_is_verified(self):
+        controls = {}
+        def ioctl(fd, request, data, *args):
+            control, value = struct.unpack('Ii', data)
+            if request == qr_capture.SET_CONTROL:
+                controls[control] = value
+            else:
+                struct.pack_into('Ii', data, 0, control, controls[control])
+        with patch.dict(sys.modules, {'fcntl': SimpleNamespace(ioctl=ioctl)}), patch.dict(qr_capture.os.environ, SWUST_QR_EXPOSURE_US='1000'), patch('qr_capture.os.open', return_value=7), patch('qr_capture.os.close'):
+            result = qr_capture.configure_qr_exposure('/dev/video1')
+        self.assertEqual(controls[qr_capture.EXPOSURE_AUTO], 1)
+        self.assertEqual(controls[qr_capture.EXPOSURE_ABSOLUTE], 10)
+        self.assertEqual(result['exposure_us'], 1000)
+        self.assertFalse(result['auto_exposure'])
 
     def test_failed_readback_is_not_reported_as_success(self):
         def ioctl(fd, request, data, *args):

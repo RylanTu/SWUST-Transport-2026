@@ -96,7 +96,7 @@ int main(void){
  assert(!START_PROJECTION_ACTIVE);
  assert(!NAV_CURVE_DISTANCE_COMP_ENABLED);
  /* 已确认的直线实测比例必须保留，不能把“关弯道补偿”变成取消横移标定。 */
- assert(fabs(CAR_Y_PULSES_PER_MM-10.18591636)<.00001);
+ assert(fabs(CAR_Y_PULSES_PER_MM-10.27631431)<.00001);
  assert(fabs(CAR_X_PULSES_PER_MM-11.23963184)<.00001);
  unsigned count=motion_calibration_count(),expected_lines=0,expected_curves=0;
  assert(count==sizeof(expected_cases)/sizeof(expected_cases[0]));
@@ -111,7 +111,7 @@ int main(void){
   if(step.curve)assert(step.turn==expected->turn);
   if(step.curve){
    /* 独立检查物理前进/后退及车头左右转，不把负电机坐标当成前进。 */
-   float leg=1400+route_smooth_extent(150);
+   float leg=MOTION_CALIBRATION_CURVE_STRAIGHT_MM+route_smooth_extent(150);
    for(int yaw=-179;yaw<=179;yaw+=37){
     RoutePathPoint points[3];float f,l;
     assert(motion_calibration_curve(&step,(float)yaw,points,&f,&l));
@@ -150,7 +150,7 @@ int main(void){
  assert(!MOTION_CALIBRATION_MODE && motion_calibration_count()==0);
  assert(NAV_CURVE_DISTANCE_COMP_ENABLED==1);
  assert(fabs(CAR_X_PULSES_PER_MM-11.23963184)<.00001);
- assert(fabs(CAR_Y_PULSES_PER_MM-10.18591636)<.00001);
+ assert(fabs(CAR_Y_PULSES_PER_MM-10.27631431)<.00001);
  MotionCalibrationStep step;
  assert(!motion_calibration_step(0,&step));
  return 0;
@@ -178,7 +178,7 @@ def expected_cases(mode, item, repeats):
     for group in groups:
         for repeat in range(1,repeats+1):
             for row in group:
-                selected=(not item or (mode==4 and item>=13 and row[2]==item-12) or row[0]==item)
+                selected=(not item or (mode==1 and item==5 and row[2] in (3,4)) or (mode==4 and item>=13 and row[2]==item-12) or row[0]==item)
                 if selected: result.append((row[0],repeat,*row[1:]))
     values=',\n'.join('{'+','.join(map(str,row))+'}' for row in result)
     return ('typedef struct { unsigned case_id,repeat; int curve; unsigned direction; '
@@ -187,7 +187,7 @@ def expected_cases(mode, item, repeats):
 
 with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as directory:
     folder=Path(directory);c=folder/'calibration.c';exe=folder/'calibration.exe'
-    for mode,max_item in [(1,4),(2,4),(3,8),(4,16)]:
+    for mode,max_item in [(1,5),(2,4),(3,8),(4,16)]:
         for item in range(max_item+1):
             c.write_text(source.replace('/* EXPECTED_CASES */',expected_cases(mode,item,2)),encoding='utf8')
             flags=profile_flags(folder,MOTION_CALIBRATION_MODE=mode,
@@ -198,12 +198,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as directory:
                 *flags,str(c),'-lm','-o',str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
     c.write_text(disabled_source,encoding='utf8')
-    flags=profile_flags(folder,MOTION_CALIBRATION_MODE=0)
+    # 独立构造补偿开启的基线，验证关闭标定不会改它；不依赖当前实车默认值。
+    flags=profile_flags(folder,MOTION_CALIBRATION_MODE=0,NAV_CURVE_DISTANCE_COMP_ENABLED=1)
     subprocess.run(['gcc','-std=c99','-I'+str(ROOT/'firmware/app'),
         '-I'+str(ROOT/'firmware/drivers/board'),*flags,str(c),'-lm','-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
     print('mode 0: calibration disabled; production scale and turn compensation preserved')
-    for mode,item in [(1,5),(2,5),(3,9),(4,17),(1,-1)]:
+    for mode,item in [(1,6),(2,5),(3,9),(4,17),(1,-1)]:
         flags=profile_flags(folder,MOTION_CALIBRATION_MODE=mode,MOTION_CALIBRATION_ITEM=item)
         result=subprocess.run(['gcc','-std=c99','-I'+str(ROOT/'firmware/app'),
             '-I'+str(ROOT/'firmware/drivers/board'),*flags,'-fsyntax-only',str(c)],capture_output=True)

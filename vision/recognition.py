@@ -1,4 +1,4 @@
-from camera_bindings import CAMERA_SIZES, CAMERA_FPS
+from camera_bindings import CAMERA_SIZES, CAMERA_FPS, QR_CAMERA
 """离线与实时识别模块，导入时不打开串口或摄像头。"""
 
 import argparse
@@ -308,7 +308,7 @@ def color_mask(hsv, code, group="material", draft=False):
     return mask
 
 
-def apply_camera_controls(capture, group="material", draft=False):
+def apply_camera_controls(capture, group="material", draft=False, device=None):
     if group is None:
         return
     config = (
@@ -317,6 +317,10 @@ def apply_camera_controls(capture, group="material", draft=False):
         else COLOR_CALIBRATION.saved
     )
     controls = config["groups"][group].get("controls", {})
+    if device is not None:
+        from qr_capture import configure_positioning_controls
+        configure_positioning_controls(device, controls.get("white_balance"))
+        return
     if not capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75):
         raise RecognitionError("AUTO EXPOSURE CONTROL ERROR")
     if "white_balance" in controls:
@@ -333,14 +337,19 @@ def material_top_circles(
     hough_param2=25,
     target_color=None,
     fast_search=False,
+    candidate_mode='hough',
 ):
     """要求顶面颜色均匀且居中，排除暗侧壁及阴影底部。"""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     from material_circle_fast import material_edge_candidates
 
-    gray, circles, edge_channels = material_edge_candidates(
-        frame, hsv, hough_param2, expected_radius if fast_search else None
-    )
+    if candidate_mode=='contour':
+        from material_circle_fast import contour_edge_candidates
+        gray,circles,edge_channels=contour_edge_candidates(frame,expected_radius)
+    else:
+        gray, circles, edge_channels = material_edge_candidates(
+            frame, hsv, hough_param2, expected_radius if fast_search else None
+        )
     if circles is None:
         circles = np.empty((1, 0, 4), np.float32)
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
@@ -525,6 +534,8 @@ def material_top_circles(
     from material_circle_fast import refine_centers, occluded_top_circles
 
     rows = refine_centers(frame, rows)
+    if candidate_mode=='contour':
+        return rows  # 快速路径不再做Hough遮挡恢复，由调用方统一回退。
     rows.extend(
         occluded_top_circles(
             frame, hsv, masks, expected_radius, rows, allow_black, target_color
@@ -582,6 +593,7 @@ def working_frame(frame, size=(640, 480)):
 
 
 def open_camera(camera, backend=None, group="material", draft=False, size=(640, 480)):
+    control_device = None
     if group is not None:
         camera = os.getenv("SWUST_COLOR_CAMERA_" + group.upper(), str(camera))
         camera = int(camera) if str(camera).isdigit() else camera
@@ -624,10 +636,25 @@ def open_camera(camera, backend=None, group="material", draft=False, size=(640, 
         and (camera.startswith("/dev/video") or camera.startswith("/dev/v4l/by-path/"))
     ):
         node = "/dev/video%d" % camera if isinstance(camera, int) else camera
+        # 扫码兼容入口保留960p原图；缩放交给识别端，正式原图检查不可返回缩图。
+        if group is None and node == os.getenv('SWUST_RECOGNITION_CAMERA', QR_CAMERA):
+            camera = (
+                'v4l2src device=%s ! image/jpeg,width=1280,height=960,framerate=30/1 ! '
+                'jpegparse ! nvv4l2decoder mjpeg=1 ! nvvidconv ! '
+                'video/x-raw,width=1280,height=960,format=BGRx ! videoconvert ! '
+                'video/x-raw,format=BGR ! appsink max-buffers=1 drop=true sync=false'
+            ) % json.dumps(node)
+            capture = cv2.VideoCapture(camera, cv2.CAP_GSTREAMER)
+            if not capture.isOpened():
+                capture.release()
+                raise RecognitionError('QR HARDWARE DECODE')
+            return capture
+        control_device = node
         width, height = CAMERA_SIZES["station" if group == "ring" else "gripper"]
         camera = (
             "v4l2src device=%s ! image/jpeg, width=(int)%d, height=(int)%d, framerate=(fraction)%d/1 ! "
-            "jpegdec ! videoconvert ! video/x-raw, format=(string)BGR ! "
+            "jpegparse ! nvv4l2decoder mjpeg=1 ! nvvidconv ! video/x-raw,format=BGRx ! "
+            "videoconvert ! video/x-raw, format=(string)BGR ! "
             "appsink max-buffers=1 drop=true sync=false"
         ) % (json.dumps(node), width, height, CAMERA_FPS["station" if group == "ring" else "gripper"])
         backend = cv2.CAP_GSTREAMER
@@ -641,7 +668,10 @@ def open_camera(camera, backend=None, group="material", draft=False, size=(640, 
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-        apply_camera_controls(capture, group, draft)
+        if control_device is not None:
+            apply_camera_controls(capture, group, draft, device=control_device)
+        else:
+            apply_camera_controls(capture, group, draft)
         return capture
     except Exception:
         capture.release()
@@ -794,7 +824,7 @@ def read_moving_task_qr(frame):
             (int(round(width * scale)), int(round(height * scale))),
             interpolation=cv2.INTER_AREA,
         )
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = frame if len(frame.shape) == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     for symbol in decode(gray, symbols=[ZBarSymbol.QRCODE]):
         value = symbol.data.decode("utf-8", errors="replace").strip()
         if task_valid(value):

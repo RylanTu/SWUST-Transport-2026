@@ -3,6 +3,8 @@
 import argparse
 import json
 import threading
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import cv2
@@ -21,11 +23,11 @@ def health_status(runtime, dynamic):
                 mode=('combined' if runtime and dynamic else 'dynamic' if dynamic else
                       'station-and-static-gripper' if runtime else 'unconfigured'), serial_owner=False,
                 capabilities=(['station', 'static-gripper'] if runtime else []) +
-                             (['dynamic-v2'] if dynamic else []),
+                             (['dynamic-v2'] if dynamic else []) + ['qr-v1', 'qr-native-v1'],
                 dynamic_calibration_sha256=calibration_digest(dynamic.settings) if dynamic else None)
 
 
-def serve(host, port, token, calibration=None, dynamic_calibration=None):
+def serve(host, port, token, calibration=None, dynamic_calibration=None, run=True):
     runtime = RuntimeCalibration(calibration, "station") if calibration else None
     dynamic = None
     if dynamic_calibration:
@@ -34,8 +36,17 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None):
         dynamic.load()
     # 最多同时处理两张图，满载立即返回 503，避免请求排队后输出陈旧坐标。
     capacity = threading.BoundedSemaphore(2)
+    preview_lock = threading.Lock()
+    # 启动时加载ZBar，避免任务板经过时首帧承担动态库初始化。
+    from recognition import read_moving_task_qr
+    read_moving_task_qr(np.zeros((32, 32), dtype=np.uint8))
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def setup(self):
+            super().setup()
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         def log_message(self, *args):
             pass
 
@@ -55,7 +66,7 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None):
         def do_POST(self):
             self.connection.settimeout(3)
             if (
-                self.path not in ("/locate", "/gripper", "/dynamic")
+                self.path not in ("/locate", "/gripper", "/dynamic", "/qr")
                 or self.headers.get("Authorization") != "Bearer " + token
             ):
                 self.send_error(403)
@@ -67,6 +78,52 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None):
                 length = int(self.headers["Content-Length"])
                 if not 0 < length <= 8 * 1024 * 1024:
                     raise ValueError("frame length")
+                if self.path == '/qr':
+                    # 扫码复用同一电脑服务和认证；不需要机械臂/三圆标定。
+                    from recognition import read_moving_task_qr
+                    if length > 1000000:
+                        raise ValueError('QR frame length')
+                    started = time.perf_counter()
+                    encoded = self.rfile.read(length)
+                    received = time.perf_counter()
+                    frame = cv2.imdecode(np.frombuffer(encoded, np.uint8), cv2.IMREAD_GRAYSCALE)
+                    decoded = time.perf_counter()
+                    if frame is None or frame.shape[0] > 960 or frame.shape[1] > 1280:
+                        raise ValueError('QR frame dimensions')
+                    found = read_moving_task_qr(frame)
+                    recognized = time.perf_counter()
+                    data = json.dumps({'value': None if found is None else found['value']}).encode()
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(data)))
+                    # 同一电脑时钟上的分段耗时；不与Jetson时间戳直接相减。
+                    self.send_header('Server-Timing', 'upload;dur=%.3f,jpeg;dur=%.3f,qr;dur=%.3f' % (
+                        (received-started)*1000, (decoded-received)*1000,
+                        (recognized-decoded)*1000))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    # 展示使用原有JPEG，不重新编码；限频留图不影响每帧识别。
+                    # 图片和结果单文件原子替换，UI不会读到半帧或错配结果。
+                    # 按接收顺序更新展示，防止慢请求完成后覆盖较新的帧。
+                    with preview_lock:
+                        now = time.time()
+                        if received > getattr(self.server, '_preview_received', 0):
+                            if now - getattr(self.server, '_preview_time', 0) >= 0.5 or found is not None:
+                                self.server._preview_time = now
+                                self.server._preview_received = received
+                                try:
+                                    import base64, tempfile
+                                    folder = Path(__file__).resolve().parents[1] / 'output/qr-preview'
+                                    folder.mkdir(parents=True, exist_ok=True)
+                                    payload = dict(time=now, value=None if found is None else found['value'], jpeg=base64.b64encode(encoded).decode('ascii'))
+                                    # 成功图单独保留，不被仍在途的无结果帧覆盖。
+                                    for name in (('latest.json','success.json') if found is not None else ('latest.json',)):
+                                        with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=folder, delete=False) as preview:
+                                            json.dump(payload, preview)
+                                            temp = Path(preview.name)
+                                        temp.replace(folder/name)
+                                except OSError:
+                                    pass  # 显示失败不改变已返回的扫码结果。
+                    return
                 if self.path == '/dynamic':
                     from dynamic_pick_service import detect
                     from dynamic_inference import calibration_digest
@@ -173,7 +230,10 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None):
             finally:
                 capacity.release()
 
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    server = ThreadingHTTPServer((host, port), Handler)
+    if run:
+        server.serve_forever()
+    return server
 
 
 if __name__ == "__main__":

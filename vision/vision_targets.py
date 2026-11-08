@@ -417,16 +417,36 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
         print("STATION target error:", exc)
         send("STATION TARGET", MSG_ERROR)
         return False
+    # 仅持料标定粗定位启用批处理；其他视觉模式继续走原实现。
+    from station_remote import enabled as batch_enabled, locate as batch_locate, StationImageRejected
+    if calibrated_camera is not None and not fine and batch_enabled():
+        try:
+            center = batch_locate(cameras, calibrated_camera, target)
+        except StationImageRejected as exc:
+            # 图像连续拒绝不能伪装成网络故障并重开相机、再等待本地8秒。
+            print('STATION_IMAGE_REJECTED %s' % exc, flush=True)
+            send('STATION UNSTABLE', MSG_ERROR)
+            return False
+        if center is not None:
+            from held_station_profile import held_metric_packet
+            try:
+                packet = held_metric_packet(center, target, calibrated_camera, False)
+            except ValueError:
+                send("STATION RANGE", MSG_ERROR)
+                return False
+            send(packet, MSG_POSITION)
+            return True
     width, height = (1920, 1080) if fine else (640, 480)
     try:
         capture = cameras.ring((width, height))
-    except (RecognitionError, OSError, ValueError, cv2.error):
+    except (RecognitionError, OSError, ValueError, cv2.error) as exc:
+        print("STATION camera open error: %s: %s" % (type(exc).__name__, exc), flush=True)
         send("camera_error", MSG_ERROR)
         return False
     if not capture.isOpened():
         send("camera_error", MSG_ERROR)
         return False
-    stable_required = 2
+    stable_required = 5 if calibrated_camera is not None else 2
     center_samples = []
     line_samples = []
     sample_kind = None
@@ -447,7 +467,8 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
                 os.getenv(
                     "SWUST_STACK_TRACE_ARCHIVE",
                     str(Path(__file__).resolve().parent / "stack_alignment_captures"),
-                )
+                ),
+                keep=400 if os.getenv("SWUST_STATION_TRACE_ALL") == "1" else 80,
             )
         trace = StationTrace(_station_trace_writer, precision, target)
 
@@ -469,7 +490,8 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
             frame = (
                 fine_station_crop(full_view, target)
                 if fine and full_view.shape[:2] == (2464, 3264)
-                else station_view(frame, fine, target, calibration)
+                # 实测三圆矩阵在1080p原像素拟合；纯运动粗协议也保留原图细拟合。
+                else station_view(frame, fine or calibrated_camera is not None, target, calibration)
             )
         except RecognitionError as exc:
             print("STATION view error:", exc)
@@ -496,8 +518,17 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
                 target=target,
                 previous=coarse_previous,
                 diagnostics=diagnostics,
+                fast_only=calibrated_camera is not None and frames_read <= 2,
             )
-        detect_seconds += time.monotonic() - tick
+        frame_detect_seconds = time.monotonic() - tick
+        detect_seconds += frame_detect_seconds
+        print("STATION_FRAME n=%d ms=%.0f method=%s found=%d" %
+              (frames_read, frame_detect_seconds*1000,
+               diagnostics.get("candidate_method", "tracking" if coarse_previous else "full"),
+               result is not None), flush=True)
+        diagnostics.update(detect_ms=round(frame_detect_seconds*1000, 2),
+                           source_shape=list(raw_frame.shape),
+                           source_mean=float(np.mean(raw_frame[::16, ::16])))
         if trace is not None:
             trace.observe(
                 raw_frame, full_view if fine else frame, frame, result, diagnostics
@@ -520,7 +551,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
         sample_kind = identity
         center = (float(result["u"]), float(result["v"]))
 
-        # 同心边缘可使检测圆心浮动数像素；跨帧确认同一个圆并取中位数。
+        # 标定对位采用5张新图的均值；每次底盘移动后重新采样，不混入移动前结果。
 
         # 保留XY稳定确认；视觉连线角度不作为IMU对齐的门槛。
         if center_samples and (
@@ -538,8 +569,12 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
             search_samples.append(float(result["search_mm"]))
             search_samples = search_samples[-stable_required:]
         if len(center_samples) >= stable_required:
-            # 先保留亚像素中位数，应用协议原点偏移后再取整。
-            center = tuple(float(value) for value in np.median(center_samples, axis=0))
+            # 在线性标定矩阵下，先平均亚像素圆心等价于平均毫米偏差。
+            # 不平均已量化报文，保留跳变重置和原来的到位容差。
+            reducer = np.mean if calibrated_camera is not None else np.median
+            center = tuple(float(value) for value in reducer(center_samples, axis=0))
+            print("STATION_AVERAGE n=%d span_px=%.3f,%.3f" %
+                  (len(center_samples), *np.ptp(center_samples, axis=0)), flush=True)
             try:
                 if kind == "search":
                     if calibrated_camera is not None:

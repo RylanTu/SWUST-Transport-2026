@@ -20,7 +20,7 @@ from recognition import (
 
 
 def task_scan_frame(frame):
-    """最多缓存48张解码尺寸图，约75MB，而非48张全高清图。"""
+    """兼容BGR入口的解码缩放；原生JPEG不经此函数、不重编码。"""
     height, width = frame.shape[:2]
     scale = min(1.0, 960.0 / width, 540.0 / height)
     if scale < 1.0:
@@ -38,8 +38,11 @@ class MovingTaskScanner:
     def __init__(self):
         self.lock = threading.Lock()
         self.ready = threading.Condition()
-        self.frames = deque(maxlen=48)
+        from qr_frame_queue import QRFrameQueue
+        self.frames = QRFrameQueue()
         self.captured = self.decoded = self.dropped = 0
+        self.selected = 0
+        self.latest_age_ms = []
         self.capture_thread = None
         self.decode_thread = None
         self.capture_done = False
@@ -68,6 +71,8 @@ class MovingTaskScanner:
             self.frames.clear()
             self.captured = self.decoded = self.dropped = 0
             self.capture_done = False
+            self.selected = 0
+            self.latest_age_ms = []
         self.stop.clear()
         self.decode_thread = threading.Thread(target=self._decode, daemon=True)
         self.capture_thread = threading.Thread(
@@ -90,9 +95,8 @@ class MovingTaskScanner:
                     configure_qr_exposure(int(camera) if camera.isdigit() else camera)
                 except (OSError, ValueError) as exc:
                     raise RecognitionError("QR EXPOSURE") from exc
-                capture = open_camera(
-                    int(camera) if camera.isdigit() else camera, group=None
-                )
+                from qr_mjpeg import open_task_camera
+                capture = open_task_camera(int(camera) if camera.isdigit() else camera)
             if not capture.isOpened():
                 raise RecognitionError("CAMERA ERROR")
             while not self.stop.is_set():
@@ -102,15 +106,21 @@ class MovingTaskScanner:
                         break
                     raise RecognitionError("FRAME ERROR")
                 raw_frame = frame
-                frame = task_scan_frame(crop_roi(frame, roi))
+                if isinstance(frame, bytes):
+                    # 仅显式ROI需要本地解码；常规路径保留原始JPEG。
+                    if roi is not None:
+                        from qr_mjpeg import decode_jpeg
+                        frame = task_scan_frame(crop_roi(decode_jpeg(frame), roi))
+                else:
+                    frame = task_scan_frame(crop_roi(frame, roi))
                 recorder.submit(raw_frame, frame)
-                # 任务板离开画面后仍解码已采窗口；只需一个有效任务码，不要求48帧一致。
+                # 任务板离开画面后仍解码已采窗口；找到有效任务码即结束；此前逐帧处理，不覆盖积压帧。
 
                 with self.ready:
+                    if self.stop.is_set():
+                        break
                     self.captured += 1
-                    if len(self.frames) == self.frames.maxlen:
-                        self.dropped += 1
-                    self.frames.append(frame)
+                    self.frames.append((time.monotonic(), frame))
                     self.ready.notify()
         except (RecognitionError, OSError, ValueError, TypeError, cv2.error) as exc:
             with self.lock:
@@ -127,7 +137,40 @@ class MovingTaskScanner:
                 self.ready.notify_all()
 
     def _decode(self):
+        # 两条独立HTTP连接覆盖上传/计算等待；不共享HTTPConnection。
+        # 本机模式保留单线程，避免Jetson CPU抢占采集。
+        count = 2 if os.getenv('SWUST_QR_WORKER_URL', '') else 1
+        workers = [threading.Thread(target=self._decode_worker, daemon=True)
+                   for _ in range(count)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.stop.set()
+        with self.ready:
+            self.frames.clear()
+
+    def _next_frame(self):
+        # 完整FIFO，不跳帧；两条连接取不同条目，结果可异步返回。
+        stamp, frame = self.frames.popleft()
+        self.latest_age_ms.append((time.monotonic() - stamp) * 1000)
+        del self.latest_age_ms[:-512]
+        return frame
+
+    def _decode_worker(self):
+        remote = None
         try:
+            decoder = read_moving_task_qr
+            endpoint = os.getenv('SWUST_QR_WORKER_URL', '')
+            if endpoint:
+                from urllib.parse import urlparse
+                from qr_remote import RemoteQR
+                url = urlparse(endpoint)
+                if url.scheme != 'http' or not url.hostname or url.path not in ('', '/'):
+                    raise ValueError('QR WORKER URL')
+                remote = RemoteQR(host=url.hostname, port=url.port or 80,
+                                  token=os.environ['SWUST_WORKER_TOKEN'])
+                decoder = remote.decode
             last_report = time.monotonic()
             while True:
                 with self.ready:
@@ -139,11 +182,15 @@ class MovingTaskScanner:
                         self.ready.wait(0.1)
                     if not self.frames:
                         return
-                    if self.cancelled:
+                    if self.cancelled or self.value is not None:
                         return
-                    frame = self.frames.popleft()
+                    frame = self._next_frame()
                 # 采集线程已完成裁剪和缩小，解码无需重复处理。
-                found = read_moving_task_qr(frame)
+                if isinstance(frame, bytes) and remote is None:
+                    from qr_mjpeg import decode_jpeg
+                    found = decoder(decode_jpeg(frame))
+                else:
+                    found = decoder(frame)
                 with self.ready:
                     self.decoded += 1
                     counts = (
@@ -161,12 +208,17 @@ class MovingTaskScanner:
                 if found is None or not task_valid(found["value"]):
                     continue
                 with self.lock:
-                    if self.cancelled:
+                    if self.cancelled or self.value is not None:
                         return
                     self.value = found["value"]
                 self.stop.set()
+                with self.ready:
+                    self.ready.notify_all()
                 print("QR_PREFETCH value=%s" % found["value"], flush=True)
                 try:
+                    if isinstance(frame, bytes):
+                        from qr_mjpeg import decode_jpeg
+                        frame = decode_jpeg(frame)
                     archive_result(
                         found,
                         frame,
@@ -186,7 +238,8 @@ class MovingTaskScanner:
             self.stop.set()
             print("QR decode error:", exc, flush=True)
         finally:
-            self.stop.set()
+            if remote is not None:
+                remote.close()
 
     def close(self):
         with self.lock:
