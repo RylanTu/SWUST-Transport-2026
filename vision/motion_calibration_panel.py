@@ -59,6 +59,9 @@ def freeze_context(model):
 
 
 def execute(panel, action, data):
+    if action.startswith('local_'):
+        from gripper_local_calibration import execute as local_execute
+        return local_execute(panel, action[6:], data)
     if action.startswith('workflow_'):
         from calibration_workflow import execute as workflow_execute
         return workflow_execute(panel, action[9:], data)

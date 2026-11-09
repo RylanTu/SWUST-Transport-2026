@@ -97,10 +97,13 @@ def make_service(port):
         service.last_ui_reply=str(payload)
         if kind==MSG_ERROR:service.visual_phase='error'
         elif kind==MSG_POSITION:service.visual_phase='station_result'
-        if kind==MSG_POSITION and len(str(payload))>=10 and str(payload)[8:10]=='2A':
+        if kind==MSG_POSITION and len(str(payload))>=10 and str(payload)[8:10] in ('2A','2B'):
             packet=str(payload)
             if packet[:8].isdigit():
-                service.last_station_mm=[round((int(packet[:4])-316)*1.1805555,2),round((int(packet[4:8])-238)*1.1805555,2)]
+                if packet[9]=='B':
+                    service.last_station_mm=[round((int(packet[:4])-5000)*.1,1),round((int(packet[4:8])-5000)*.1,1)]
+                else:
+                    service.last_station_mm=[round((int(packet[:4])-316)*1.1805555,2),round((int(packet[4:8])-238)*1.1805555,2)]
         service.last_publish=0;service.publish()
         return result
     service.serial.send=send

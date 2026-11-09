@@ -40,6 +40,20 @@ class IndexedTests(unittest.TestCase):
         self.assertEqual(a,1);self.assertEqual(x.next_stop,1)
         self.assertEqual(x.phase,'move_next_stop')
 
+    def test_four_second_move_waits_for_visual_stop(self):
+        x=controller();x.next_stop=1;x.index=1
+        q=x.observers[1].copy()
+        for n in range(110):
+            t=n*.04
+            action,q=x.step(q,t,[],t,dict(grasp_z_mm=100))
+            self.assertEqual(x.next_stop,1)
+            self.assertNotEqual(action,2)
+        self.assertGreaterEqual(x.next_wait,8.)
+        # 超过旧4秒边界仍等目标，新目标第一帧绝不直接下降闭合。
+        action,q=x.step(q,4.4,[[220,60]],4.4,dict(grasp_z_mm=100))
+        self.assertNotEqual(action,2)
+        self.assertIsNone(x.anchor)
+
     def test_missing_calibration_rejected(self):
         x=controller()
         with self.assertRaises(ValueError): IndexedStopPick(None,x.g,x.l)

@@ -86,7 +86,9 @@
     "stop_spread_mm": 1.5,
     "stop_speed_mm_s": 6,
     "restart_mm": 2.5,
-    "next_stop_wait_seconds": 4.0,
+    "move_seconds": 4.0,
+    "dwell_seconds": 4.0,
+    "next_stop_wait_seconds": 8.0,
     "overview_enabled": true
   }
 }

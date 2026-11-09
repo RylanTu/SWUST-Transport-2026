@@ -839,6 +839,7 @@ uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t tim
 		}
 		if (Serial_GetRxMessage(SERIAL_MSG_ERROR))
 		{
+			if(command=='7') Serial_Printf("~STVIS:POSITION:ERROR:%.15s\n",(const char *)Serial_RxPacket);
 			hmi_show_vision_state("VIS ERROR");
 			return 0;
 		}
@@ -846,6 +847,7 @@ uint8_t wait_serial_message(uint8_t command, uint8_t expected_type, uint32_t tim
 		if (!keep_waiting) waited += 10;
 	}
 	hmi_show_vision_state("VIS TIMEOUT");
+	if(command=='7') Serial_Printf("~STVIS:POSITION:TIMEOUT\n");
 	return 0;
 }
 
@@ -1508,6 +1510,10 @@ static void station_decode_offset(uint8_t fine, float *x, float *y)
 {
     int u=(Serial_RxPacket[0]-'0')*1000+(Serial_RxPacket[1]-'0')*100+(Serial_RxPacket[2]-'0')*10+Serial_RxPacket[3]-'0';
     int v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
+    /* D握手后的2B报文直接传0.1mm，避免虚拟像素量化触发多余修正。 */
+    if(Serial_RxPacket[8]=='2' && Serial_RxPacket[9]=='B') {
+        *x=(u-5000)*0.1f; *y=(v-5000)*0.1f; return;
+    }
     if(fine) { *x=u-955;
     *y=v-519;
     return; }
@@ -2366,7 +2372,7 @@ static int nav_station_visual_align(void)
     sprintf(reply,"H%08lX",(unsigned long)token);
     /* 路段游标已在到站时推进：最后一次暂存后只剩回库。
      * 模式随握手固定，后续移动复核不重新计次。E同心边缘，P额外极坐标。 */
-    Serial_Printf("#H,%08lX,%.2f,M,%c\n",(unsigned long)token,ARM_TRAY_YAW_DEG,
+    Serial_Printf("#H,%08lX,%.2f,M,%c,D\n",(unsigned long)token,ARM_TRAY_YAW_DEG,
                   'P' /* 所有工位统一极坐标细化；电脑与本地回退继承同一模式。 */);
     while(waited<2000) {
         if(Serial_GetRxMessage(SERIAL_MSG_STATUS) &&
@@ -2378,11 +2384,17 @@ static int nav_station_visual_align(void)
     hmi_show_vision_state("STATION MANUAL CAL");
     for(iteration=0;iteration<10;++iteration) {
         float forward,lateral,distance;
+        unsigned int digit;
         /* 握手/转臂期间已经经过的稳定时间不重复等待；静止复核不重置时刻。 */
         nav_wait_station_stable();
-        if(!wait_serial_message('7',SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) {Serial_Printf("~STVIS:POSITION:NO_REPLY\n");return 0;}
+        if(!wait_serial_message('7',SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) return 0;
         /* 只接受完整三圆中心；不执行旧相机的两圆搜索。 */
-        if(Serial_RxPacket[8]!='2' || Serial_RxPacket[9]!='A') return 0;
+        if(Serial_RxPacket[8]!='2' || Serial_RxPacket[9]!='B') {Serial_Printf("~STVIS:POSITION:FORMAT\n");return 0;}
+        for(digit=0;digit<8;++digit) {
+            if(Serial_RxPacket[digit]<'0' || Serial_RxPacket[digit]>'9') {
+                Serial_Printf("~STVIS:POSITION:FORMAT\n");return 0;
+            }
+        }
         station_decode_offset(0,&forward,&lateral);
         if(fabsf(forward)<=NAV_MOTION_STATION_TOLERANCE_MM &&
            fabsf(lateral)<=NAV_MOTION_STATION_TOLERANCE_MM) {

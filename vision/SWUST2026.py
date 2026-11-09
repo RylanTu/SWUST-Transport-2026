@@ -114,14 +114,17 @@ class VisionService:
                 self.held_station = None
                 parts = command.split(',')
                 self.station_refinement = 'edge'
-                if (len(parts) not in (3, 4, 5) or
+                self.station_metric_tenths = False
+                if (len(parts) not in (3, 4, 5, 6) or
                     (len(parts) >= 4 and parts[3] != 'M') or
-                    (len(parts) == 5 and parts[4] not in ('E', 'P'))):
+                    (len(parts) >= 5 and parts[4] not in ('E', 'P')) or
+                    (len(parts) == 6 and parts[5] != 'D')):
                     raise ValueError('HELD REQUEST')
                 _, token, yaw = parts[:3]
                 manual = len(parts) >= 4 and os.getenv('SWUST_MOTION_STATION_TEST') == '1'
                 self.held_station = load_held_station(float(yaw), allow_manual=manual)
-                self.station_refinement = 'polar' if len(parts) == 5 and parts[4] == 'P' else 'edge'
+                self.station_refinement = 'polar' if len(parts) >= 5 and parts[4] == 'P' else 'edge'
+                self.station_metric_tenths = len(parts) == 6
                 self.serial.send('H'+token, MSG_STATUS)
             elif command.startswith("#"):
                 if self.dynamic is None:
@@ -194,6 +197,7 @@ class VisionService:
                         archive=command in ("9", "0") or os.getenv("SWUST_STATION_TRACE_ALL") == "1",
                         calibrated_camera=self.held_station['camera'] if self.held_station else None,
                         calibrated_target=self.held_station['target'] if self.held_station else None,
+                        metric_tenths=getattr(self, 'station_metric_tenths', False),
                     )
                 if (
                     fine

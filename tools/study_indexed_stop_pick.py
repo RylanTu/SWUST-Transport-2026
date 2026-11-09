@@ -7,15 +7,15 @@ import dynamic_image_loop_sim as sim
 
 
 def main():
-    sim.OUT=Path(__file__).resolve().parents[1]/'output/indexed-stop-pick-20261109'
+    sim.OUT=Path(__file__).resolve().parents[1]/'output/indexed-stop-pick-4s4s-20261109'
     results=[]
-    cases=[(f'c{c}_d{d}_phase{a}',dict(color=c,dwell_seconds=d,initial_angle_deg=a,pause='indexed',seconds=16))
-           for c,d,a in [(1,2,180),(2,2,180),(6,2,180),(1,1,180),(2,1,180),(6,1,180),(1,2,183),(6,2,177)]]
-    cases += [('continuous_no_close',dict(color=1,dwell_seconds=2,pause=False,seconds=6)),
-              ('restart_during_close',dict(color=1,dwell_seconds=2,pause='indexed',seconds=8,closure_event='start'))]
+    cases=[(f'c{c}_d{d}_phase{a}',dict(color=c,dwell_seconds=d,initial_angle_deg=a,pause='indexed',seconds=20))
+           for c,d,a in [(1,4,180),(2,4,180),(6,4,180),(1,4,183),(2,4,183),(6,4,177),(1,4,177),(6,4,183)]]
+    cases += [('continuous_no_close',dict(color=1,dwell_seconds=4,pause=False,seconds=6)),
+              ('restart_during_close',dict(color=1,dwell_seconds=4,pause='indexed',seconds=8,closure_event='start'))]
     for name,options in cases:
         with contextlib.redirect_stdout(io.StringIO()):
-            result=sim.run_case(name,6,direction=-1,ring_model=True,contact_mode=True,indexed=True,
+            result=sim.run_case(name,12,direction=-1,ring_model=True,contact_mode=True,indexed=True,
                                 processing_seconds=.012,scheduler_aware=True,**options)
         results.append(result)
         print(name,result['result'],result['end_seconds'],flush=True)

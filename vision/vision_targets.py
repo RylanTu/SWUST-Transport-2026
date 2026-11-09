@@ -404,7 +404,7 @@ def station_view(frame, fine=False, target=(340.0, 140.0), calibration=None):
 
 
 def run_station_center(cameras, send, precision="coarse", archive=False,
-                       calibrated_camera=None, calibrated_target=None):
+                       calibrated_camera=None, calibrated_target=None, metric_tenths=False):
     """
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
@@ -430,7 +430,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
         if center is not None:
             from held_station_profile import held_metric_packet
             try:
-                packet = held_metric_packet(center, target, calibrated_camera, False)
+                packet = held_metric_packet(center, target, calibrated_camera, False, metric_tenths=metric_tenths)
             except ValueError:
                 send("STATION RANGE", MSG_ERROR)
                 return False
@@ -619,7 +619,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
                 )
                 if calibrated_camera is not None:
                     from held_station_profile import held_metric_packet
-                    packet = held_metric_packet(center, target, calibrated_camera, fine)
+                    packet = held_metric_packet(center, target, calibrated_camera, fine, metric_tenths=metric_tenths)
             except ValueError:
                 send("STATION RANGE", MSG_ERROR)
                 return False

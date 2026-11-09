@@ -4,7 +4,7 @@
 </style>
 <header><div><h1>随动与持料标定</h1><small>先建几何关系，再做独立验收，最后生成运行配置</small></div><a href="/">返回静态标定</a></header>
 <div id="status"><span id="connection">等待本地状态…</span>　<span id="progress"></span><div id="error" role="alert"></div></div>
-<main><nav><button data-tab="lens">① 镜头与准备</button><button data-tab="hand">② 随动夹爪</button><button data-tab="held">③ 持料三圆</button><button data-tab="workflow">④ 核验、单次试抓与取放</button></nav>
+<main><nav><button data-tab="lens">① 镜头与准备</button><button data-tab="local">② 夹爪中心映射</button><button data-tab="hand">旧手眼流程</button><button data-tab="held">③ 持料三圆</button><button data-tab="workflow">④ 核验、单次试抓与取放</button></nav>
 <section id="lens"><div class="card" id="servo-install"><h2>回转舵机 · 重装角度调试</h2>
 <p>无需执行“标定准备”。先读取输出角，再逐步转动机械臂找位置。这里只动回转舵机，不动底盘、升降、前推、夹爪或料盘。</p>
 <p class="warning note">上电仍会输出固件中的原启动角；重新安装后请先确认该位置不会干涉。显示的是PWM命令角，不是舵机实际角度。0～360°是软件范围，不代表整段都无碰撞。</p>
@@ -21,6 +21,20 @@
 <div class="card"><h2>人工点动</h2><p class="warning note">只在空旷标定区域、标定固件就绪时点动。界面不会自动执行一组动作。推杆和升降是主控累计量，PWM回转角为输出估计；独立验收用于检出机械误差。</p>
 <button id="query">读取姿态</button><pre id="pose">尚未读取</pre><div class="fields"><label>动作<select id="motion"><option value="push">前推增量 mm</option><option value="arm_yaw">回转增量 °</option><option value="lift">升降绝对值 mm（向下为正）</option><option value="forward">底盘前进增量 mm</option><option value="lateral">底盘右移增量 mm</option><option value="open">张爪</option><option value="close">闭爪</option><option value="prepare">标定准备</option></select></label><label>数值<input id="motionValue" type="number" value="5" step="0.1"></label></div>
 <label><input id="confirmMotion" type="checkbox"> 已检查机械范围，确认执行本次动作</label><button id="move">执行一次</button><p class="note">每次动作后确认框自动清空。出现“动作状态未知”时先核对实物，不连续点击重试。</p></div></div></section>
+<section id="local" hidden><div class="card"><h2>毫米点阵 · 夹爪中心映射</h2>
+<p>使用之前的大号毫米点阵纸，按100%打印并量标尺确认。贴平硬板、垫到物块顶面高度，固定纸与底盘。不需要棋盘格，也不需要整张纸进入画面。</p>
+<p>每个高度/抓取区域单独建组。冻结第一张图后，点击纸上黑点中心并输入标注的X/Y毫米坐标，至少6个训练点覆盖四周和中心；另选2个内部点作验收。纸上坐标直接填写，不必换算成底盘坐标。</p>
+<label>分组名称<input id="localGroup" value="近侧-高位-点阵"></label>
+<label><input id="localConfirm" type="checkbox">纸和底盘固定、机构停稳；标记中心时已通过实物确认夹持中心</label>
+<button data-local="freeze">冻结点阵图及姿态</button><button data-local="status">读取保存记录</button>
+<div style="position:relative"><img id="localImage" style="cursor:crosshair" alt="点击去畸变原图中的毫米点阵点"><span id="localMarker" hidden style="position:absolute;color:#ff3535;pointer-events:none;transform:translate(-50%,-50%);font-size:30px">＋</span></div>
+<div class="fields"><label>原图像素U<input id="localU" type="number" step="0.1"></label><label>原图像素V<input id="localV" type="number" step="0.1"></label><label>纸上X mm<input id="localX" type="number" step="0.1"></label><label>纸上Y mm<input id="localY" type="number" step="0.1"></label></div>
+<label>点/轴样本用途<select id="localUse"><option value="train">训练</option><option value="valid">独立验收（不参与拟合）</option></select></label>
+<button data-local="point">保存所选点与毫米坐标</button><button data-local="undo">撤销本组最后一个点</button><button data-local="center">将所选像素标为夹爪中心</button><button data-local="fit">拟合像素→毫米并验收</button>
+<p>夹持中心必须实物对中确认，不默认使用画面中心。选点期间不要重新冻结。选错点可撤销；换姿态/高度另建组。中心与验收点须位于训练点包围区域内。</p>
+<details><summary>前推/回转方向标定（毫米映射完成后）</summary><p>保持纸与升降不动，相对基准分别前推正负、回转正负，每次停稳冻结新图，点击基准夹持中心对应的同一个实体点，记录轴响应。至少4个训练姿态、2个独立验收姿态。点动在①进行，不自动执行动作。</p><button data-local="sample">记录当前轴响应</button><button data-local="joint_fit">拟合前推/回转修正</button></details>
+<a class="button" href="/advanced-export?kind=local" download="gripper_local_mapping.json">下载点阵映射记录</a>
+<pre id="localReport">记录独立保存，不覆盖三圆或镜头。映射验收不等于实物夹取验收；不会自动启用抓取。</pre></div></section>
 <section id="hand" hidden><div class="grid"><div class="card"><h2>固定棋盘与机械几何</h2><p class="note">镜头拟合后固定水平棋盘；整个手眼采样过程中纸板、底盘均不移动。基座Z向上，基座X为yaw_zero时前推方向，Y按右手系。以下数据均实测，前移25mm应包含在零位夹持半径内。</p><div class="fields" id="geometry"></div><button id="saveGeometry">保存几何（改动后须重新采样）</button>
 <h3>手眼采样</h3><p class="note">先在①人工点动调整机构，停稳后返回本页采样。至少8个训练姿态，前推、升降跨度各≥20mm，回转跨度≥15°；另取4个新姿态验收。冻结图上0号角点必须是实测原点，0→8对应棋盘X正向，0→45对应Y正向。若棋盘方向相反，勾选反序后重新冻结。</p>
 <label><input id="reverse" type="checkbox"> 角点反序180°</label><button data-action="hand_freeze">冻结棋盘及姿态</button><img id="chess" alt="冻结后显示角点编号"><label><input id="origin" type="checkbox"> 确认0号角点及X/Y方向与实测棋盘一致</label><label>样本用途<select id="handUse"><option value="train">训练：参与拟合</option><option value="valid">验收：不参与拟合</option></select></label><button data-action="hand_capture">保存该姿态</button><button data-action="hand_fit">拟合并独立验收</button><pre id="handReport"></pre></div>

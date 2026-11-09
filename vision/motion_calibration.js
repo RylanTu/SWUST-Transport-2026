@@ -142,6 +142,14 @@ async function poll() {
       '尚未记录标准持料姿态\n') + sampleReport(d.held, d.reports.held);
     for (const kind of ['dynamic', 'held']) $(kind + 'Download').hidden = !d.exports.includes(kind ===
       'dynamic' ? 'dynamic_pick_calibration.json' : 'held_station_calibration.json');
+    if (s.result && s.progress === '完成' && !document.getElementById('local').hidden) {
+      $('localReport').textContent=JSON.stringify(s.result,null,2);
+      if(s.result.local_frame_id && localFrameId !== s.result.local_frame_id) {
+        localFrameId=s.result.local_frame_id; $('localMarker').hidden=true;
+        $('localU').value='';$('localV').value='';
+        $('localImage').src='/advanced.jpg?t='+encodeURIComponent(localFrameId);
+      }
+    }
     if (s.result?.frame_id && freezeId !== s.result.frame_id) {
       freezeId = s.result.frame_id;
       $('origin').checked = false;
@@ -323,7 +331,7 @@ function updateWorkflow(s) {
 workflowClick('baseSet',()=>workflowAction('baseline',{push:number('basePush'),lift:number('baseLift'),confirmed:confirmed('baseConfirmed')}));
 // 页签深链接只改变显示，不执行任何标定或运动操作。
 const initialTab = location.hash.slice(1);
-if (['lens','hand','held','workflow'].includes(initialTab))
+if (['lens','local','hand','held','workflow'].includes(initialTab))
   document.querySelector(`[data-tab="${initialTab}"]`).click();
 
 // 三停位记录只读姿态；移动由现有点动入口显式执行。
@@ -332,3 +340,24 @@ for (const [id, action] of [['indexedRecord','indexed_record'],['indexedVerify',
     confirmed:confirmed('indexedConfirmed'),note:$('indexedNote').value}));
 }
 workflowClick('indexedCheck',()=>workflowAction('indexed_check'));
+
+// 点击坐标按原图尺寸换算，页面缩放不改变标定像素。
+let localFrameId=null;
+$('localImage').onclick=e=>{
+ const img=$('localImage'),rect=img.getBoundingClientRect();
+ if(!img.naturalWidth || busy)return;
+ const u=(e.clientX-rect.left)*img.naturalWidth/rect.width;
+ const v=(e.clientY-rect.top)*img.naturalHeight/rect.height;
+ $('localU').value=u.toFixed(2);$('localV').value=v.toFixed(2);
+ const marker=$('localMarker');marker.hidden=false;
+ marker.style.left=(100*u/img.naturalWidth)+'%';marker.style.top=(100*v/img.naturalHeight)+'%';
+};
+document.querySelectorAll('[data-local]').forEach(b=>b.onclick=()=>{
+ try{
+  const action=b.dataset.local;
+  const payload={group:$('localGroup').value,frame_id:localFrameId,confirmed:$('localConfirm').checked,validation:$('localUse').value==='valid'};
+  if(['point','center','sample'].includes(action))payload.uv=[number('localU'),number('localV')];
+  if(action==='point')payload.xy_mm=[number('localX'),number('localY')];
+  send('advanced_local_'+action,payload);
+ }catch(e){$('error').textContent=e.message;}
+});

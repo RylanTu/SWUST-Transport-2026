@@ -35,7 +35,7 @@ def load_held_station(yaw, path=None, allow_manual=False):
     return data
 
 
-def held_metric_packet(center, target, camera, fine):
+def held_metric_packet(center, target, camera, fine, metric_tenths=False):
     """把实测像素误差变成前后/横向毫米，再编码成原主控可解的虚拟像素。
     矩阵两行分别为前后、横向修正毫米；包含负号、交叉项和相机固定歪角。
     该换算不指挥车头旋转。精定位是3264x2464原图裁剪，先换回工作图像素。
@@ -46,9 +46,15 @@ def held_metric_packet(center, target, camera, fine):
     if fine:
         error *= [1/2.25, 1/2.25]
     motion = np.asarray(camera['body_mm_from_working_pixel'], float).dot(error)
+    if not np.isfinite(motion).all():
+        raise ValueError('HELD CORRECTION RANGE')
     scales = np.array([1.1805555*636/3264, 1.1805555*480/2464]) if fine else np.array([1.1805555]*2)
     origin = np.array([955., 519.]) if fine else np.array([316., 238.])
+    # 仅在主控显式协商 D 后使用 0.1 mm 协议；旧握手保持虚拟像素兼容。
+    if metric_tenths:
+        scales = np.array([.1, .1])
+        origin = np.array([5000., 5000.])
     encoded = np.rint(origin+motion/scales).astype(int)
     if not np.isfinite(motion).all() or np.any(encoded < 0) or np.any(encoded > 9999):
         raise ValueError('HELD CORRECTION RANGE')
-    return '%04d%04d2A+0000' % tuple(encoded)
+    return ('%04d%04d2B+0000' if metric_tenths else '%04d%04d2A+0000') % tuple(encoded)

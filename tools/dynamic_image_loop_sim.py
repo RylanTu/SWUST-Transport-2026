@@ -69,7 +69,7 @@ class Scene:
 
     def advance(self, dt, t):
         if self.pause == 'indexed':
-            # 从上方看顺时针为负角度。每移动120°停1秒，按事件切分dt，
+            # 从上方看顺时针为负角度。每移动120°停dwell_seconds秒，按事件切分dt，
             # 不用浮点角度相等判断停点。period表示纯转动一圈时间，不含停顿。
             remaining=dt
             while remaining>1e-10:
@@ -150,7 +150,7 @@ class MemoryPort:
         self.sent.append(struct.unpack('<HHBhhhHH',data[2:17]))
 
 
-def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start_push=40,start_lift=0,lane=False,scan=False,arc=False,processing_seconds=0,scheduler_aware=False,initial_angle_deg=180,dwell_seconds=1.,ring_model=False,ring_center_above_base=59.05025253169415,closure_event=None,post_close_follow_seconds=0,contact_mode=False,indexed=False):
+def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start_push=40,start_lift=0,lane=False,scan=False,arc=False,processing_seconds=0,scheduler_aware=False,initial_angle_deg=180,dwell_seconds=1.,ring_model=False,ring_center_above_base=59.05025253169415,closure_event=None,post_close_follow_seconds=0,contact_mode=False,indexed=False,indexed_start_moving=False):
     config=simulation_config()
     if indexed:
         config['base_radius_mm']=115.74828255
@@ -193,6 +193,9 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
         tc=np.array(config['tool_from_camera'],float);tc[:3,:3]=ry@tc[:3,:3]
         config['tool_from_camera']=tc.tolist()
     scene=Scene(config,period,direction,pause,dwell_seconds)
+    if indexed_start_moving:
+        if pause!='indexed': raise ValueError('INDEXED START MODE')
+        scene.index_phase='move';scene.index_remaining=period/3
     scene.theta=math.radians(initial_angle_deg)
     port,reader=MemoryPort(),MemoryCamera()
     service=online.DynamicPickService(None,port,config)

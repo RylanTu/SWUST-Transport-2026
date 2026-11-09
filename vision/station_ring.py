@@ -326,14 +326,19 @@ def _refine_ring_center(frame, circle, smooth_texture=False, normalize_lighting=
 
     outer = chosen & (fits[:, 3] >= fits[chosen, 3].max() * 0.85)
     center = np.average(fits[outer, :2], axis=0, weights=fits[outer, 2])
+    # 极坐标搜索的半径必须来自已验证的印刷边缘，而非受遮挡影响的霍夫种子。
+    # 种子过大时沿错误半径搜索会把圆心拉向物块阴影。
     result = (float(center[0]), float(center[1]), radius)
     if current_refinement() == "polar" and frame.shape[:2] == (1080, 1440) and not clipped:
         # 半径分带会继承种子误差；用多条印刷暗线的角向中位数重新定位。
         # 不改变五帧验收，也不把历史帧圆心当作当前观测。
         from station_ring_polar import polar_center
-        refined, supported = polar_center(frame, result)
+        observed = (result[0], result[1], float(fits[chosen, 3].max()))
+        refined, supported = polar_center(frame, observed)
         if supported:
-            return refined, True
+            return (refined[0], refined[1], radius), True
+        # 极坐标模式不能在印刷暗线证据不足时退回未经细化的偏心解。
+        return circle, False
     return result, True
 
 
@@ -839,6 +844,27 @@ def find_station_center(
                     refined.append(point)
                     refined_count += 1
                     break
+    if current_refinement() == 'polar' and not fine and not _station_triples(refined, target):
+        # 中间圆被物块/反光干扰时，两端实测圆只提供搜索种子。
+        # 必须重新拟合当前帧的中间印刷圆环；绝不把两端中点直接当作观测结果。
+        for first, second in combinations(tuple(refined), 2):
+            spacing = math.hypot(second[0] - first[0], second[1] - first[1])
+            if not (240 <= spacing <= 560) or abs(second[1] - first[1]) > 120:
+                continue
+            x, y = (first[0] + second[0]) / 2, (first[1] + second[1]) / 2
+            r = min(first[2], second[2])
+            seed = ((x - pad + .5) * sx - .5, (y + .5) * sy - .5,
+                    r * (sx + sy) / 2) if native_refine else (x, y, r)
+            fitted, accepted = refine_ring_center(frame if native_refine else view, seed)
+            if not accepted:
+                continue
+            point = (((fitted[0] + .5) / sx - .5 + pad,
+                      (fitted[1] + .5) / sy - .5, r)
+                     if native_refine else (fitted[0], fitted[1], r))
+            if _station_triples([first, point, second], target):
+                refined.append(point)
+                refined_count += 1
+                break
     circles = sorted(refined, key=lambda row: row[0])
     if diagnostics is not None:
         diagnostics["ground_rings"] = len(circles)

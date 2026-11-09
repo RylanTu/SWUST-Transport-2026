@@ -405,9 +405,9 @@ def make_server(host, port, panel):
                         self.send(200, panel.advanced_image, 'image/jpeg')
                     else:
                         kind = q.get('kind', [''])[0]
-                        if kind not in ('dynamic', 'held'):
+                        if kind not in ('dynamic', 'held', 'local'):
                             raise ValueError('未知配置类型')
-                        name = 'dynamic_pick_calibration.json' if kind == 'dynamic' else 'held_station_calibration.json'
+                        name = {'dynamic': 'dynamic_pick_calibration.json', 'held': 'held_station_calibration.json', 'local': 'gripper_local_mapping.json'}[kind]
                         self.send(200, panel.advanced.path.with_name(name).read_bytes())
                 elif u.path == "/":
                     s = (

@@ -47,7 +47,14 @@ class IndexedStopPick:
         self.phase = 'scan'
         self.next_stop = None
         self.next_deadline = None
-        self.next_wait = float(config.get('next_stop_wait_seconds',4.0))
+        # 实测顺时针120度移动4秒、停4秒；只是搜索等待预算，不是停稳证明。
+        self.move_seconds = float(config.get('move_seconds', 4.0))
+        self.dwell_seconds = float(config.get('dwell_seconds', 4.0))
+        if not np.isfinite([self.move_seconds,self.dwell_seconds]).all() or min(self.move_seconds,self.dwell_seconds)<=0:
+            raise ValueError('INDEXED DISK TIMING')
+        # 兼容旧标定文件的4秒等待值，避免目标刚到就退出下一站观察。
+        self.next_wait = max(float(config.get('next_stop_wait_seconds',8.0)),
+                             self.move_seconds+self.dwell_seconds)
         if not math.isfinite(self.next_wait) or self.next_wait<=0:
             raise ValueError('INDEXED NEXT WAIT')
         self.visited = set()

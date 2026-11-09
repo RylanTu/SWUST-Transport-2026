@@ -84,7 +84,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
         cameras=Mock();send=Mock()
         self.assertTrue(run_station_center(cameras,send,calibrated_camera={},calibrated_target=(320,240)))
         cameras.ring.assert_not_called()
-        packet.assert_called_once_with([300.2,240.1],(320,240),{},False)
+        packet.assert_called_once_with([300.2,240.1],(320,240),{},False,metric_tenths=False)
         self.assertEqual(send.call_count,1)
 
     @patch('station_remote.enabled',return_value=True)

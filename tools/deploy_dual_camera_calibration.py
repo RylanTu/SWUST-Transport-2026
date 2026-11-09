@@ -134,3 +134,7 @@ if __name__ == "__main__":
     except paramiko.AuthenticationException:
         print("SSH认证失败：请核对用户名、密码大小写及输入法。", file=sys.stderr)
         sys.exit(3)
+
+    except (TimeoutError, paramiko.ssh_exception.NoValidConnectionsError):
+        print("Jetson连接超时或SSH未就绪；可先打开本地标定页面，联网后重启入口。", file=sys.stderr)
+        sys.exit(4)
