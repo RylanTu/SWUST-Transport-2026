@@ -1370,6 +1370,39 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 
 
 
+/* 前台异步序列：收回完成后才转臂，不阻塞底盘运动。 */
+static float nav_arm_pending_yaw;
+static uint8_t nav_arm_yaw_pending;
+static uint8_t nav_arm_departure_overlap;
+static uint8_t nav_arm_home_push_pending;
+static int nav_arm_poll_retracted(void)
+{
+    if(!nav_arm_yaw_pending) {
+        if(!nav_arm_home_push_pending) return 1;
+        /* 回库转臂完成后，在底盘前台继续发起前推，不等待滑台到位。 */
+        if(!yuantai_motion_done()) return 0;
+        move_all1(START_PROJECTION_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
+                  ARM_LIFT_SPEED_RPM,200,ARM_HOME_YAW_DEG,13);
+        nav_arm_home_push_pending=0;
+        return 1;
+    }
+    if(!nav_arm_departure_overlap && !PID_arrival_straight_ready()) return 0;
+    if(!arm_axes_motion_done() || arm_push_command_position()>ARM_RETRACT_PUSH_MM+0.1f ||
+       arm_lift_command_position()>0.1f) return 0;
+    set_yuantai_rate(nav_arm_pending_yaw,ARM_PREPARATION_RATE_DEG_S);
+    nav_arm_yaw_pending=0;
+    nav_arm_departure_overlap=0;
+    return nav_arm_home_push_pending ? 0:1;
+}
+static void nav_arm_queue_retracted_yaw(float yaw, uint8_t departure_overlap)
+{
+    nav_arm_pending_yaw=yaw;nav_arm_yaw_pending=1;
+    /* 仅出库允许与底盘转向重叠；仍先确认前推收回。 */
+    nav_arm_departure_overlap=departure_overlap;
+    PID_set_prepare_poll(nav_arm_poll_retracted);
+    nav_arm_poll_retracted();
+}
+
 void start_projection_prepare(void)
 {
 #if START_PROJECTION_ACTIVE
@@ -1384,11 +1417,22 @@ void start_projection_prepare(void)
 void start_projection_restore(void)
 {
     if (!start_projection_pending) return;
+#if NAV_ARM_PREPARATION_ACTIVE
+    /* 此回调由底盘启动后调用：收回和行驶并行，收完再旋转。 */
+    move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
+              ARM_LIFT_SPEED_RPM,200,arm_yaw_estimated_deg(),13);
+    set_wukuaipingtai_Angle(NAV_TRAY_READY_ANGLE_DEG,500);
+    nav_arm_queue_retracted_yaw(ARM_TRAY_YAW_DEG,1);
+    start_projection_pending = 0;
+    return;
+#endif
     /* 保持收拢角先收滑台，再转回原位；升降始终为0，不重新定义轴零点。 */
     move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
              START_PROJECTION_YAW_DEG, 13);
     /* 滑台已收回，转盘与机械臂同时恢复原位。 */
-    set_wukuaipingtai_Angle(TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
+    /* 当前空载准备模式恢复后仍为0度，不能退回旧的60度。 */
+    set_wukuaipingtai_Angle(NAV_ARM_PREPARATION_ACTIVE ? TRAY_TRAVEL_ANGLE_DEG :
+                          TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
     move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
              ARM_LEGACY_BOOT_YAW_DEG, 13);
     while (!wukuaipingtai_motion_done()) delay_ms1(2);
@@ -2057,9 +2101,117 @@ void raw_request_first(uint8_t batch)
 
 static Station nav_arrival_target;
 static uint8_t nav_arm_prepared;
+static uint8_t nav_tray_center_stowed;
+/* 底盘最近一次到站/视觉修正结束时刻；与PWM回转最后动作时刻分别计龄。 */
+static uint32_t nav_station_motion_ms;
+
+static void nav_wait_station_stable(void)
+{
+    uint32_t now=pwm_millis();
+    uint32_t body_age=now-nav_station_motion_ms;
+    uint32_t yaw_age=now-arm_yaw_last_motion_ms();
+    uint32_t age=body_age<yaw_age ? body_age:yaw_age;
+    if(age<NAV_VISION_SETTLE_MS) delay_ms1((int)(NAV_VISION_SETTLE_MS-age));
+}
+
+static float nav_arm_ready_yaw(int target)
+{ return target==ST_START ? ARM_HOME_YAW_DEG:
+         (target==ST_RAW ? ARM_FORWARD_YAW_DEG:ARM_TRAY_YAW_DEG); }
+
+/* 回调只发起回转，不等待、不伸滑台；末段直线不足时由到站入口补做。 */
+static void nav_arm_begin_arrival(int target)
+{
+#if NAV_ARM_PREPARATION_ACTIVE
+    if(target!=ST_START && target!=ST_RAW && target!=ST_ROUGH && target!=ST_TEMP) return;
+    if(!nav_arm_prepared && target!=ST_START) {
+        Serial_SendByte(target==ST_RAW ? 'p':'w');
+        nav_arm_prepared=1;
+    }
+    /* 空载联调保持前推当前位置，回转不以滑台收到底为先决条件。
+     * 本函数只在前台末直线窗口或到站调用，不等待轴运动。 */
+    nav_arm_home_push_pending=(target==ST_START);
+    nav_arm_queue_retracted_yaw(nav_arm_ready_yaw(target),0);
+#else
+    (void)target;
+#endif
+}
+
+/* 准备姿态与抓放分开：本轮只空载转臂、滑台准备和相机预热。
+ * 行驶时保持前推当前位置；到站需要三圆定位时才建立识别姿态。 */
+static void nav_arm_wait_yaw(void)
+{
+#if NAV_ARM_PREPARATION_ACTIVE
+    unsigned waited=0;
+    while((nav_arm_yaw_pending || !yuantai_motion_done()) && waited<4000) {nav_arm_poll_retracted();delay_ms1(10);waited+=10;}
+    if(nav_arm_yaw_pending || !yuantai_motion_done()) safe_stop(&match_stats,"ARM YAW TIMEOUT");
+#endif
+}
+
+static void nav_arm_travel_prepare(void)
+{
+#if NAV_ARM_PREPARATION_ACTIVE
+    /* 离站异步收回，与底盘行驶重叠。 */
+    move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
+              ARM_LIFT_SPEED_RPM,200,arm_yaw_estimated_deg(),13);
+    /* 中途保持当前角；最终回库也在合适的末直线窗口再回73.1度，
+     * 避免回转加速度与底盘起步叠加。 */
+    /* 空载联调保持边界内姿态，不冒充已经完成了三个物料的槽位转运。 */
+    set_wukuaipingtai_Angle(NAV_TRAY_READY_ANGLE_DEG,500);
+    /* 预热与收回/行驶并行，坐标仍只接受到站后的正式请求。 */
+    if(!nav_arm_prepared && nav_arrival_target!=ST_START) {
+        Serial_SendByte(nav_arrival_target==ST_RAW ? 'p':'w');
+        nav_arm_prepared=1;
+    }
+#endif
+}
+
+static void nav_arm_station_prepare(int target)
+{
+#if NAV_ARM_PREPARATION_ACTIVE
+    float yaw,push;
+    if(target==ST_START) {
+        /* 行驶中已发起则不重发、不等待前推；短路线仅补尚未完成的步骤。 */
+        if(arm_push_command_position()>=START_PROJECTION_PUSH_MM-0.1f &&
+           !nav_arm_yaw_pending && !nav_arm_home_push_pending) return;
+        if(!nav_arm_yaw_pending && !nav_arm_home_push_pending) {
+            arm_wait_push();
+            arm_wait_lift();
+            nav_arm_begin_arrival(target);
+        }
+        nav_arm_wait_yaw();
+        nav_arm_poll_retracted();
+        return;
+    }
+    if(target!=ST_RAW && target!=ST_ROUGH && target!=ST_TEMP) return;
+    /* 已走完中心横移、到站转向和靠站后，才恢复料盘取料准备角。 */
+    if(nav_tray_center_stowed) {
+        set_wukuaipingtai_Angle(NAV_TRAY_READY_ANGLE_DEG,500);
+        nav_tray_center_stowed=0;
+    }
+    yaw=nav_arm_ready_yaw(target);
+    push=target==ST_RAW ? (float)RAW_DEBUG_READY_PUSH_MM:STATION_DETECT_PUSH_MM;
+    /* 预热不返回坐标；此时的图像不能参与到站定位。 */
+    nav_arm_begin_arrival(target);
+    nav_arm_wait_yaw();
+    if(target==ST_RAW) {
+        /* 原料准备需要前推；道路转弯和转臂均已完成。 */
+        move_all(push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+    } else {
+        /* 三圆相机只随回转：保持料盘持料准备姿态，不为识别改变前推。 */
+        push=arm_push_command_position();
+    }
+    Serial_Printf("~ARM:READY:%u:Y%.1f:P%.1f:L0\n",(unsigned)target,yaw,push);
+#else
+    (void)target;
+#endif
+}
 
 static void nav_prepare_arrival(void)
 {
+#if NAV_ARM_PREPARATION_ACTIVE
+    /* PID前台在到站前窗口调用；保持前推位置，提前预热并开始转臂。 */
+    nav_arm_begin_arrival(nav_arrival_target);
+#endif
 #if !BASIC_MOTION_ONLY && !NAV_POINT_CALIBRATION_MODE
     float yaw;
     if(nav_arm_prepared || tray_clearance_pending ||
@@ -2084,16 +2236,12 @@ static void nav_prepare_arrival(void)
 #endif
 }
 
-/* 最后物块松开且机械臂已收至滑台10mm、升降0后调用；先退出夹具附近，底盘离站时机械臂可继续回原位。 */
+/* 工位动作已松爪并脱离物块；中途不额外回73.1度、不等待回转。
+ * 车载末块由nav_go_path登记收回回调；其余工位沿用离站道路动作。 */
 void nav_depart_after_last_piece(void)
 {
-    uint16_t waited = 0;
     if (tray_clearance_pending) return; /* 底盘离站动作由nav_go_path开始。 */
-    set_yuantai_Angle(YAW_HOME_ANGLE_DEG, 900.0f);
     nav_leave_station();
-    while (!yuantai_motion_done() && waited < 1500)
-    { delay_ms1(20); waited += 20; }
-    if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
     nav_departed_early = 1;
 }
 
@@ -2169,9 +2317,8 @@ static float nav_leg_heading(const NavLeg *leg,uint8_t finish)
 static void nav_step_checkpoint(const char *stage,unsigned node)
 {
 #if BASIC_MOTION_ONLY
-    /* 上层运动已完成停稳验收。保留位置保持指令，只等待原有驻留时间；
-     * 此处再发零速度会覆盖刚验收的最终位置目标。 */
-    delay_ms1(NAV_ROUTE_AUTO_SETTLE_MS);
+    /* 连续运行只记录检查点，不额外驻留；上层可能超时继续，不能假定验收成功。
+     * 此处不再发送电机命令；单步模式仍保留下方人工确认。 */
     imu_scan(fAcc,fGyro,fAngle);
     PID_test_log("~SETTLE:%s:N%u:MS%u:Y%.3f:T%.3f\n",stage,node+1,
                  (unsigned)NAV_ROUTE_AUTO_SETTLE_MS,(double)fAngle[2],(double)nav_heading_target);
@@ -2220,7 +2367,7 @@ static int nav_station_visual_align(void)
     /* 路段游标已在到站时推进：最后一次暂存后只剩回库。
      * 模式随握手固定，后续移动复核不重新计次。E同心边缘，P额外极坐标。 */
     Serial_Printf("#H,%08lX,%.2f,M,%c\n",(unsigned long)token,ARM_TRAY_YAW_DEG,
-                  current_station==ST_TEMP && nav_mission.cursor==NAV_LEG_COUNT-1 ? 'P':'E');
+                  'P' /* 所有工位统一极坐标细化；电脑与本地回退继承同一模式。 */);
     while(waited<2000) {
         if(Serial_GetRxMessage(SERIAL_MSG_STATUS) &&
            !memcmp((const void *)Serial_RxPacket,reply,9)) break;
@@ -2231,8 +2378,8 @@ static int nav_station_visual_align(void)
     hmi_show_vision_state("STATION MANUAL CAL");
     for(iteration=0;iteration<10;++iteration) {
         float forward,lateral,distance;
-        /* 到站首帧及修正移动后等待；静止复核直接请求新鲜帧。 */
-        if(iteration==0 || stable==0) delay_ms1(120);
+        /* 握手/转臂期间已经经过的稳定时间不重复等待；静止复核不重置时刻。 */
+        nav_wait_station_stable();
         if(!wait_serial_message('7',SERIAL_MSG_POSITION,VISION_TIMEOUT_MS)) {Serial_Printf("~STVIS:POSITION:NO_REPLY\n");return 0;}
         /* 只接受完整三圆中心；不执行旧相机的两圆搜索。 */
         if(Serial_RxPacket[8]!='2' || Serial_RxPacket[9]!='A') return 0;
@@ -2250,7 +2397,9 @@ static int nav_station_visual_align(void)
         total+=distance;
         if(total>NAV_MOTION_STATION_TOTAL_MM) return 0;
         /* 与平移标定使用同一底盘入口；IMU目标不变。离站不反向撤销修正。 */
-        PID_car_move_distance(forward,lateral,nav_heading_target,NAV_FINE_ALIGN_SPEED);
+        PID_car_move_distance_profile(forward,lateral,nav_heading_target,
+            NAV_VISION_ALIGN_SPEED,0,NAV_VISION_ALIGN_RAMP_MS,NAV_VISION_ALIGN_BRAKE_MS);
+        nav_station_motion_ms=pwm_millis();
         if(PID_motion_error()!=MOTION_OK) return 0;
         nav_camera_x+=forward;nav_camera_y+=lateral;
     }
@@ -2390,6 +2539,11 @@ static void nav_go_path(const RouteConfig *config, Station target,
     if(current_station==ST_QR && target==ST_RAW)
         qr_vertex=NAV_QR_AT_START_VERTEX;
     /* 此开关只包住本次阻塞道路运动；到站旋转及其他路线恢复通用航向参数。 */
+    /* 中心横移与料盘收至0度并行；不等待料盘插值，不打断底盘动作。 */
+    if(center_through) {
+        set_wukuaipingtai_Angle(0.0f,500);
+        nav_tray_center_stowed=1;
+    }
     PID_set_center_cross_heading(center_through);
     i = 1;
 #if NAV_CURVE_ENABLED && !NAV_POINT_CALIBRATION_MODE
@@ -2615,7 +2769,7 @@ static void nav_go_path(const RouteConfig *config, Station target,
             else
 #endif
                 nav_compensate_raw_arrival(target,&dx,&dy);
-            PID_set_arrival_work(nav_prepare_arrival,900);
+            PID_set_arrival_work(nav_prepare_arrival,NAV_ARM_PREPARATION_ACTIVE ? NAV_ARM_ARRIVAL_LEAD_MS:900);
         }
 #if NAV_CURVE_ENABLED && !NAV_POINT_CALIBRATION_MODE
         if (curved)
@@ -2695,6 +2849,10 @@ static void nav_go_path(const RouteConfig *config, Station target,
     nav_apply_node_trim(target_node);
     if (target != ST_START) PID_car_move_distance(-nav_dock_mm[target], 0, nav_heading_target, NAV_DOCK_SPEED);
     nav_require_motion();
+    nav_station_motion_ms=pwm_millis();
+    /* 回库道路节点只是连接点，不在这里补做准备位阻塞后续斜线。
+     * 行驶中回调仍提前转臂、前推；不足部分在最终停车点处理。 */
+    if(target!=ST_START) nav_arm_station_prepare(target);
 #if BASIC_MOTION_ONLY && NAV_MOTION_STATION_VISION
     if((target==ST_ROUGH || target==ST_TEMP) && !nav_station_visual_align())
         safe_stop(&match_stats,"STATION VIS ERR");
@@ -2886,6 +3044,7 @@ void navigate_temp_to_start(const RouteConfig *config)
         nav_require_motion();
         nav_step_checkpoint("START CENTER",nav_current_node);
     }
+    nav_arm_station_prepare(ST_START);
     nav_road_reversed=0; /* 进入启停区后才清除任务状态。 */
 }
 
@@ -3028,6 +3187,7 @@ static uint8_t nav_camera_adjust(float x, float y, int speed)
 }
 static void nav_leave_station(void)
 {
+    nav_arm_travel_prepare();
     /* 视觉微调在本工位结束；下一道路段按配置距离走，不反向撤销微调量。 */
     nav_camera_x = nav_camera_y = 0;
     /* 外圈随动模式保留工位航向；下一段在起步前选择正向或倒车并核对首切线。
@@ -3278,7 +3438,10 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
              placement_tray.yaw_command_deg,13);
     move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
-    set_zhuashou_kai();
+    set_zhuashou_kai(); /* 阻塞到松爪PWM插值完成。 */
+    /* 开走前只完成竖直脱离，不横向拖动物块；后续收滑台留给行驶期间。 */
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+             placement_tray.yaw_command_deg,13);
     tray_clearance_pending = 1;
 }
 
@@ -3291,7 +3454,7 @@ void finish_empty_tray_clearance(void)
     move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
              placement_tray.yaw_command_deg,13);
     set_wukuaipingtai_weizhi(1);
-    set_yuantai_Angle(YAW_HOME_ANGLE_DEG,900.0f);
+    /* 保持取料角，下一站准备直接从这里开始，不绕回73.1度。 */
     tray_clearance_pending = 0;
 }
 
@@ -3703,7 +3866,7 @@ uint8_t place_first_batch(const TaskPlan *plan, MatchStats *stats)
 		uint8_t next_platform=i==2 ? 1 :
 			tray_platform_for_slot(plan->temp_slot,plan->temp_slot[i+1]);
 		place_from_platform(platform, slot, PLACE_STAGE_TEMP_FLAT,
-		                    i == 2 ? YAW_HOME_ANGLE_DEG : placement_tray.yaw_command_deg,
+		                    placement_tray.yaw_command_deg,
 		                    next_platform);
 		stats->temp_flat_ok ++;
 		hmi_show_stats(stats, 0);
@@ -3770,6 +3933,8 @@ void grip_close_start(unsigned close_ms)
 }
 int grip_close_done(void) { return zhuashou_motion_done(); }
 void grip_close_cancel(void) { zhuashou_hold_current(); }
+/* V5恢复不阻塞收包；重复恢复包由状态机去重。 */
+void grip_open_start(void) { zhuashou_start_angle(GRIP_OPEN_COMMAND_ANGLE_DEG, GRIP_OPEN_TIME_MS); }
 
 void grip_close_and_wait(void)
 {
@@ -4206,11 +4371,13 @@ void placement_calibration_run(void)
             push_baseline=prepared=1;status="DONE";
         }
         else if(op=='t' && value==0) status="TRIAL V1";
+        /* 只读能力查询：避免新标定界面误用旧的连续追踪试抓固件。 */
+        else if(op=='j' && value==0) status=RAW_INDEXED_STOP_PICK?"INDEXED V5":"LEGACY V4";
         else if(op=='d' && value>=1 && value<=6)
         {
             float p,z,a;
             if(!prepared || !push_baseline || !yuantai_motion_done() ||
-               arm_push_command_position()<25 || arm_push_command_position()>190 ||
+               arm_push_command_position()<(RAW_INDEXED_STOP_PICK?1:25) || arm_push_command_position()>190 ||
                arm_yaw_estimated_deg()<ARM_FORWARD_YAW_DEG-50.0f ||
                arm_yaw_estimated_deg()>ARM_FORWARD_YAW_DEG+50.0f)
                 status="NOT READY";

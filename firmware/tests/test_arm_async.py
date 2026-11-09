@@ -16,7 +16,7 @@ HARNESS = r'''
 #include "robot_config.h"
 #include "axis_motion_timing.h"
 typedef struct { float from,target; uint32_t end; } Model;
-static uint32_t now,yaw_end;
+static uint32_t now,yaw_end,yaw_last_motion_ms;
 static float yaw_target,yaw_position;
 static Model push_axis,lift_axis;
 static unsigned push_commands,lift_commands,yaw_overlap;

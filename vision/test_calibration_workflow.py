@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import numpy as np
-from test_motion_calibration import fixture, hand_samples, evidence, held_samples
+from test_motion_calibration import fixture, hand_samples, evidence, held_samples, indexed_samples
 from calibration_workflow import execute, state, context, mechanical_ready
 from calibration_trial import move_pose, baseline
 from dual_camera_agent import Agent
@@ -28,6 +28,7 @@ class WorkflowTests(unittest.TestCase):
     def dynamic(self):
         self.mechanical();hand_samples(self.m,self.k)
         e=evidence();e['capture_trials']=[];self.m.record_evidence(e)
+        indexed_samples(self.m)
     def test_mechanical_independent_measurement_and_geometry_invalidation(self):
         with self.assertRaises(ValueError): execute(self.panel,'mechanical_sample',dict(measured=[100,200,0],confirmed=True))
         self.mechanical();self.assertTrue(mechanical_ready(self.m))

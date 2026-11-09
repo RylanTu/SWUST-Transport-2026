@@ -30,14 +30,14 @@ def command(client,password,text,admin=False):
     return result
 
 
-def deploy(log):
+def deploy(log, force_update=False):
     for script,args in [('prepare_motion_station_trial.py',[]),('configure_qr_connection.py',['--local-only']),('start_station_batch_worker.py',[])]:
         log('正在准备 '+script)
         proc=subprocess.run([sys.executable,str(ROOT/'tools'/script)]+args,cwd=ROOT,capture_output=True,text=True,encoding='utf8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if proc.returncode: raise RuntimeError(proc.stdout+proc.stderr)
     client,password=connect()
     try:
-        if command(client,password,'systemctl is-active '+SERVICE+' || true').strip()=='active':
+        if not force_update and command(client,password,'systemctl is-active '+SERVICE+' || true').strip()=='active':
             log('联调服务已运行：仅连接状态界面，不重启正在执行的任务。')
             return
         log('已连接Jetson，正在上传扫码与三圆试用程序')

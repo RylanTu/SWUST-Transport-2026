@@ -15,10 +15,33 @@ from vision_display_state import select_task, visual_stage, station_numbers
 BG='#0c1017';PANEL='#151c26';TEXT='#edf2f7';MUTED='#93a3b8';ACCENT='#69b7ff';LINE='#273345'
 
 
+def enable_native_dpi():
+    """创建Tk窗口前启用原生像素渲染，避免Windows把整个窗口当位图放大。"""
+    if sys.platform != 'win32':
+        return
+    import ctypes
+    try:
+        api = ctypes.windll.user32.SetProcessDpiAwarenessContext
+        api.argtypes = [ctypes.c_void_p]
+        api.restype = ctypes.c_bool
+        if api(ctypes.c_void_p(-4)):  # Per Monitor V2
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        ctypes.windll.user32.SetProcessDPIAware()
+
+
 def run_dashboard(preview=False, snapshot=None):
     import motion_vision_ui as backend
+    enable_native_dpi()
     root=tk.Tk();root.title('SWUST · Vision Control');root.geometry('1440x900');root.minsize(1080,760)
     root.configure(bg=BG)
+    # 字号使用Tk的点数缩放；固定像素宽度按显示器DPI同步调整。
+    dpi_scale=max(1.0,root.winfo_fpixels('1i')/96.0)
+    root.minsize(round(1080*dpi_scale),round(760*dpi_scale))
     # Windows原生滚动条不接受深色配色，使用可着色的clam控件。
     style=ttk.Style(root);style.theme_use('clam')
     style.layout('Dark.Vertical.TScrollbar', [
@@ -36,7 +59,7 @@ def run_dashboard(preview=False, snapshot=None):
         return tk.Label(parent,text=text,font=('Microsoft YaHei UI',size),bg=parent['bg'],fg=color,**kwargs)
     def button(parent,text,command):
         return tk.Button(parent,text=text,command=command,bg='#23314a',fg=TEXT,activebackground='#354b6b',activeforeground=TEXT,
-                         relief='flat',bd=0,padx=15,pady=9,font=('Microsoft YaHei UI',10),cursor='hand2')
+                         relief='flat',bd=0,padx=15,pady=9,font=('Microsoft YaHei UI',11),cursor='hand2')
     def fullscreen(event=None):root.attributes('-fullscreen',not root.attributes('-fullscreen'))
     root.bind('<F11>',fullscreen);root.bind('<Escape>',lambda e:root.attributes('-fullscreen',False))
     status=tk.StringVar(value='界面预览' if preview else '等待启动')
@@ -44,10 +67,10 @@ def run_dashboard(preview=False, snapshot=None):
     strip.pack(fill='x',padx=28,pady=(20,16))
     stage_title=label(strip,'等待启动视觉',30,'#ffffff',anchor='w')
     stage_title.pack(side='left',padx=22,pady=18)
-    stage_detail=label(strip,'点击右上角「启动视觉」',12,'#b8d9f6',anchor='e')
+    stage_detail=label(strip,'点击右下方「启动视觉」',12,'#b8d9f6',anchor='e')
     stage_detail.pack(side='right',padx=22)
     content=tk.Frame(root,bg=BG);content.pack(fill='both',expand=True,padx=28)
-    side_outer=tk.Frame(content,bg=BG,width=410);side_outer.pack(side='right',fill='y',padx=(18,0));side_outer.pack_propagate(False)
+    side_outer=tk.Frame(content,bg=BG,width=round(410*dpi_scale));side_outer.pack(side='right',fill='y',padx=(18,0));side_outer.pack_propagate(False)
     side_canvas=tk.Canvas(side_outer,bg=BG,highlightthickness=0)
     scroll=ttk.Scrollbar(side_outer,orient='vertical',command=side_canvas.yview,style='Dark.Vertical.TScrollbar')
     scroll.pack(side='right',fill='y');side_canvas.pack(side='left',fill='both',expand=True)
@@ -86,16 +109,16 @@ def run_dashboard(preview=False, snapshot=None):
         frame=tk.Frame(sidebar,bg=PANEL,highlightbackground=LINE,highlightthickness=1);frame.pack(fill='x',pady=(0,14))
         label(frame,title,11,MUTED,anchor='w').pack(fill='x',padx=18,pady=(10,6))
         return frame
-    qr_card=card('任务二维码');qr=label(qr_card,'等待扫码',26,ACCENT,wraplength=365,justify='left',anchor='w');qr.pack(fill='x',padx=18,pady=(0,16))
+    qr_card=card('任务二维码');qr=label(qr_card,'等待扫码',26,ACCENT,wraplength=round(365*dpi_scale),justify='left',anchor='w');qr.pack(fill='x',padx=18,pady=(0,16))
     result_card=card('识别结果');accept=label(result_card,'等待结果',18);accept.pack(anchor='w',padx=18)
-    correction=label(result_card,'前后 — mm\n左右 — mm',24,wraplength=365,justify='left');correction.pack(anchor='w',padx=18,pady=8)
+    correction=label(result_card,'前后 — mm\n左右 — mm',24,wraplength=round(365*dpi_scale),justify='left');correction.pack(anchor='w',padx=18,pady=8)
     metrics=label(result_card,'圆心 U/V  — / — px\n目标 U/V  — / — px',12,MUTED,justify='left');metrics.pack(anchor='w',padx=18,pady=(0,16))
     timing_card=card('响应时间');timing=label(timing_card,'上传 — ms\n识别 — ms',15,ACCENT,justify='left');timing.pack(anchor='w',padx=18,pady=(0,15))
     log_frame=tk.Frame(root,bg=PANEL,highlightbackground=LINE,highlightthickness=1)
     log_frame.pack(fill='x',padx=28,pady=(16,20))
     label(log_frame,'运行日志',11,MUTED,anchor='w').pack(fill='x',padx=16,pady=(10,4))
     log_body=tk.Frame(log_frame,bg=PANEL);log_body.pack(fill='x',padx=16,pady=(0,12))
-    text=tk.Text(log_body,height=5,bg=PANEL,fg=MUTED,relief='flat',font=('Consolas',10),wrap='word',state='disabled')
+    text=tk.Text(log_body,height=5,bg=PANEL,fg=MUTED,relief='flat',font=('Consolas',11),wrap='word',state='disabled')
     log_scroll=ttk.Scrollbar(log_body,command=text.yview,style='Dark.Vertical.TScrollbar')
     log_scroll.pack(side='right',fill='y');text.pack(side='left',fill='both',expand=True)
     text.configure(yscrollcommand=log_scroll.set)
@@ -184,7 +207,7 @@ def run_dashboard(preview=False, snapshot=None):
                 if version!=generation or task_view!='station' or (not preview and last_status and visual_stage(last_status)[0]!='station'):continue
                 picture=picture_value;draw()
                 stamp=time.strftime('%H:%M:%S',time.localtime(data.get('received_at',0)))
-                image_note.config(text=f'{stamp}  ·  最新识别快照  ·  第 {frame+1} / 5 帧')
+                image_note.config(text=f'{stamp}  ·  原始采集 {picture.width}×{picture.height}＋识别标记  ·  第 {frame+1} / 5 帧')
                 accept.config(text='五帧识别通过' if data.get('ok') else '识别未通过',fg=ACCENT if data.get('ok') else '#ffbc72')
                 mm=data.get('correction_mm')
                 correction.config(text=('前后   %+.2f mm\n左右   %+.2f mm'%tuple(mm)) if mm else '修正量不可用')

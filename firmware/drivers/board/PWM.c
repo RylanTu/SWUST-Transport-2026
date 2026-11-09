@@ -20,6 +20,7 @@ typedef struct {
 } Servo_t;
 
 static volatile uint32_t pwm_elapsed_ms = 0;
+static volatile uint32_t yaw_last_motion_ms = 0;
 
 static volatile uint8_t dynamic_yaw_active;
 static volatile float dynamic_yaw_target;
@@ -131,7 +132,7 @@ void servo_update(Servo_t *servo) {
 	double tau,s;
     if (servo->moving_flag == 1) {
 		servo->t +=20;
-		tau = servo->t / servo->time;
+		tau = servo->time > 0 ? (double)servo->t / (double)servo->time : 1.0;
 			if (tau <= 0.0) {
 				servo->current_angle = servo->start_angle;
 			} else if (tau >= 1.0) {
@@ -172,6 +173,25 @@ void set_yuantai_Angle(float target, float time){
 //10度为抓物块的位置
 //60度张开夹爪
 /* 仅重装标定点动：用1秒平滑插值，正式比赛速度不变。 */
+/* 准备姿态独立选速；原有动作继续使用400度/秒，避免改变抓放时序。
+ * 发布整个插值状态时屏蔽中断，TIM2不能读到一半更新的目标和时间。 */
+void set_yuantai_rate(float target, float rate)
+{
+    uint32_t mask=__get_PRIMASK();
+    if(!isfinite(target) || !isfinite(rate) || rate<=0.0f) return;
+    if(rate>ARM_SERVO_RATE_DEG_S) rate=ARM_SERVO_RATE_DEG_S;
+    if(target<0.0f) target=0.0f;
+    if(target>360.0f) target=360.0f;
+    __disable_irq();
+    if(fabsf(target-yuantai.target_angle)<0.01f &&
+       (yuantai.moving_flag || fabsf(target-yuantai.current_angle)<0.01f)) {
+        __set_PRIMASK(mask);return;
+    }
+    set_yuantai_Angle(target,0);
+    yuantai.time=(int)ceilf(servo_profile_duration(fabsf(target-yuantai.start_angle),rate,100.0f));
+    __set_PRIMASK(mask);
+}
+
 void set_yuantai_calibration_angle(float target)
 {
     if (!(target>=0.0f && target<=360.0f)) return;
@@ -324,6 +344,7 @@ void TIM2_IRQHandler(void) {
         TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
         __set_PRIMASK(mask);
         unsigned tray_slot;
+        if(yuantai.moving_flag || dynamic_yaw_active) yaw_last_motion_ms=pwm_elapsed_ms;
         if(dynamic_yaw_active) {
             float delta=dynamic_yaw_target-yuantai.current_angle;
             float step=ARM_SERVO_RATE_DEG_S*0.020f;
@@ -376,6 +397,13 @@ static double yuantai_move_time(float command_angle)
 }
 
 static AxisMotionTiming push_motion={0}, lift_motion={0};
+
+int arm_axes_motion_done(void)
+{
+    uint32_t now=pwm_millis();
+    return !axis_motion_remaining(&push_motion,now) && !axis_motion_remaining(&lift_motion,now);
+}
+uint32_t arm_yaw_last_motion_ms(void) { return yaw_last_motion_ms; }
 
 void arm_wait_push(void)
 {

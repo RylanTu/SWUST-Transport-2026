@@ -118,6 +118,11 @@ def run_trial(agent, config, color, confirmed):
         pose = agent.pose()
         if not pose.get('ready') or agent.uncertain or agent.exchange('t',0,4) != 'TRIAL V1':
             raise ValueError('需要新版标定固件及有效准备位')
+        if config.get('pick_strategy') == 'indexed_stop_v5':
+            from indexed_stop_pick import IndexedStopPick
+            IndexedStopPick(config.get('indexed_search'), service.geometry, service.limits)
+            if agent.exchange('j',0,4) != 'INDEXED V5':
+                raise ValueError('请编译烧录支持三停位V5的标定源码，旧固件不能试抓')
         current = [pose[k] for k in ('push_mm','lift_mm','yaw_deg')]
         if not service.geometry.corridor(current, current):
             raise ValueError('当前姿态不在已验证工作域')

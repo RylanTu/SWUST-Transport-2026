@@ -54,7 +54,7 @@ static void place_from_platform(uint8_t platform,uint8_t slot,uint8_t stage,floa
  unsigned i=step;assert(i<3 && stage==mode && platform==i+1 && slot==expected_slot(i));
  assert(next_platform==(i<2?i+2:1));
  if(mode==0 && i==2) assert(next==placement_rough_pickup[expected_slot(0)-1].yaw_command_deg);
- else assert(next==(i==2?YAW_HOME_ANGLE_DEG:placement_tray.yaw_command_deg));
+ else assert(next==((mode==2 && i==2)?YAW_HOME_ANGLE_DEG:placement_tray.yaw_command_deg));
  ++step;
 }
 static void retrieve_to_platform(uint8_t platform,uint8_t slot,uint8_t last,float next) {

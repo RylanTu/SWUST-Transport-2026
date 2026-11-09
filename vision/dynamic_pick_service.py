@@ -140,7 +140,7 @@ class LatestFrame:
             raise RuntimeError('DYNAMIC CAMERA READ BLOCKED')
 
 
-def detect(frame, geometry, pose, material, predicted=None):
+def detect(frame, geometry, pose, material, predicted=None, prepared=None):
     """按实际投影尺寸归一化至36px再调用现有圆检测；恢复全幅坐标后再投影。
     大尺寸近景不会被旧算法的65px半径上限丢掉。完整圆验证失败则保持，不猜中心。
     """
@@ -162,7 +162,7 @@ def detect(frame, geometry, pose, material, predicted=None):
         size=np.ceil((hi-lo)*scale).astype(int)
         if np.any(size<=0) or np.any(size>2048):return []
         transform=cv2.getPerspectiveTransform(corners,((world-lo)*scale).astype(np.float32))
-        flat=cv2.warpPerspective(geometry.undistort(frame),transform,tuple(size),borderValue=(180,180,180))
+        flat=cv2.warpPerspective((geometry.undistort(frame) if prepared is None else prepared),transform,tuple(size),borderValue=(180,180,180))
         detector=contour_first_top if geometry.c.get('contour_first',False) else material_top_circles
         previous=None if predicted is None else (np.asarray(predicted)-lo)*scale
         rows=target_circles(flat,material['color'],detector,color_mask,36,previous=previous)
@@ -180,7 +180,7 @@ def detect(frame, geometry, pose, material, predicted=None):
     scale = 36/max(1., sum(projected)/2)
     if not .15 <= scale <= 3:
         return []
-    image = geometry.undistort(frame)
+    image = geometry.undistort(frame) if prepared is None else prepared
     image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     detector=contour_first_top if geometry.c.get('contour_first',False) else material_top_circles
     rows = target_circles(image, material['color'], detector, color_mask, 36,
@@ -193,6 +193,15 @@ def detect(frame, geometry, pose, material, predicted=None):
         point = pixel_to_base((row['u']/scale, row['v']/scale), geometry.k, matrix, material['top_z_mm'])
         points.append(point[:2])
     return points
+
+
+def detect_all(frame, geometry, pose, materials):
+    """总览三色共享原图和去畸变；保持原始分辨率、各物料高度反解。"""
+    if [frame.shape[1],frame.shape[0]] != geometry.c['image_size']:
+        raise ValueError('DYNAMIC IMAGE SIZE')
+    prepared=geometry.undistort(frame)
+    return {str(color):detect(frame,geometry,pose,dict(material,color=str(color)),prepared=prepared)
+            for color,material in materials.items()}
 
 
 class DynamicPickService:
@@ -294,7 +303,7 @@ class DynamicPickService:
                 print('DYNAMIC completed:', command, flush=True)
                 self.close()
             return
-        if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4'):
+        if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4', '5'):
             return
         self.last_decision = None  # 搜索/返回不沿用上一次跟随判断，避免日志伪装成新验收。
         session, seq, color = map(int, fields[1:4])
@@ -307,8 +316,10 @@ class DynamicPickService:
             if self.session != session:
                 self.close()
                 self.load()
-                self.close_confirmation = fields[-1] == '4'
-                if self.continuous and fields[-1] not in ('3', '4'):
+                self.close_confirmation = fields[-1] in ('4', '5')
+                from indexed_stop_pick import IndexedStopPick
+                self.indexed = IndexedStopPick(self.settings.get('indexed_search'),self.geometry,self.limits) if fields[-1]=='5' else None
+                if self.continuous and fields[-1] not in ('3', '4', '5'):
                     raise ValueError('DYNAMIC NEED NONBLOCKING MCU V3')
                 self.session = session
                 self.color = color
@@ -316,6 +327,7 @@ class DynamicPickService:
                 self.last_mcu_ms = None
                 self.last_frame = None
                 self.last_pose = None
+                self.indexed_pose = None
                 self.stable_since = None
                 self.closing = False
                 self.close_accepted = False
@@ -350,7 +362,8 @@ class DynamicPickService:
             for name, value, age in zip(('push_mm', 'lift_mm'), pose[:2], ages):
                 self.history.append_axis(name, feedback_time-age-self.settings['encoder_latency_seconds'], value)
             self.history.append_axis('yaw_deg', feedback_time, pose[2])
-            if self.closing:
+            self.indexed_pose = pose.copy()
+            if self.closing and self.indexed is None:
                 self.check_close_receipt(now)
                 if self.continuous or self.close_confirmation:
                     self.closing_follow(session,seq,pose,now)
@@ -378,12 +391,25 @@ class DynamicPickService:
                 self.tracker.reset()
                 self.last_pose = None
                 self.stable_since = None
-            if self.tracker.count >= 3 and stamp >= self.tracker.stamp:
+            if self.indexed is None and self.tracker.count >= 3 and stamp >= self.tracker.stamp:
                 previous = self.tracker.predict(stamp)
-            candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous)
+            self.overview_points = None
+            if self.indexed is not None and self.indexed.overview_pending:
+                # 移向总览位时不反复传三色图；曝光时和当前姿态均到位才做总览。
+                goal=self.indexed.overview_pose
+                arrived=all(np.max(np.abs(np.asarray(q)-goal)/[2.,1.,.8])<=1
+                            for q in (capture_pose,pose))
+                if arrived:
+                    self.overview_points = self.backend.detect_all(frame,self.geometry,capture_pose)
+                candidates = (self.overview_points or {}).get(str(self.color),[])
+            else:
+                candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous)
             now = time.monotonic()
             if now-stamp > self.limits.max_frame_age:
                 self.hold(session,seq)
+                return
+            if self.indexed is not None:
+                self.indexed_command(session,seq,pose,stamp,candidates,now)
                 return
             # 返回动作也通过同一三轴目标协议；无目标时不能卡在左侧等下一圈。
             # 多候选不猜颜色身份，按丢失处理。恢复过程中不接受新目标打断抬升。
@@ -414,6 +440,29 @@ class DynamicPickService:
             print('DYNAMIC abort:', str(exc), flush=True)
             self.port.write(packet(session, seq, 3))
             self.close()
+
+    def indexed_command(self, session, seq, pose, stamp, candidates, now):
+        """V5独立停留抓取，不进入连续运动截获/预测下降分支。"""
+        if self.closing:
+            self.check_close_receipt(now)
+        complete = (self.closing and self.close_accepted and
+                    stamp >= self.close_accepted_at+self.limits.close_seconds)
+        decision = self.indexed.step(pose,stamp,candidates,now,self.material,self.closing,complete,getattr(self,"overview_points",None))
+        if decision is None: return
+        action,goal = decision
+        command=packet(session,seq,action,goal,(now-stamp)*1000,self.limits.close_seconds*1000)
+        self.port.write(command)
+        self.last_goal=goal.copy()
+        self.last_decision=dict(phase=self.indexed.phase,search_index=int(self.indexed.index),
+                                visited=sorted(self.indexed.visited),close_requested=action==2,
+                                overview_reason=self.indexed.overview_reason,
+                                overview_colors=self.indexed.overview_colors)
+        if action==5:
+            self.closing=False; self.close_accepted=False
+        elif action==2:
+            self.closing=True;self.close_accepted=self.close_retried=False
+            self.close_packet=command;self.close_sequence=seq;self.close_sent_at=now
+            self.close_grasp_z=self.material['grasp_z_mm']
 
     def check_close_receipt(self, now):
         """只重发原编号、原目标，且不刷新原图像年龄；超出时效就中止。
@@ -484,6 +533,11 @@ class DynamicPickService:
         self.last_goal=goal.copy()
 
     def hold(self, session, sequence):
+        if getattr(self,'indexed',None) is not None and getattr(self,'indexed_pose',None) is not None:
+            action,goal=self.indexed.retreat(self.indexed_pose)
+            self.port.write(packet(session,sequence,action,goal))
+            self.closing=False;self.close_accepted=False
+            return
         self.stable_since = None
         self.last_goal = None
         self.port.write(packet(session, sequence, 0))

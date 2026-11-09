@@ -305,6 +305,7 @@ workflowClick('placeDownload',()=>{
 workflowClick('workflowRecover',()=>{if(confirm('确认机构已停稳、读回与实物一致？这不会恢复丢失的机械基准。'))send('motion',{motion:'recover',confirmed:true});});
 function updateWorkflow(s) {
   const w=s.advanced.workflow||{};
+  $('indexedReport').textContent=JSON.stringify(w.indexed_stops||{},null,2);
   if(w.servo_records){servoRecords=w.servo_records;showServoRecords();}
   $('checkReport').textContent=JSON.stringify(w.mechanical||[],null,2);
   $('trialReport').textContent=JSON.stringify(w.trials||[],null,2);
@@ -324,3 +325,10 @@ workflowClick('baseSet',()=>workflowAction('baseline',{push:number('basePush'),l
 const initialTab = location.hash.slice(1);
 if (['lens','hand','held','workflow'].includes(initialTab))
   document.querySelector(`[data-tab="${initialTab}"]`).click();
+
+// 三停位记录只读姿态；移动由现有点动入口显式执行。
+for (const [id, action] of [['indexedRecord','indexed_record'],['indexedVerify','indexed_verify']]) {
+  workflowClick(id,()=>workflowAction(action,{slot:number('indexedSlot'),
+    confirmed:confirmed('indexedConfirmed'),note:$('indexedNote').value}));
+}
+workflowClick('indexedCheck',()=>workflowAction('indexed_check'));

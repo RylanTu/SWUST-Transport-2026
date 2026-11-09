@@ -15,7 +15,7 @@ def calibration_digest(config):
     from recognition import COLOR_CALIBRATION
     if COLOR_CALIBRATION.load_error or COLOR_CALIBRATION.active:
         raise ValueError('DYNAMIC COLOR CALIBRATION')
-    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v9-closing-association')
+    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v10-overview')
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -25,9 +25,15 @@ class InferenceBackend:
         self.retry_at = 0
         self.digest = calibration_digest(config)
 
+    def detect_all(self, frame, geometry, pose):
+        return self.detect(frame,geometry,pose,None,None)
+
     def detect(self, frame, geometry, pose, material, previous):
         endpoint = self.config.get('worker_url')
         if not endpoint or time.monotonic() < self.retry_at:
+            if material is None:
+                from dynamic_pick_service import detect_all
+                return detect_all(frame,geometry,pose,self.config['materials'])
             return self.local(frame, geometry, pose, material, previous)
         import os
         token = os.environ.get('SWUST_WORKER_TOKEN')
@@ -40,7 +46,7 @@ class InferenceBackend:
         request = Request(endpoint.rstrip('/')+'/dynamic', data=encoded.tobytes(), headers={
             'Authorization': 'Bearer '+token, 'X-Request-ID': request_id,
             'X-Calibration': self.digest, 'X-Pose': json.dumps(list(map(float, pose))),
-            'X-Color': str(material['color']),
+            'X-Color': '*' if material is None else str(material['color']),
             'X-Previous': json.dumps(None if previous is None else list(map(float, previous))),
             'Content-Type': 'image/png'})
         try:
@@ -53,6 +59,14 @@ class InferenceBackend:
                 body = json.loads(raw)
             if body.get('calibration_sha256') != self.digest:
                 raise ValueError('DYNAMIC CALIBRATION MISMATCH')
+            if material is None:
+                groups=body['colors']
+                if set(groups)!=set(self.config['materials']):
+                    raise ValueError('DYNAMIC COLORS INVALID')
+                result={c:[np.asarray(p,float) for p in rows] for c,rows in groups.items()}
+                if any(p.shape!=(2,) or not np.isfinite(p).all() for rows in result.values() for p in rows):
+                    raise ValueError('DYNAMIC POINT INVALID')
+                return result
             points = [np.asarray(p, float) for p in body['points']]
             if any(p.shape != (2,) or not np.isfinite(p).all() for p in points):
                 raise ValueError('DYNAMIC POINT INVALID')
@@ -64,4 +78,4 @@ class InferenceBackend:
             pass
         self.retry_at = time.monotonic()+5
         print('DYNAMIC backend: Jetson on next fresh frame', flush=True)
-        return []
+        return {} if material is None else []

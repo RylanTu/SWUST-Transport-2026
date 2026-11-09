@@ -22,6 +22,24 @@
 #define ARM_HOME_YAW_DEG 73.1f
 #define ARM_TRAY_YAW_DEG 155.2f
 #define ARM_FORWARD_YAW_DEG 283.5f
+/* 完整运动联调加入工位准备姿态；仍不执行夹取、放置或料盘槽位轮换。
+ * 独立标定入口不建立这些姿态。 */
+#ifndef NAV_ARM_PREPARATION_ENABLED
+#define NAV_ARM_PREPARATION_ENABLED 1
+#endif
+#define NAV_ARM_PREPARATION_ACTIVE (NAV_ARM_PREPARATION_ENABLED && BASIC_MOTION_ONLY && !NAV_DYNAMIC_QR_TEST && !MOTION_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE && !NAV_POINT_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !DUAL_CAMERA_CALIBRATION_MODE && !IMU_CALIBRATION_MODE && !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && !WHEEL_CALIBRATION_MODE)
+/* 中途保持当前回转角；仅最终回库恢复ARM_HOME_YAW_DEG。 */
+#define ARM_TRAVEL_RATE_DEG_S 300.0f
+/* 空载准备提前进行，以较低角速度减小惯性；抓放动作速度不变。 */
+#define ARM_PREPARATION_RATE_DEG_S 180.0f
+/* 出库后料盘准备角；上电0度配置保持独立。 */
+#define NAV_TRAY_READY_ANGLE_DEG 60.0f
+/* 提前窗口覆盖回转时间和道路制动；仅静止或最后直线允许回转，禁止与底盘转弯重叠。 */
+#define NAV_ARM_ARRIVAL_LEAD_MS 2000U
+/* 最大准备转角210.4度在400度/s、15%两端斜坡下约619ms，预留至700ms。 */
+#define NAV_ARM_ARRIVAL_MOTION_BUDGET_MS 700U
+#define TRAY_TRAVEL_ANGLE_DEG 0.0f /* 用户确认：空载准备及行驶保持0度；槽位映射不变。 */
+
 /* 统一配置：功能开关、导航、抓放、映射和启动姿态。 */
 
 /* 配置分区：功能标志位 */
@@ -117,7 +135,7 @@
 #define BASIC_MOTION_ONLY 1
 #define NAV_ROUTE_STEP_TEST 0
 /* Continuous-run comparison: preserve the step-mode stop points automatically. */
-#define NAV_ROUTE_AUTO_SETTLE_MS 300U
+#define NAV_ROUTE_AUTO_SETTLE_MS 0U
 #endif
 #if BASIC_MOTION_ONLY != 0 && BASIC_MOTION_ONLY != 1
 #error Invalid_BASIC_MOTION_ONLY
@@ -256,6 +274,9 @@
 #define DYNAMIC_GRASP_ENABLED 0
 #endif
 #define DYNAMIC_GRASP_BAUD 115200U
+/* 原料抓取策略：1=三停位遍历、停稳夹取(V5)，0=旧连续跟随(V4)。
+ * 不改变DYNAMIC_GRASP_ENABLED及当前纯运动入口。 */
+#define RAW_INDEXED_STOP_PICK 1
 #define DYNAMIC_GRASP_TIMEOUT_MS 20000U
 #define DYNAMIC_GRASP_FEEDBACK_MS 120U
 #define DYNAMIC_GRASP_COMMAND_MS 160U
@@ -606,6 +627,10 @@ extern const float NAV_STATION_NO_RING_RETREAT_MM;
 #endif
 extern const int NAV_COARSE_ALIGN_SPEED;
 extern const int NAV_FINE_ALIGN_SPEED;
+extern const int NAV_VISION_ALIGN_SPEED;
+extern const int NAV_VISION_ALIGN_RAMP_MS;
+extern const int NAV_VISION_ALIGN_BRAKE_MS;
+extern const uint32_t NAV_VISION_SETTLE_MS;
 /* 外圈随切线转向使用较大圆角，降低麦轮横向加速度及航向变化率。 */
 extern const float NAV_CURVE_RADIUS_MM;
 /* 粗加工区到暂存区倒车时提前进入N7圆角，其余路线仍使用默认半径。 */
@@ -783,14 +808,14 @@ extern const float ARM_LEGACY_BOOT_YAW_DEG;
 extern const float TRAY_LEGACY_BOOT_ANGLE_DEG;
 /* 停车标定和底盘测试保留原有上电姿态。 */
 #define START_PROJECTION_ACTIVE \
-    (START_PROJECTION_POSE_ENABLED && !PLACEMENT_CALIBRATION_MODE && !BASIC_MOTION_ONLY && !IMU_CALIBRATION_MODE && \
+    (START_PROJECTION_POSE_ENABLED && !PLACEMENT_CALIBRATION_MODE && (!BASIC_MOTION_ONLY || NAV_ARM_PREPARATION_ACTIVE) && !IMU_CALIBRATION_MODE && \
      !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && \
      !NAV_POINT_CALIBRATION_MODE && !WHEEL_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE && !MOTION_CALIBRATION_MODE)
 #define ARM_BOOT_PWM_YAW_DEG \
-    ((THREE_CIRCLE_FIXED_YAW_ACTIVE || (BASIC_MOTION_ONLY && NAV_MOTION_STATION_VISION)) ? ARM_TRAY_YAW_DEG : \
+    ((THREE_CIRCLE_FIXED_YAW_ACTIVE || (BASIC_MOTION_ONLY && NAV_MOTION_STATION_VISION && !NAV_ARM_PREPARATION_ACTIVE)) ? ARM_TRAY_YAW_DEG : \
      (START_PROJECTION_ACTIVE ? START_PROJECTION_SERVO_ANGLE_DEG : ARM_LEGACY_BOOT_YAW_DEG))
 #define TRAY_BOOT_ANGLE_DEG \
-    (START_PROJECTION_ACTIVE ? 0.0f : TRAY_LEGACY_BOOT_ANGLE_DEG)
+    (NAV_ARM_PREPARATION_ACTIVE ? TRAY_TRAVEL_ANGLE_DEG : (START_PROJECTION_ACTIVE ? 0.0f : TRAY_LEGACY_BOOT_ANGLE_DEG))
 #endif
 
 /* 配置分区：夹爪配置 */
@@ -822,7 +847,8 @@ const float NAV_POSITION_PULSES_PER_REV = 3200.0f;
 const int NAV_POSITION_LOOKAHEAD_MS = 150;
 const int NAV_POSITION_START_TIMEOUT_MS = 150;
 const int NAV_POSITION_FINISH_TIMEOUT_MS = 600;
-const int NAV_POSITION_FINISH_RETRIES = 1;
+/* 常规收尾只给一个600ms预算；必要时另用有限制动窗口，不重复等待。 */
+const int NAV_POSITION_FINISH_RETRIES = 0;
 /* 100mm轮约0.79mm轮缘位移，略宽于驱动器默认0.8°到位窗口；不是地面定位精度。 */
 const float NAV_POSITION_TOLERANCE_PULSES = 8.0f;
 const int NAV_POSITION_FEEDBACK_STALE_MS = 350U;
@@ -889,6 +915,11 @@ const float NAV_QR_SLOW_AFTER_MM = 450.0f;
 const float NAV_STATION_NO_RING_RETREAT_MM = 25.0f;
 const int NAV_COARSE_ALIGN_SPEED = 100;
 const int NAV_FINE_ALIGN_SPEED = 60;
+/* 三圆短距修正独立调参，初值与原控制相同；不改变道路标定。 */
+const int NAV_VISION_ALIGN_SPEED = 60;
+const int NAV_VISION_ALIGN_RAMP_MS = 400;
+const int NAV_VISION_ALIGN_BRAKE_MS = 400;
+const uint32_t NAV_VISION_SETTLE_MS = 120U;
 const float NAV_CURVE_RADIUS_MM = 150.0f;
 const float NAV_ROUGH_TO_TEMP_CURVE_RADIUS_MM = 150.0f;
 /* Nominal model wheel centers: longitudinal 190mm, lateral 215.964mm.
@@ -1009,11 +1040,11 @@ const int RAW_ALIGN_SETTLE_MS = 500;
 const int RAW_ALIGN_VISION_TIMEOUT_MS = 5000U;
 const int RAW_ALIGN_PAUSE_TIMEOUT_MS = 3000U;
 const float START_PROJECTION_SERVO_ANGLE_DEG = ARM_HOME_YAW_DEG;
-const float START_PROJECTION_PUSH_MM = 160.0f;
-const int START_PROJECTION_PUSH_DELAY_MS = 500;
+const float START_PROJECTION_PUSH_MM = 115.0f; /* 上电前推准备位；最大行程仍为190 mm。 */
+const int START_PROJECTION_PUSH_DELAY_MS = 1000;
 const float ARM_LEGACY_BOOT_YAW_DEG = ARM_HOME_YAW_DEG;
 const float TRAY_LEGACY_BOOT_ANGLE_DEG = 60.0f;
-/* 旋转轴标称约429度/秒，先用400，保留两端缓启停。 */
+/* 用户给定0.13秒/60度，标称约461.5度/秒；指令峰值400，两端各15%缓启停。 */
 const float ARM_SERVO_RATE_DEG_S = 400.0f;
 const float TRAY_SERVO_RATE_DEG_S = 1000.0f;
 const float SERVO_RAMP_FRACTION = 0.15f;

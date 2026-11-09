@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[2]
 fixture=(ROOT/'firmware/tests/chassis_position_stream_test.c').read_text()
 fixture=fixture[:fixture.index('int main(void)')].replace('"../app/', '"').replace('"../drivers/board/', '"')
 pid=(ROOT/'firmware/drivers/board/pid.c').read_text(encoding='utf-8')
-a=pid.index('void PID_car_move_distance_with_work(')
+a=pid.index('void PID_car_move_distance_profile(')
 function=pid[a:pid.index('void PID_car_move_distance(',a)]
 # 直接执行生产控制周期的缓启停分支，避免用测试副本掩盖末周期缩放问题。
 start=pid.index('                float before=route_stop_progress_ms',pid.index('} else if (route_ramp_ms != 0)'))
@@ -54,7 +54,10 @@ static void check(float x,float y,float speed){
  assert(x==0 || captured_y!=0);assert(y==0 || captured_x!=0);
  double f=(stream_travel[0]+stream_travel[1])/2/CAR_Y_PULSES_PER_MM;
  double l=(stream_travel[0]-stream_travel[1])/2/CAR_X_PULSES_PER_MM;
- assert(fabs(f-x)<.01 && fabs(l-y)<.01);
+ double expected_l=y;
+ if(x==0 && y<0)expected_l=y*1600.0/1595.0;
+ if(x==0 && y>0)expected_l=y*1600.0/1605.0;
+ assert(fabs(f-x)<.01 && fabs(l-expected_l)<.01);
  for(unsigned k=0;k<4;k++)
   assert(fabs(stream_sign[k]*stream_last[k]-stream_travel[k])<=.501);
 }
@@ -83,6 +86,12 @@ int main(void){
   for(int sx=-1;sx<=1;sx+=2)for(int sy=-1;sy<=1;sy+=2)for(int swap=0;swap<2;swap++)
    check(sx*(swap?100:1),sy*(swap?1:100),speeds[s]);
  }
+ /* 视觉独立曲线仍积分到相同目标；随后普通入口继续使用道路曲线。 */
+ PID_car_move_distance_profile(7,.25f,0,60,0,400,800);
+ assert(!route_ramp_ms && !route_brake_ms);
+ assert(fabs((stream_travel[0]+stream_travel[1])/2/CAR_Y_PULSES_PER_MM-7)<.01);
+ assert(fabs((stream_travel[0]-stream_travel[1])/2/CAR_X_PULSES_PER_MM-.25)<.01);
+ check(1600,0,200);
  unsigned completed=calls;
  PID_car_move_distance_with_work(0,0,0,200,0);
  PID_car_move_distance_with_work(100,0,0,0,0);

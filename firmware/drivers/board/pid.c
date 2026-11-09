@@ -121,6 +121,9 @@ void PID_set_path_calibration_direction(int direction)
 
 void PID_set_scan_vertex(unsigned vertex) { scan_vertex=vertex; }
 static void (*pid_overlap_work)(void) = 0;
+/* 前台轮询异步准备；返回1后自动撤销，禁止中断内发机构指令。 */
+static int (*pid_prepare_poll)(void) = 0;
+void PID_set_prepare_poll(int (*poll)(void)) { pid_prepare_poll=poll; }
 void PID_set_overlap_work(void (*work)(void)) { pid_overlap_work=work; }
 static void (*pid_arrival_work)(void) = 0;
 static uint32_t pid_arrival_lead_ms;
@@ -139,6 +142,33 @@ static volatile uint8_t center_cross_heading=0;
 void PID_set_center_cross_heading(uint8_t enabled) { center_cross_heading=enabled ? 1:0; }
 static RoutePathProfile route_path;
 static RouteFeedProfile route_feed;
+/* 只在静止或路径最后直线允许发起回转，前面的直线也可能随后入弯。 */
+static uint8_t arm_body_motion_active,arm_body_linear;
+int PID_arrival_straight_ready(void)
+{
+    if(!arm_body_motion_active) return 1;
+    if(real_time<(uint32_t)NAV_ROUTE_RAMP_MS || real_time>delay_time) return 0;
+    if(route_path_active) {
+        unsigned i;
+        float end=0, distance, future;
+        uint32_t until=real_time+1500U;
+        if(!route_path.count) return 0;
+        if(until>delay_time) until=delay_time;
+        distance=route_feed_distance(&route_feed,(float)real_time);
+        future=route_feed_distance(&route_feed,(float)until);
+        /* 180度/s下最大210.4度回转含斜坡约1.38秒，预留1.5秒。
+         * 出库直线也可转臂，但这段时间的底盘轨迹不得进入下一弯道。 */
+        for(i=0;i<route_path.count;++i) {
+            const RoutePathPart *part=&route_path.parts[i];
+            end+=part->length;
+            if(distance<end || i+1==route_path.count)
+                return part->radius==0 && future<=end;
+        }
+        return 0;
+    }
+    return arm_body_linear && !route_curve_active;
+}
+
 static TurnSettle turn_settle;
 static float turn_finish_tolerance;
 static volatile float curve_first_mm, curve_second_mm, curve_radius_mm;
@@ -650,6 +680,18 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
 	TIM_SetCounter(TIM4, 0);
 	TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
 	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+    /* 仅可能改变车身航向的动作等待转臂；普通直线/横移允许并行。
+     * 组合路径仍保守等待，避免剩余转臂跨入其下一弯道。
+     * 原地转向用rotation_pd_active识别，不能仅判断w（PID转向的w也是0）。 */
+    if(rotation_pd_active || w!=0 || route_path_active || route_curve_active) {
+        uint32_t arm_wait_started=pwm_millis();
+        while(!yuantai_motion_done()) delay_ms1(2);
+        if(pwm_millis()-arm_wait_started>=10U)
+            PID_test_log("~WAIT:ARM_BEFORE_BODY:ms=%lu:mode=%d\n",
+                         (unsigned long)(pwm_millis()-arm_wait_started),pid_choose);
+    }
+    arm_body_motion_active=1;
+    arm_body_linear=(w==0);
 	TIM_Cmd(TIM4, ENABLE); // 参数和完成标志就绪后再开始本次动作
     if (pid_overlap_work != 0)
     {
@@ -658,19 +700,22 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
         work();
     }
 	while(flag == 0){
+        if(pid_prepare_poll && pid_prepare_poll()) pid_prepare_poll=0;
         motion_raw_poll();
 #if FLOW_RAW_CAPTURE_MODE
         /* 主循环等待运动完成时持续转发原始数据，禁止放进控制中断。 */
         optical_flow_raw_poll();
 #endif
         if(pid_arrival_work && delay_time>=real_time &&
-           delay_time-real_time<=pid_arrival_lead_ms) {
+           delay_time-real_time<=pid_arrival_lead_ms &&
+           (!NAV_ARM_PREPARATION_ACTIVE || PID_arrival_straight_ready())) {
             void (*work)(void)=pid_arrival_work;
             pid_arrival_work=0;
             work(); /* 回调只在前台执行，禁止在TIM4中发送串口或舵机动作。 */
         }
     }
 	TIM_Cmd(TIM4, DISABLE);
+    arm_body_motion_active=0;
 	TIM_ClearITPendingBit(TIM4,TIM_IT_Update);
     /* 仅在前台输出转向结束状态，避免串口打印占用控制中断。 */
     if(rotation_pd_active)
@@ -976,7 +1021,7 @@ static uint8_t pid_car_move_path(const RoutePathPoint *points,unsigned count,
     route_yaw_ff_peak=route_yaw_error_peak=0;
     route_path_active=1;
     if(work) pid_overlap_work=work;
-    PID_set_arrival_work(arrival,900);
+    PID_set_arrival_work(arrival,NAV_ARM_PREPARATION_ACTIVE ? NAV_ARM_ARRIVAL_LEAD_MS:900);
     result=PID_move(1,1,0,curve_total_ms,angle,1);
 #if FLOW_SERIAL_LOG_ENABLED
     if(face_heading) PID_test_log("~CURVE:R%.0f:BLEND%.0f:LEAD%.0f:FF%.1f:ERR%.2f\n",
@@ -1047,8 +1092,8 @@ void car_move_distance(float x,float y,int a_in,int speed_in)
 
 
 //单位是mm
-void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
-                                     void (*work)(void))
+void PID_car_move_distance_profile(float x,float y,float angel,float speed,
+                                     void (*work)(void),uint32_t ramp_ms,uint32_t brake_ms)
 {
     double calibrated_x=x*NAV_FORWARD_DISTANCE_SCALE;
     double calibrated_y=car_straight_lateral_distance(x,y)*NAV_LATERAL_DISTANCE_SCALE;
@@ -1056,7 +1101,7 @@ void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
     TranslationProfile profile;
     if (!isfinite(distance) || !isfinite(speed) || distance<0.01f || speed<=0.0f) return;
     if (!translation_profile_build(&profile,distance*80.0/speed,
-            NAV_ROUTE_RAMP_MS,NAV_ROUTE_BRAKE_MS,NAV_HEADING_CONTROL_PERIOD_MS)) return;
+            ramp_ms,brake_ms,NAV_HEADING_CONTROL_PERIOD_MS)) return;
     /* 保留单轴标定倍率，同时协调两轴修正。 */
     change_A(0);
     route_ramp_ms=profile.ramp_ms;
@@ -1071,6 +1116,12 @@ void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
     route_brake_ms=0;
 }
 
+
+void PID_car_move_distance_with_work(float x,float y,float angle,float speed,
+                                     void (*work)(void))
+{
+    PID_car_move_distance_profile(x,y,angle,speed,work,NAV_ROUTE_RAMP_MS,NAV_ROUTE_BRAKE_MS);
+}
 
 
 void PID_car_move_distance(float x,float y,float angel,float speed)

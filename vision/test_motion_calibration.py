@@ -118,6 +118,17 @@ def evidence():
     )
 
 
+def indexed_samples(model):
+    """仅临时合成夹具；三位置均人工确认的模拟记录，不部署。"""
+    from indexed_pick_calibration import record
+    trials = copy.deepcopy(model.data['evidence']['capture_trials'])
+    for slot, (push,yaw) in enumerate(((40,160),(100,180),(50,210)),1):
+        pose = dict(push_mm=push,lift_mm=100,yaw_deg=yaw)
+        record(model,pose,slot,False,True,'synthetic training')
+        record(model,pose,slot,True,True,'synthetic independent check')
+    model.data['evidence']['capture_trials'] = trials
+
+
 def held_samples(model, bad=0):
     binding = model.lenses.profile("station")["device_binding"]
     model.held_reference([320, 240], 52.9, 179.9, binding)
@@ -165,10 +176,13 @@ class CalibrationTests(unittest.TestCase):
     def test_export_passes_actual_runtime_loader_and_invalidates_after_edit(self):
         hand_samples(self.model, self.k)
         self.model.record_evidence(evidence())
+        indexed_samples(self.model)
         name = self.model.export("dynamic")["file"]
         path = Path(self.temp.name) / name
         config = json.loads(path.read_text(encoding="utf8"))
         DynamicPickService(None, None, config).load()
+        self.assertEqual(config['pick_strategy'], 'indexed_stop_v5')
+        self.assertTrue(config['indexed_search']['validated'])
         self.assertEqual(config["limits"]["close_seconds"], 0.1)
         changed = copy.deepcopy(self.model.data["settings"])
         changed["base_radius_mm"] += 25

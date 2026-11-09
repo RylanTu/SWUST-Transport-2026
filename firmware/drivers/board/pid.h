@@ -28,6 +28,9 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
 //µ¥Î»ÊÇmm
 void car_move_distance(float x,float y,int a_in,int speed_in);
 void PID_car_move_distance(float x,float y,float angel,float speed);
+void PID_car_move_distance_profile(float x,float y,float angle,float speed,
+                                  void (*work)(void),uint32_t ramp_ms,uint32_t brake_ms);
+int PID_arrival_straight_ready(void);
 void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
                                      void (*work)(void));
 uint8_t PID_car_move_curve(float first_x, float first_y,
@@ -50,6 +53,7 @@ void PID_set_path_cancel_forward_right_exit(unsigned cancel);
 void PID_set_path_distance_adjustment(float entry_mm,float exit_mm);
 
 void PID_set_overlap_work(void (*work)(void));
+void PID_set_prepare_poll(int (*poll)(void));
 void PID_set_arrival_work(void (*work)(void),uint32_t lead_ms);
 uint8_t PID_car_move_path_with_work(const RoutePathPoint *points,unsigned count,
                                    float radius,float angle,float speed,

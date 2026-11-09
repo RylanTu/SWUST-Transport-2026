@@ -125,7 +125,7 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
                                     pass  # 显示失败不改变已返回的扫码结果。
                     return
                 if self.path == '/dynamic':
-                    from dynamic_pick_service import detect
+                    from dynamic_pick_service import detect, detect_all
                     from dynamic_inference import calibration_digest
                     if dynamic is None:
                         raise ValueError('DYNAMIC NEED CAL')
@@ -139,14 +139,20 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
                     if pose.shape != (3,) or not np.isfinite(pose).all():
                         raise ValueError('DYNAMIC POSE')
                     color = self.headers['X-Color']
-                    material = dict(dynamic.settings['materials'][color], color=color)
+                    material = None if color=='*' else dict(dynamic.settings['materials'][color], color=color)
                     previous = json.loads(self.headers.get('X-Previous', 'null'))
                     if previous is not None:
                         previous = np.asarray(previous, float)
                         if previous.shape != (2,) or not np.isfinite(previous).all():
                             raise ValueError('DYNAMIC PREVIOUS')
-                    points = detect(frame, dynamic.geometry, pose, material, previous)
-                    data = json.dumps(dict(points=[p.tolist() for p in points], calibration_sha256=digest)).encode()
+                    if color=='*':
+                        groups=detect_all(frame,dynamic.geometry,pose,dynamic.settings['materials'])
+                        payload=dict(colors={c:[p.tolist() for p in rows] for c,rows in groups.items()})
+                    else:
+                        points=detect(frame,dynamic.geometry,pose,material,previous)
+                        payload=dict(points=[p.tolist() for p in points])
+                    payload['calibration_sha256']=digest
+                    data=json.dumps(payload).encode()
                     self.send_response(200)
                     self.send_header('X-Request-ID', self.headers.get('X-Request-ID', ''))
                     self.send_header('Content-Length', str(len(data)))

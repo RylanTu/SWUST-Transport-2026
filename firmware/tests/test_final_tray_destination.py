@@ -19,7 +19,7 @@ static float current_push,current_yaw;
 static int current_lift,match_stats;
 static uint8_t tray_clearance_pending;
 #define YAW_HOME_ANGLE_DEG 90
-static void set_yuantai_Angle(float yaw,float time) {(void)yaw;(void)time;}
+
 static unsigned tray_slot,releases,slide_retracts;
 static void delay_ms1(int time) { (void)time; }
 static int yuantai_motion_done(void) { return 1; }
@@ -69,7 +69,7 @@ int main(void)
         complete_last_tray_transfer(current_push,current_lift,current_yaw);
         assert(tray_slot==3 && releases==1 && tray_clearance_pending);
         assert(slide_retracts==1 && current_push==placement_tray.push_mm);
-        assert(current_lift==TRAY_DROPOFF_LIFT_MM);
+        assert(current_lift==0); /* 放行前已抬离车载物块；滑台尚未收回。 */
         finish_empty_tray_clearance();
         assert(current_lift==0 && !tray_clearance_pending);
         assert(releases==1 && tray_slot==1);

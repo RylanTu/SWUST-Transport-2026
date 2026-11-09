@@ -1,4 +1,6 @@
-"""纯运动三圆试用入口：人工接受不冒充独立验收，支持动态扫码，不允许抓放。"""
+"""当前正式运行入口：纯运动、动态扫码与三圆联调，不允许抓放。
+
+正式入口指日常使用入口，不改变标定的人工接受状态，也不自动启用抓取。"""
 import argparse
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ from pathlib import Path
 def make_service(port):
     from SWUST2026 import VisionService
     from vision_protocol import MSG_ERROR, MSG_POSITION
+    import cv2
     import json, time
     status_path = Path(os.getenv("SWUST_TRIAL_STATUS", "trial-status.json"))
 
@@ -59,7 +62,20 @@ def make_service(port):
                 self.scanner.close()
                 self.last_publish=0; self.publish()
                 return
-            if command in ('h','q','1'):
+            if command == 'w':
+                # 转臂期间只预热专用三圆相机，不计算或回传坐标。
+                # 正式7/9请求的batch仍只取请求之后的新鲜帧。
+                from station_remote import enabled, prepare
+                try:
+                    if enabled():
+                        prepare(self.cameras)
+                    else:
+                        self.cameras.ring((1920, 1080))
+                except (OSError, ValueError, RuntimeError, cv2.error) as exc:
+                    # 预热失败留日志，由正式定位请求重试；不发错误帧覆盖扫码结果。
+                    print('STATION_PREWARM retry on request: %s' % exc, flush=True)
+                return
+            if command in ('h','q','1','p'):
                 return super().handle_command(command)
             # 只接受当前纯运动固件的显式握手，避免其它固件误用试用矩阵。
             if command.startswith("#H,") and command.split(",")[3:4] == ["M"]:

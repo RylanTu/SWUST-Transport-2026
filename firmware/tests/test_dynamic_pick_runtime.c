@@ -65,14 +65,22 @@ static void Serial_Printf(char *fmt,...){
     if(closed && mode==6)mailbox[4]=3;
     if(closed && mode==9 && sends==3)put(2,2); /* 原编号重试，不重启计时 */
     if(closed && mode==11)mailbox[4]=0;
+    if(mode==13 && sends>3 && closed==1) {
+        mailbox[4]=clock_ms-close_started<used_duration+100 ? 1:2;
+    }
+    if((mode==13 || mode==14) && sends==3) {
+        mailbox[4]=5;put(7,0);
+        if(mode==14)put(7,1500); /* 恢复高度超出硬限位必须拒绝。 */
+    }
     /* V4视觉在闭合结束后发完成包；模式12故意一直跟随，不能自动成功。 */
     if(closed && clock_ms-close_started>=used_duration &&
-       mode!=6 && mode!=8 && mode!=11 && mode!=12) mailbox[4]=4;
+       mode!=6 && mode!=8 && mode!=11 && mode!=12 && !(mode==13 && closed==1) && !((mode==13 || mode==14) && sends==3)) mailbox[4]=4;
     if(closed && mode==12)mailbox[4]=1;
 }
 void grip_close_start(unsigned ms){closed++;used_duration=ms;close_started=clock_ms;}
 int grip_close_done(void){return mode!=8 && (uint32_t)(clock_ms-close_started)>=used_duration;}
 void grip_close_cancel(void){cancelled++;}
+void grip_open_start(void){}
 static void hmi_show_vision_state(const char *s){(void)s;}
 static void move_all(float p,int a,int b,int l,int c,int d,float y,int e){(void)a;(void)b;(void)c;(void)d;(void)e;command_push=p;command_lift=l;yaw=y;}
 static void set_zhuashou_kai(void){}
@@ -105,6 +113,8 @@ int main(void){
     reset(9);assert(dynamic_pick_one(1,&p,&l,&y));assert(closed==1 && accepted_ack==2);
     reset(11);assert(!dynamic_pick_one(1,&p,&l,&y));assert(cancelled==1);
     reset(12);assert(!dynamic_pick_one(1,&p,&l,&y));assert(closed==1 && cancelled==1);
+    reset(13);assert(dynamic_pick_one(1,&p,&l,&y));assert(cancelled==1 && closed==2);
+    reset(14);assert(!dynamic_pick_one(1,&p,&l,&y));assert(closed==1);
     reset(5);clock_ms=0xfffffff0U;assert(dynamic_pick_one(1,&p,&l,&y));assert(closed==1);
     puts("dynamic runtime: capture, stale session, missing encoder, abort passed");return 0;
 }

@@ -342,7 +342,7 @@ class MotionCalibration:
         self.data["evidence"] = copy.deepcopy(evidence)
         self.save()
 
-    def dynamic_config(self, trial=False):
+    def dynamic_config(self, trial=False, indexed=False):
         report = self.fit_hand()
         if not report["passed"]:
             raise ValueError("独立手眼误差大于2mm")
@@ -371,7 +371,7 @@ class MotionCalibration:
         bounds = finite(e["validated_joint_box"], (3, 2))
         if (
             np.any(bounds[:, 1] <= bounds[:, 0])
-            or np.any(bounds[:, 0] < [25, 0, 0])
+            or np.any(bounds[:, 0] < [1 if indexed else 25, 0, 0])
             or np.any(bounds[:, 1] > [190, 135, 360])
         ):
             raise ValueError("关节验证盒超出已支持机械范围")
@@ -453,12 +453,16 @@ class MotionCalibration:
         config["calibration_report"] = dict(
             hand=report, evidence=e, binding=p["device_binding"]
         )
+        if indexed:
+            from indexed_pick_calibration import build
+            config['indexed_search'] = build(self, config)
+            config['pick_strategy'] = 'indexed_stop_v5'
         DynamicPickService(None, None, config, calibration_trial=trial).load()
         return config
 
     def export(self, kind):
         if kind == "dynamic":
-            config = self.dynamic_config()
+            config = self.dynamic_config(indexed=True)
             name = "dynamic_pick_calibration.json"
         elif kind == "held":
             report = self.fit_held()

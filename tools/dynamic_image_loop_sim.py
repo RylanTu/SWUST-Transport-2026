@@ -58,6 +58,7 @@ class Scene:
     def __init__(self, config, period, direction=1, pause=False, dwell_seconds=1.):
         self.geometry = online.Geometry(config)
         self.period, self.direction, self.pause = period, direction, pause
+        self.center_x=config.get('simulation_disk_center_x_mm',350)
         self.theta = math.pi
         self.index_phase = 'dwell'
         if not math.isfinite(dwell_seconds) or dwell_seconds<=0:raise ValueError('DWELL')
@@ -84,7 +85,7 @@ class Scene:
             self.theta += self.direction*2*math.pi/self.period*dt
 
     def objects(self):
-        objects=[np.array([350+100*math.cos(self.theta+i*2*math.pi/3),
+        objects=[np.array([self.center_x+100*math.cos(self.theta+i*2*math.pi/3),
                           100*math.sin(self.theta+i*2*math.pi/3), 90.]) for i in range(3)]
         if getattr(self,'attached_center',None) is not None:
             objects[self.attached_index]=self.attached_center.copy()
@@ -106,8 +107,8 @@ class Scene:
                 return
             faces.append((cam,color))
 
-        face(self.ring([350,0],150,90), (218,220,221))
-        face(self.ring([350,0],50,90.2), (185,190,191))
+        face(self.ring([self.center_x,0],150,90), (218,220,221))
+        face(self.ring([self.center_x,0],50,90.2), (185,190,191))
         # 简化光照：可见圆台侧面比顶面暗，不用理想彩色点代替物块。
         for center, color in zip(self.objects(), ((35,35,205),(35,215,220),(210,130,35))):
             levels=[self.ring(center,r,center[2]+z) for z,r in PROFILE]
@@ -149,8 +150,16 @@ class MemoryPort:
         self.sent.append(struct.unpack('<HHBhhhHH',data[2:17]))
 
 
-def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start_push=40,start_lift=0,lane=False,scan=False,arc=False,processing_seconds=0,scheduler_aware=False,initial_angle_deg=180,dwell_seconds=1.,ring_model=False,ring_center_above_base=59.05025253169415,closure_event=None,post_close_follow_seconds=0,contact_mode=False):
+def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start_push=40,start_lift=0,lane=False,scan=False,arc=False,processing_seconds=0,scheduler_aware=False,initial_angle_deg=180,dwell_seconds=1.,ring_model=False,ring_center_above_base=59.05025253169415,closure_event=None,post_close_follow_seconds=0,contact_mode=False,indexed=False):
     config=simulation_config()
+    if indexed:
+        config['base_radius_mm']=115.74828255
+        config['simulation_disk_center_x_mm']=222.6227512
+        config['validated_joint_box'][0]=[1,190]
+        config['contour_first']=True
+        config['indexed_search']=dict(validated=True,centers_xy_mm=[
+            [122.6227512,0],[272.6227512,86.6025404],[272.6227512,-86.6025404]],
+            safe_lift_mm=0,search_radius_mm=20)
     if ring_model:
         # 用户确认环带下沿对齐顶部直段下沿；工具原点仍为仿真定义，不写回实车标定。
         for material in config["materials"].values():
@@ -204,6 +213,7 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
     receive_step_rejection=None
     attachment=None;contact_event=None;contact_fraction=0.;lift_origin=None;lift_detection_calls=0;lift_missing=0
     previous_fraction=0.
+    indexed_complete=False;recoveries=0
     log=io.StringIO(); detect_times=[]
     hold_reasons={};last_candidates=[0]
     original_hold=service.hold
@@ -233,7 +243,7 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
         for step in range(int(seconds/dt)+1):
             t=step*dt; now[0]=100+t
             old_pose=pose.copy();old_objects=scene.objects()
-            if attachment is not None:
+            if attachment is not None and (not indexed or indexed_complete):
                 goal=pose.copy();goal[1]=max(0.,lift_origin[1]-15.)
             while command_queue and command_queue[0][0]<=t+1e-9:
                 _,packet=command_queue.popleft()
@@ -246,17 +256,29 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
                             # 按接收时姿态检验，延迟旧反馈下合法的指令仍可能被MCU拒绝。
                             receive_step_rejection=dict(t=t,pose=pose.tolist(),target=target.tolist(),delta=(target-pose).tolist())
                             break
-                    if not (25<=target[0]<=190 and 0<=target[1]<=135 and 233.5<=target[2]<=333.5):
+                    if not ((1 if indexed else 25)<=target[0]<=190 and 0<=target[1]<=135 and 233.5<=target[2]<=333.5):
                         raise AssertionError('模拟MCU收到越界目标')
                     goal=target
                     if action==2 and close_at is None:
                         close_started=t
                         close_at=t+packet[7]/1000
                         service.handle(f'#A,1,{packet[1]},ACCEPTED')
+                elif action==5 and indexed:
+                    recoveries+=1
+                    close_started=close_at=None;previous_fraction=0.
+                    if attachment is not None:
+                        result='recovery_after_contact_unverified';receive_step_rejection={'reason':result};break
+                    goal=pose.copy();goal[1]=packet[4]/10
+                elif action==4 and indexed:
+                    indexed_complete=True
+                    command_queue.clear()  # MCU接收完成包立即退出，不再执行旧跟随包。
+                    if attachment is not None:
+                        goal=pose.copy();goal[1]=max(0.,lift_origin[1]-15.)
+                    break
                 elif action in (0,3):
                     goal=pose.copy()
             if receive_step_rejection is not None:
-                result='mcu_receive_step_rejected';break
+                result=receive_step_rejection.get('reason','mcu_receive_step_rejected');break
             # 实际角跟随PWM指令角，但PWM指令本身受400°/s限制，不能瞬移。
             pose[:2]+=np.clip(goal[:2]-pose[:2],[-250*dt,-100*dt],[250*dt,100*dt])
             pose[2]+=np.clip(goal[2]-pose[2],-400*dt,400*dt)
@@ -323,8 +345,8 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
                 before=len(port.sent)
                 before_detect=len(detect_times)
                 # V3非阻塞闭合保持遥测，旧模式闭合期间不虚构遥测。
-                if attachment is None and (close_at is None or arc):
-                    version=3 if arc else 2
+                if not indexed_complete and (attachment is None or indexed) and (close_at is None or arc or indexed):
+                    version=5 if indexed else (3 if arc else 2)
                     service.handle(f'#D,1,{step//2+1},{color},{round(t*1000)},{pose[0]:.5f},{pose[1]:.5f},{pose[2]:.5f},0,0,{version}')
                 if close_started is not None:
                     closing_detection_calls+=len(detect_times)-before_detect
@@ -350,6 +372,7 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
                 continue
             if service.session is None and step>2:
                 result='service_abort';break
+            if indexed and not indexed_complete: continue
             if close_at is not None and t+1e-9>=close_at:
                 tool=scene.geometry.tool(pose)[:3,3]
                 error=float(np.linalg.norm(tool[:2]-scene.objects()[target_index][:2]))
@@ -380,7 +403,7 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
     (directory/'service.log').write_text(log.getvalue(),encoding='utf8')
     (directory/'trace.json').write_text(json.dumps(records,indent=2),encoding='utf8')
     final_tool=scene.geometry.tool(pose)[:3,3]
-    summary=dict(case=name,result=result,end_seconds=t,close_at=close_at,
+    summary=dict(indexed=indexed,recoveries=recoveries,indexed_complete=indexed_complete,case=name,result=result,end_seconds=t,close_at=close_at,
         contact_mode=contact_mode,contact_event=contact_event,lift_detection_calls=lift_detection_calls,lift_missing_frames=lift_missing,
         lifted_mm=float(scene.attached_center[2]-contact_event["center"][2]) if attachment is not None else 0.,
         receive_step_rejection=receive_step_rejection,post_close_follow_seconds=post_close_follow_seconds,first_close_error_mm=first_close_error,post_close_visual_error_mm=post_close_visual_error,
@@ -402,7 +425,7 @@ def run_case(name,period,direction=1,pause=False,color=1,tilt=0,seconds=21,start
         final_error_mm=float(np.linalg.norm(final_tool[:2]-scene.objects()[target_index][:2])),
         final_height_error_mm=abs(float(final_tool[2])-grasp_z),
         detection_calls=len(detect_times),detection_median_ms=float(np.median(detect_times)) if detect_times else None,
-        action_counts={str(a):sum(p[2]==a for p in port.sent) for a in range(4)})
+        action_counts={str(a):sum(p[2]==a for p in port.sent) for a in range(6)})
     print(json.dumps(summary),flush=True)
     return summary
 

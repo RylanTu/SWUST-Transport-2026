@@ -75,5 +75,18 @@
     "approach_clearance": 10,
     "height_tolerance": 1
   },
-  "_说明": "此文件不是实车标定。null必须实测填写；limits仅为调试起始值，四项验证完成后才允许启用。不要直接复制并将验证开关改成true。"
+  "_说明": "此文件不是实车标定。null必须实测填写；limits仅为调试起始值，四项验证完成后才允许启用。不要直接复制并将验证开关改成true。",
+  "indexed_search": {
+    "validated": false,
+    "centers_xy_mm": null,
+    "safe_lift_mm": 0,
+    "search_radius_mm": 20,
+    "observe_seconds": 0.2,
+    "stop_seconds": 0.16,
+    "stop_spread_mm": 1.5,
+    "stop_speed_mm_s": 6,
+    "restart_mm": 2.5,
+    "next_stop_wait_seconds": 4.0,
+    "overview_enabled": true
+  }
 }

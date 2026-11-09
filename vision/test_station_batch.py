@@ -9,6 +9,13 @@ from station_remote import validate_reply, locate
 
 
 class BatchTests(unittest.TestCase):
+    def test_gradual_drift_is_not_stationary(self):
+        # 相邻仅差1.5像素，五帧已走6像素；旧检查会错误通过。
+        with self.assertRaisesRegex(ValueError, 'STATION UNSTABLE'):
+            average_centers([[300 + i * 1.5, 240] for i in range(5)])
+        np.testing.assert_allclose(
+            average_centers([[300 + i, 240] for i in range(5)]), [302, 240])
+
     def test_binary_roundtrip_and_truncation(self):
         blobs=[b'jpeg'+bytes([i]) for i in range(5)]
         body=pack_frames(blobs)
@@ -53,6 +60,22 @@ class BatchTests(unittest.TestCase):
         capture.release.assert_called_once()
 
 class RuntimeIntegrationTests(unittest.TestCase):
+    @patch('station_remote.enabled', return_value=False)
+    @patch('held_station_profile.held_metric_packet', return_value='031602382A+0000')
+    def test_local_drift_requires_a_new_stable_window(self, packet, enabled):
+        import vision_targets as v
+        frame = np.zeros((1080,1920,3), np.uint8)
+        cameras = Mock(); send = Mock()
+        cameras.ring.return_value.read.return_value = (True, frame)
+        positions = [300,301.5,303,304.5,306,306,306,306,306]
+        rows = [dict(u=x,v=240.,line_angle_deg=0,circles=[]) for x in positions]
+        with patch.object(v,'station_view',return_value=frame), patch.object(
+                v,'find_station_center',side_effect=rows):
+            self.assertTrue(v.run_station_center(cameras,send,
+                calibrated_camera={},calibrated_target=(320,240)))
+        self.assertGreaterEqual(cameras.ring.return_value.read.call_count,8)
+        send.assert_called_once()
+
     @patch('station_remote.enabled',return_value=True)
     @patch('station_remote.locate',return_value=[300.2,240.1])
     @patch('held_station_profile.held_metric_packet',return_value='031602382A+0000')

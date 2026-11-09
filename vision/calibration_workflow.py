@@ -12,7 +12,7 @@ from placement_calibration import defaults, pose as checked_pose, header, GROUPS
 def context(model):
     e = copy.deepcopy(model.data['evidence'])
     e.pop('capture_trials', None)
-    return digest(dict(settings=model.data['settings'], lenses=model.lenses.data,
+    return digest(dict(indexed_stops=model.data.get('workflow',{}).get('indexed_stops',{}), settings=model.data['settings'], lenses=model.lenses.data,
                        hand=model.data['hand'], evidence=e))
 
 
@@ -49,6 +49,14 @@ def require_mechanical(model):
 def execute(panel, action, data):
     m = panel.advanced
     w = state(m)
+    if action in ('indexed_record','indexed_verify'):
+        require_mechanical(m)
+        from indexed_pick_calibration import record
+        return record(m, stable_pose(panel), data['slot'], action=='indexed_verify',
+                      data.get('confirmed'), data.get('note',''))
+    if action == 'indexed_check':
+        require_mechanical(m)
+        return m.dynamic_config(trial=True, indexed=True)['indexed_search']
     if action == 'servo_record':
         name=str(data.get('name','')).strip()
         if not name or len(name)>80: raise ValueError('填写角度用途名称')
@@ -65,6 +73,7 @@ def execute(panel, action, data):
         result=json.loads(raw)
         # 基准重建会改变后续姿态解释，旧机械核验和试抓记录不能继续验收。
         w['mechanical']=[]; w['trials']=[]; w['tray_checked']={}
+        w['indexed_stops']={}
         w['placements']=None; w['placement_contexts']={}; state(m)
         w.pop('tray_pickup',None); w.pop('tray_dropoff',None)
         m.data['hand']=[];m.data['held']=[];m.data['reference']=None
@@ -130,6 +139,7 @@ def execute(panel, action, data):
         return dict(sample=row, ready=mechanical_ready(m))
     if action == 'mechanical_reset':
         w['mechanical']=[]; w['trials']=[]
+        w['indexed_stops']={}
         w.pop('tray_pickup',None); w.pop('tray_dropoff',None); w['tray_checked']={}
         for group in GROUPS:
             for r in w['placements'][group]: r['confirmed']=False
@@ -139,7 +149,7 @@ def execute(panel, action, data):
         require_mechanical(m)
         if data.get('confirmed') is not True or data.get('condition') not in ('moving','stopped'):
             raise ValueError('确认底盘停稳、空爪及单次试抓空间，并选择转动或停止工况')
-        config=m.dynamic_config(trial=True)
+        config=m.dynamic_config(trial=True, indexed=True)
         raw,_=panel.remote('/trial',dict(config=config,color=data['color'],confirmed=True))
         result=json.loads(raw)
         row=dict(context=context(m), condition=data['condition'], result=result, success=None)

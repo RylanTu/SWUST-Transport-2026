@@ -14,10 +14,20 @@ def list_batches():
     return sorted(ARCHIVE.glob('*/result.json'), key=lambda p:p.parent.name, reverse=True)
 
 
+def working_to_raw(point, camera):
+    """640×480去畸变工作坐标→1920×1080原始采集坐标，与station_undistort互逆。"""
+    matrix=np.asarray(camera['camera_matrix'], dtype=np.float64)
+    distortion=np.asarray(camera['distortion'], dtype=np.float64)
+    ray=np.linalg.solve(matrix, np.array([point[0], point[1], 1.0]))
+    transform=np.array([[2.25,0,240+.625],[0,2.25,.625],[0,0,1.]])
+    pixel,_=cv2.projectPoints(ray.reshape(1,3),np.zeros(3),np.zeros(3),
+                             transform @ matrix,distortion)
+    return pixel.reshape(2)
+
+
 def load_result(path, index=0, overlay=True):
-    """标记画在去畸变原尺寸图上；工作像素不能直接画在1920×1080原图上。"""
+    """保留原始采集图，识别标记经畸变反投影后叠加，不重采样图像。"""
     from station_batch_protocol import profile_digest
-    from vision_targets import station_view
     result=json.loads(Path(path).read_text(encoding='utf8'))
     config=json.loads(PROFILE.read_text(encoding='utf8'))
     frame=cv2.imread(str(Path(path).parent/('frame-%d.jpg'%index)))
@@ -31,9 +41,10 @@ def load_result(path, index=0, overlay=True):
             result['correction_mm']=(np.asarray(config['camera']['body_mm_from_working_pixel']) @
                                       (np.asarray(center)-config['target'])).tolist()
     if overlay and matched:
-        frame=station_view(frame,True,config['target'],config['camera']).copy()
+        if frame.shape[:2] != (1080,1920):
+            raise ValueError('原图标记仅支持当前1920×1080三圆相机')
         def native(point):
-            p=(np.asarray(point)+.5)*2.25-.5+[240,0]
+            p=working_to_raw(point,config['camera'])
             return tuple(np.rint(p).astype(int))
         target=native(config['target'])
         cv2.drawMarker(frame,target,(230,200,60),cv2.MARKER_CROSS,48,3)

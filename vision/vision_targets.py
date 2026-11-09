@@ -553,9 +553,10 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
 
         # 标定对位采用5张新图的均值；每次底盘移动后重新采样，不混入移动前结果。
 
-        # 保留XY稳定确认；视觉连线角度不作为IMU对齐的门槛。
+        # 和电脑五帧验收一致：比较整个窗口，不能把每帧的小漂移当停稳。
+        # 视觉连线角度不作为IMU对齐的门槛。
         if center_samples and (
-            np.linalg.norm(np.array(center) - np.array(center_samples[-1]))
+            np.linalg.norm(np.array(center_samples) - np.array(center), axis=1).max()
             > (12 if fine else 4)
         ):
             center_samples = []

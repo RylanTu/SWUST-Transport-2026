@@ -34,7 +34,7 @@ def unpack_frames(body):
 
 
 def average_centers(centers):
-    """保持原有相邻帧4工作像素门槛；必须五张均识别出完整三圆。"""
+    """五张均须有效，整组任意两帧不超过4工作像素，避免缓慢漂移漏检。"""
     if len(centers) != 5 or any(point is None for point in centers):
         raise ValueError('STATION FIVE VALID FRAMES')
     points = np.asarray(centers, dtype=float)
@@ -42,6 +42,6 @@ def average_centers(centers):
         raise ValueError('STATION INVALID CENTER')
     if (points < 0).any() or (points[:, 0] > 640).any() or (points[:, 1] > 480).any():
         raise ValueError('STATION CENTER RANGE')
-    if (np.linalg.norm(np.diff(points, axis=0), axis=1) > 4).any():
+    if (np.linalg.norm(points[:, None, :] - points[None, :, :], axis=2) > 4).any():
         raise ValueError('STATION UNSTABLE')
     return points.mean(axis=0).tolist()

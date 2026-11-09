@@ -7,17 +7,23 @@ def function(name):
  while depth:
   depth+=(s[i]=='{')-(s[i]=='}');i+=1
  return s[m.start():i]
-yaw=function('set_yuantai_Angle')
+yaw=function('set_yuantai_Angle')+function('set_yuantai_rate')+function('servo_update')
 for name in ('set_yuantai_Angle','set_zhuashou_Angle','set_wukuaipingtai_Angle'):
  assert '-=' not in function(name),name
 harness=r"""
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 #include "servo_motion_profile.h"
 #define ARM_SERVO_RATE_DEG_S 400.0f
-typedef struct {float target_angle,time,current_angle,start_angle,t;int moving_flag;} Servo_t;
+typedef struct {float target_angle,current_angle,start_angle;int time,t,moving_flag;void (*SetServoAngle)(float);} Servo_t;
+static void write_angle(float a){(void)a;}
 static Servo_t yuantai;
 static int dynamic_yaw_active;
+static uint32_t irq_mask;
+static uint32_t __get_PRIMASK(void){return irq_mask;}
+static void __disable_irq(void){irq_mask=1;}
+static void __set_PRIMASK(uint32_t m){irq_mask=m;}
 """
 suite=r"""
 int main(void) {
@@ -26,8 +32,30 @@ int main(void) {
   dynamic_yaw_active=1;
   set_yuantai_Angle(cases[i],100);
   assert(!dynamic_yaw_active);
-  assert(yuantai.target_angle==cases[i] && fabsf(yuantai.time-servo_profile_duration(fabsf(cases[i]),400,100))<.01f);
+  assert(yuantai.target_angle==cases[i] && fabsf(yuantai.time-servo_profile_duration(fabsf(cases[i]),400,100))<1.01f);
  }
+ for(int i=0;i<2;i++) {
+  irq_mask=i;yuantai.current_angle=73.1f;
+  set_yuantai_rate(283.5f,300);
+  assert(irq_mask==(unsigned)i);
+  assert(yuantai.time>=servo_profile_duration(210.4f,300,100));
+  set_yuantai_rate(283.5f,800);
+  assert(yuantai.time>=servo_profile_duration(210.4f,400,100));
+  set_yuantai_rate(400,400);assert(yuantai.target_angle==360);
+  set_yuantai_rate(NAN,400);assert(yuantai.target_angle==360);
+ }
+ yuantai.SetServoAngle=write_angle;yuantai.current_angle=73.1f;yuantai.target_angle=73.1f;yuantai.moving_flag=0;
+ set_yuantai_rate(283.5f,400);
+ float previous=yuantai.current_angle;int steps=0;
+ while(yuantai.moving_flag) {
+  servo_update(&yuantai);
+  assert(yuantai.current_angle>previous);
+  assert(yuantai.current_angle-previous<=8.01f);
+  if(++steps==1)assert(yuantai.current_angle<283.5f);
+  previous=yuantai.current_angle;
+  assert(steps<100);
+ }
+ assert(steps>20 && fabsf(previous-283.5f)<.01f);
  return 0;
 }
 """

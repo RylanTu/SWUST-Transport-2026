@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[2]
 pid = (root / 'firmware/drivers/board/pid.c').read_text(encoding='utf8')
 source = r'''
 #include <assert.h>
+#include <stdint.h>
 #include <math.h>
 #include "car_xy_scale.h"
 #define NAV_FORWARD_DISTANCE_SCALE 2.5
@@ -32,6 +33,7 @@ static int PID_move(float lateral,float forward,int w,unsigned ms,float yaw,int 
     assert(fabs(lateral*requested_ms/80/.8-expected_l*2.5)<.005);return 1;
 }
 '''
+source += c_function(pid, 'PID_car_move_distance_profile')
 source += c_function(pid, 'PID_car_move_distance_with_work')
 source += r'''
 static void check(float f,float l,double corrected){

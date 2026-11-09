@@ -16,6 +16,10 @@ void arm_adopt_feedback_position(float push,float lift);
 void grip_close_start(unsigned close_ms);
 int grip_close_done(void);
 void grip_close_cancel(void);
+void grip_open_start(void);
+#ifndef RAW_INDEXED_STOP_PICK
+#define RAW_INDEXED_STOP_PICK 1
+#endif
 
 static unsigned dyn_u16(const uint8_t *p) {return (unsigned)p[0]|((unsigned)p[1]<<8);}
 static float dyn_q10(const uint8_t *p) {return (float)(int16_t)dyn_u16(p)*0.1f;}
@@ -44,7 +48,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
     float scale=DYNAMIC_GRASP_ENCODER_PULSES_PER_REV/65536.0f;
     uint8_t initialized=0,packet[15],success=0;
     unsigned close_ms=0;
-    uint8_t closing=0;
+    uint8_t closing=0,reopening=0;
     uint16_t close_sequence=0;
     uint32_t close_started=0;
     ++session;if(!session) ++session;
@@ -75,9 +79,9 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                abs((int32_t)(last_push-last_lift))<=20) {
                 ++seq;if(!seq) ++seq;
                 sent_at[seq%8]=now;
-                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,4\n",session,seq,colour,
+                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,%u\n",session,seq,colour,
                               (unsigned long)now,push,lift,arm_yaw_estimated_deg(),
-                              (unsigned long)(now-last_push),(unsigned long)(now-last_lift));
+                              (unsigned long)(now-last_push),(unsigned long)(now-last_lift),RAW_INDEXED_STOP_PICK ? 5U:4U);
             }
         }
         if(Serial_TakeDynamic(packet) && initialized==7) {
@@ -104,10 +108,26 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 continue;
             }
             if(action==0) {if(closing) break;dyn_stop();continue;}
+            /* V5重启/丢图：先取消闭爪并开爪，只允许原地抬升，不能横扫。
+             * 重复恢复包不重启开爪计时；旧序号仍由上面的公共校验拒绝。 */
+            if(action==5 && RAW_INDEXED_STOP_PICK) {
+                /* 包内水平姿态可能因传输延迟落后，完全不执行p/a；
+                 * 以本地当前轴位置停止水平运动，只执行合法的上抬目标。 */
+                if(z<0 || z>135 || lift-z>12) break;
+                if(z>lift) z=lift; /* 旧包不能让正在上抬的机构重新下降。 */
+                if(!reopening) {dyn_stop();grip_close_cancel();grip_open_start();reopening=1;}
+                closing=0;
+                send_failures=can_motion_failure_count();
+                dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM);
+                Emm_V5_Synchronous_motion(0);
+                if(can_motion_failure_count()!=send_failures) break;
+                continue;
+            }
+            if(reopening) {if(!grip_close_done()) continue;reopening=0;}
             /* 双重工作域：主控保留硬限位，视觉再检查标定的扫掠安全区。
              * 原料区低位必须离开车载盘，不接受跨越整车的目标跳变。 */
             /* 重装后沿用正前方两侧各50度的追踪范围。 */
-            if(action>2 || p<25 || p>190 || z<0 || z>135 ||
+            if(action>2 || p<(RAW_INDEXED_STOP_PICK ? 1:25) || p>190 || z<0 || z>135 ||
                a<ARM_FORWARD_YAW_DEG-50.0f || a>ARM_FORWARD_YAW_DEG+50.0f ||
                fabsf(p-push)>25 || fabsf(z-lift)>12 || fabsf(a-yaw)>12) break;
             /* 闭口期间只允许小幅水平跟随，不得抬升、继续下降或突然扫向别处。 */
