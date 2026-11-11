@@ -21,6 +21,7 @@ static float yaw_target,yaw_position;
 static Model push_axis,lift_axis;
 static unsigned push_commands,lift_commands,yaw_overlap;
 static uint16_t last_push_speed,last_lift_speed;
+static uint8_t last_push_accel,last_lift_accel;
 static uint32_t pwm_millis(void) { return now; }
 static float position(Model *axis) { return now>=axis->end ? axis->target:axis->from; }
 static void delay_ms1(int ms) { now+=(uint32_t)ms; }
@@ -28,7 +29,7 @@ static float arm_push_command_position(void) { return push_axis.target; }
 static float arm_lift_command_position(void) { return lift_axis.target; }
 static double pingtui_control(float target,uint16_t speed,uint8_t accel) {
     float old=position(&push_axis); unsigned duration;
-    last_push_speed=speed;
+    last_push_speed=speed;last_push_accel=accel;
     (void)speed; (void)accel;
     assert(now>=push_axis.end); /* Never overwrite a relative command. */
     if(target==old) return 0;
@@ -42,7 +43,7 @@ static double pingtui_control(float target,uint16_t speed,uint8_t accel) {
 }
 static double shengjiang_control(int target,uint16_t speed,uint8_t accel) {
     float old=position(&lift_axis); unsigned duration;
-    last_lift_speed=speed;
+    last_lift_speed=speed;last_lift_accel=accel;
     (void)speed; (void)accel;
     assert(now>=lift_axis.end);
     if(target==old) return 0;
@@ -104,7 +105,14 @@ int main(void) {
     assert(now==started);
     move_all(100,ARM_PUSH_SPEED_RPM,200,24,ARM_LIFT_SPEED_RPM,200,90,13);
     assert(now>=push_axis.end && now>=lift_axis.end);
-    assert(last_push_speed==1600 && last_lift_speed==3000);
+    assert(last_push_speed==ARM_PUSH_SPEED_RPM && last_lift_speed==ARM_LIFT_SPEED_RPM);
+    assert(last_push_accel==200 && last_lift_accel==200);
+    /* 超上限请求必须在下发前钳制，两轴普通动作使用同一软件上限。 */
+    assert(ARM_FINAL_RETRACT_SPEED_RPM==3200);
+    assert(ARM_PUSH_SPEED_RPM==3200);
+    assert(ARM_LIFT_SPEED_RPM==3200);
+    move_all(101,5000,220,25,5000,240,90,13);
+    assert(last_push_speed==ARM_AXIS_SPEED_LIMIT_RPM && last_lift_speed==ARM_LIFT_SPEED_LIMIT_RPM);
     { AxisMotionTiming wrap={0}; axis_motion_record(&wrap,10,0xfffffff0U,100);
       assert(axis_motion_remaining(&wrap,0xfffffff0U)==100);
       assert(axis_motion_remaining(&wrap,84)==0); }

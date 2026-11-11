@@ -5,6 +5,7 @@
 #include "sys.h" 
 #include "Emm_V5.h"
 
+int arm_lift_release_ready(void);
 void change_A(int a_in);
 void change_SNA1(int a,int speed);
 void car_move(int v_x,int v_y,int w);

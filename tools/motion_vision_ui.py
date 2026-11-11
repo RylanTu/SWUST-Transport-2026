@@ -1,11 +1,12 @@
 """桌面纯运动视觉入口：部署/启动、只读状态；没有发车或机构运动按钮。"""
-import json, os, queue, re, shlex, subprocess, sys, threading, time
+import json, os, queue, re, shlex, socket, subprocess, sys, threading, time
 from pathlib import Path
 import paramiko
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from deploy_dual_camera_calibration import Pinned
 HOST='192.168.137.168'
+PC_HOST='192.168.137.1'
 SERVICE='swust-motion-station-trial'
 REMOTE='/home/rylantu/vision/motion-station-trial'
 
@@ -48,6 +49,23 @@ def command(client,password,text,admin=False):
     return result
 
 
+def pc_worker_ports(raw_mode):
+    return (18983 if raw_mode else 18978, 18982)
+
+
+def check_jetson_worker_connection(client, password, raw_mode):
+    ports = pc_worker_ports(raw_mode)
+    script = (
+        'import socket\n'
+        f'for port in {ports!r}:\n'
+        '    try:\n'
+        f'        socket.create_connection(({PC_HOST!r}, port), 2).close()\n'
+        '    except OSError as exc:\n'
+        '        raise SystemExit("Jetson 无法连接电脑端口 {}: {}".format(port, exc))\n'
+    )
+    command(client, password, 'python3 -c '+shlex.quote(script))
+
+
 def deploy(log, force_update=False):
     if raw_pick_mode():
         from start_raw_pick_worker import start
@@ -57,15 +75,29 @@ def deploy(log, force_update=False):
         try:
             active=command(client,password,'systemctl is-active swust-raw-pick-trial || true').strip()
             same_config=False
+            same_source=False
             if active=='active':
                 release=command(client,password,'cat /home/rylantu/vision/raw-pick-trial-current').strip()
                 with client.open_sftp() as ftp:
                     with ftp.file(release+'/dynamic_pick_calibration.trial.json') as remote:
                         same_config=json.loads(remote.read())==json.loads((ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_text(encoding='utf8'))
+                    import hashlib
+                    source_names = ('motion_station_entry.py', 'dynamic_inference.py',
+                                    'dynamic_pick_service.py', 'vision_targets.py',
+                                    'vision_qr.py', 'qr_remote.py')
+                    try:
+                        with ftp.file(release+'/manifest.json') as remote:
+                            manifest = json.loads(remote.read())
+                        same_source = all(manifest.get(name) == hashlib.sha256(
+                            (ROOT/'vision'/name).read_bytes()).hexdigest() for name in source_names)
+                    except (OSError, ValueError, AttributeError):
+                        pass
+            if active=='active' and same_config and same_source and not force_update:
+                start()
+                check_jetson_worker_connection(client, password, True)
         finally:client.close()
-        if active=='active' and same_config and not force_update:
-            start()
-            log('试抓识别已连接：扫码＋三停位抓取；不重启正在执行的任务。')
+        if active=='active' and same_config and same_source and not force_update:
+            log('电脑端扫码、抓取和三圆端口已通过 Jetson 连通性检查。')
             return
         log('正在部署扫码、三圆与三停位试抓服务')
         proc=subprocess.run([sys.executable,str(ROOT/'tools/deploy_raw_pick_trial.py')],
@@ -81,6 +113,7 @@ def deploy(log, force_update=False):
         if proc.returncode: raise RuntimeError(proc.stdout+proc.stderr)
     client,password=connect()
     try:
+        check_jetson_worker_connection(client, password, False)
         if not force_update and command(client,password,'systemctl is-active '+SERVICE+' || true').strip()=='active':
             log('联调服务已运行：仅连接状态界面，不重启正在执行的任务。')
             return
@@ -146,6 +179,14 @@ def read_status():
                                 result['grasp_frame']=(capture,source.read())
                 except (OSError,ValueError):
                     pass  # 第一帧尚未保存时，状态和日志照常显示。
+        missing_ports = []
+        for port in pc_worker_ports(raw_mode):
+            try:
+                with socket.create_connection((PC_HOST, port), timeout=.35):
+                    pass
+            except OSError:
+                missing_ports.append(port)
+        result['pc_missing_ports'] = missing_ports
         result['log']=command(client,password,'journalctl -u '+service+' -n 12 --no-pager -o cat')
         return result
     finally: client.close()

@@ -22,6 +22,7 @@ def calibration_digest(config):
 class InferenceBackend:
     def __init__(self, config, local):
         self.config, self.local = config, local
+        self.last_source = None
         self.retry_at = 0
         self.digest = calibration_digest(config)
 
@@ -29,14 +30,18 @@ class InferenceBackend:
         return self.detect(frame,geometry,pose,None,None)
 
     def detect(self, frame, geometry, pose, material, previous, *, stop_window=None):
+        self.last_source = None
         endpoint = self.config.get('worker_url')
         if not endpoint or time.monotonic() < self.retry_at:
             if material is None:
                 from dynamic_pick_service import detect_all
-                return detect_all(frame,geometry,pose,self.config['materials'])
-            if stop_window is not None:
-                return self.local(frame, geometry, pose, material, previous, stop_window=stop_window)
-            return self.local(frame, geometry, pose, material, previous)
+                result = detect_all(frame,geometry,pose,self.config['materials'])
+            elif stop_window is not None:
+                result = self.local(frame, geometry, pose, material, previous, stop_window=stop_window)
+            else:
+                result = self.local(frame, geometry, pose, material, previous)
+            self.last_source = 'jetson'
+            return result
         import os
         token = os.environ.get('SWUST_WORKER_TOKEN')
         if not token:
@@ -79,10 +84,12 @@ class InferenceBackend:
                 result={c:[np.asarray(p,float) for p in rows] for c,rows in groups.items()}
                 if any(p.shape!=(2,) or not np.isfinite(p).all() for rows in result.values() for p in rows):
                     raise ValueError('DYNAMIC POINT INVALID')
+                self.last_source = 'pc'
                 return result
             points = [np.asarray(p, float) for p in body['points']]
             if any(p.shape != (2,) or not np.isfinite(p).all() for p in points):
                 raise ValueError('DYNAMIC POINT INVALID')
+            self.last_source = 'pc'
             return points
         except HTTPError as exc:
             if exc.code not in (408, 429, 502, 503, 504):

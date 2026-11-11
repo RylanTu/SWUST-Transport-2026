@@ -708,7 +708,10 @@ void robot_run(void)
     }
 
     navigate_temp_to_start(&route_config);
-    hmi_command("click b36,1"); /* 任务结束后显示任务码和统计信息。 */
+    /* 三页屏幕已移除旧单页的b36隐藏按钮。先写全局统计控件，
+     * 再明确打开page2，回库后保留任务码、抓取和放置计数。 */
+    hmi_show_stats(&match_stats, "FINISHED");
+    hmi_command("page 2");
     safe_stop(&match_stats, "FINISHED");
 #endif
 
@@ -1403,14 +1406,26 @@ static float nav_arm_pending_yaw;
 static uint8_t nav_arm_yaw_pending;
 static uint8_t nav_arm_departure_overlap;
 static uint8_t nav_arm_home_push_pending;
+static uint8_t nav_arm_raw_push_pending,nav_arm_raw_push_road_allowed;
 static int nav_arm_poll_retracted(void)
 {
     if(!nav_arm_yaw_pending) {
+        if(nav_arm_raw_push_pending) {
+            /* 只在最后直线且后面无需再改变车身航向时前推；
+             * 回转完成、旧轴动作结束后一次下发完整观察位，不阻塞底盘。 */
+            if(!nav_arm_raw_push_road_allowed || !PID_arrival_push_ready() ||
+               !yuantai_motion_done() || !arm_axes_motion_done()) return 0;
+            move_all1(DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_PUSH_MM:(float)RAW_DEBUG_READY_PUSH_MM,
+                      ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
+                      DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_YAW_DEG:ARM_FORWARD_YAW_DEG,13);
+            nav_arm_raw_push_pending=0;
+            return 1;
+        }
         if(!nav_arm_home_push_pending) return 1;
         /* 回库转臂完成后，在底盘前台继续发起前推，不等待滑台到位。 */
         if(!yuantai_motion_done()) return 0;
         move_all1(START_PROJECTION_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
-                  ARM_LIFT_SPEED_RPM,200,ARM_HOME_YAW_DEG,13);
+                  ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,ARM_HOME_YAW_DEG,13);
         nav_arm_home_push_pending=0;
         return 1;
     }
@@ -1420,7 +1435,7 @@ static int nav_arm_poll_retracted(void)
     set_yuantai_rate(nav_arm_pending_yaw,ARM_PREPARATION_RATE_DEG_S);
     nav_arm_yaw_pending=0;
     nav_arm_departure_overlap=0;
-    return nav_arm_home_push_pending ? 0:1;
+    return (nav_arm_home_push_pending || nav_arm_raw_push_pending) ? 0:1;
 }
 static void nav_arm_queue_retracted_yaw(float yaw, uint8_t departure_overlap)
 {
@@ -1437,7 +1452,7 @@ void start_projection_prepare(void)
     hmi_show_stats(&match_stats, "START POSE");
     delay_ms1(START_PROJECTION_PUSH_DELAY_MS);
     move_all(START_PROJECTION_PUSH_MM, ARM_PUSH_SPEED_RPM, 200,
-             0, ARM_LIFT_SPEED_RPM, 200, START_PROJECTION_YAW_DEG, 13);
+             0, ARM_LIFT_SPEED_RPM, ARM_LIFT_TRANSFER_ACCEL, START_PROJECTION_YAW_DEG, 13);
     start_projection_pending = 1;
 #endif
 }
@@ -1450,20 +1465,20 @@ void start_projection_restore(void)
 #if NAV_ARM_PREPARATION_ACTIVE
     /* 此回调由底盘启动后调用：收回和行驶并行，收完再旋转。 */
     move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
-              ARM_LIFT_SPEED_RPM,200,arm_yaw_estimated_deg(),13);
+              ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,arm_yaw_estimated_deg(),13);
     set_wukuaipingtai_Angle(NAV_TRAY_READY_ANGLE_DEG,500);
     nav_arm_queue_retracted_yaw(ARM_TRAY_YAW_DEG,1);
     start_projection_pending = 0;
     return;
 #endif
     /* 保持收拢角先收滑台，再转回原位；升降始终为0，不重新定义轴零点。 */
-    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, ARM_LIFT_TRANSFER_ACCEL,
              START_PROJECTION_YAW_DEG, 13);
     /* 滑台已收回，转盘与机械臂同时恢复原位。 */
     /* 当前空载准备模式恢复后仍为0度，不能退回旧的60度。 */
     set_wukuaipingtai_Angle(NAV_ARM_PREPARATION_ACTIVE ? TRAY_TRAVEL_ANGLE_DEG :
                           TRAY_LEGACY_BOOT_ANGLE_DEG, 300);
-    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+    move_all(0, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, ARM_LIFT_TRANSFER_ACCEL,
              ARM_LEGACY_BOOT_YAW_DEG, 13);
     while (!wukuaipingtai_motion_done()) delay_ms1(2);
     start_projection_pending = 0;
@@ -2164,9 +2179,14 @@ static void nav_arm_begin_arrival(int target)
     /* 空载联调保持前推当前位置，回转不以滑台收到底为先决条件。
      * 本函数只在前台末直线窗口或到站调用，不等待轴运动。 */
     nav_arm_home_push_pending=(target==ST_START);
+    nav_arm_raw_push_pending=(target==ST_RAW);
     if(target==ST_START || nav_arm_yaw_pending || !yuantai_motion_done() ||
        fabsf(arm_yaw_estimated_deg()-nav_arm_ready_yaw(target))>.01f)
         nav_arm_queue_retracted_yaw(nav_arm_ready_yaw(target),0);
+    if(nav_arm_raw_push_pending) {
+        PID_set_prepare_poll(nav_arm_poll_retracted);
+        nav_arm_poll_retracted();
+    }
 #else
     (void)target;
 #endif
@@ -2186,8 +2206,10 @@ static void nav_arm_travel_prepare(void)
 {
 #if NAV_ARM_PREPARATION_ACTIVE
     /* 离站异步收回，与底盘行驶重叠。 */
-    move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
-              ARM_LIFT_SPEED_RPM,200,arm_yaw_estimated_deg(),13);
+    if(!tray_clearance_pending)
+        move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
+                  ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,arm_yaw_estimated_deg(),13);
+    /* 末件松爪后的收回由道路回调执行，不能在这里和回调各发一次。 */
     /* 中途保持当前角；最终回库也在合适的末直线窗口再回73.1度，
      * 避免回转加速度与底盘起步叠加。 */
     /* 完整流程的载料盘保留当前槽位，由工位取放和中心横移负责换位。 */
@@ -2231,8 +2253,12 @@ static void nav_arm_station_prepare(int target)
     nav_arm_begin_arrival(target);
     nav_arm_wait_yaw();
     if(target==ST_RAW) {
-        /* 原料准备需要前推；道路转弯和转臂均已完成。 */
-        move_all(push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        /* 短末直线来不及预伸时到站补做；相同目标只等剩余行程。
+         * 正式取图在这里之后，因此不消费移动中相机的坐标。 */
+        nav_arm_raw_push_road_allowed=1;
+        nav_arm_poll_retracted();
+        move_all(push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        nav_arm_raw_push_pending=0;
     } else {
         /* 三圆相机只随回转：保持料盘持料准备姿态，不为识别改变前推。 */
         push=arm_push_command_position();
@@ -2261,11 +2287,11 @@ static void nav_prepare_arrival(void)
     set_yuantai_Angle(yaw,900.0f);
     if(nav_arrival_target==ST_RAW) {
         /* 准备动作无需等待颜色或任务回复；升降保持0，摄像头转向原料时滑台同步伸出。 */
-        move_all1(40.0f,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        move_all1(40.0f,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
     }
     if(nav_arrival_target==ST_ROUGH || nav_arrival_target==ST_TEMP)
         move_all1(STATION_DETECT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
-                  ARM_LIFT_SPEED_RPM,200,yaw,13);
+                  ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
     if(nav_arrival_target==ST_RAW || nav_arrival_target==ST_TEMP)
         Serial_SendByte('p');
     nav_arm_prepared=1;
@@ -2549,6 +2575,15 @@ static void nav_go_path(const RouteConfig *config, Station target,
             if(fabsf(error)>0.5f) safe_stop(&match_stats,"ARM SIDE ROUTE");
         }
     }
+    /* 只有道路终向已与原料工位一致，才允许末直线提前伸出。
+     * 还有到站原地转向的路线，保留到站后前推。 */
+    nav_arm_raw_push_road_allowed=0;
+    if(target==ST_RAW && path_heading) {
+        float error=road_finish_heading-nav_station_yaw[ST_RAW];
+        while(error>180.0f) error-=360.0f;
+        while(error<-180.0f) error+=360.0f;
+        nav_arm_raw_push_road_allowed=(fabsf(error)<=0.5f);
+    }
     if(target==ST_RAW) {
         char diagnostic[64];
         unsigned used;
@@ -2583,8 +2618,11 @@ static void nav_go_path(const RouteConfig *config, Station target,
     /* 此开关只包住本次阻塞道路运动；到站旋转及其他路线恢复通用航向参数。 */
     /* 中心横移与料盘收至0度并行；不等待料盘插值，不打断底盘动作。 */
     if(center_through) {
-        set_wukuaipingtai_Angle(0.0f,500);
+        /* 跨中心前先让空爪退出车盘，避免换盘扫到夹爪。
+         * 标记先置位，使收臂回调不再索引60度；到站准备仍恢复60度。 */
         nav_tray_center_stowed=1;
+        if(tray_clearance_pending) finish_empty_tray_clearance();
+        set_wukuaipingtai_Angle(0.0f,500);
     }
     PID_set_center_cross_heading(center_through);
     i = 1;
@@ -3043,7 +3081,7 @@ void raw_prefetch_first(uint8_t batch)
     /* 导航已独立启动观察位准备动作，后续只等待剩余动作，不重发两轴目标。 */
     /* 首次到原料区解析任务码后请求颜色；后续到站可提前请求。 */
     if (raw_prefetched_batch != batch) safe_stop(&match_stats, "RAW PREFETCH");
-    move_all(DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_PUSH_MM:40.0f, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+    move_all(DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_PUSH_MM:40.0f, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, ARM_LIFT_TRANSFER_ACCEL,
              DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_YAW_DEG:YAW_RAW_CENTER_ANGLE_DEG, 13);
 }
 uint8_t raw_take_prefetched_first(uint8_t batch)
@@ -3159,7 +3197,7 @@ uint8_t align_station_once(uint8_t coarse_command, uint8_t fine_command)
 uint8_t align_station(uint8_t coarse_command, uint8_t fine_command)
 {
     uint8_t attempt;
-    move_all(STATION_DETECT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    move_all(STATION_DETECT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
              YAW_PROCESS_CENTER_ANGLE_DEG,13);
     /* 首次尝试加一次完整重试；每轮在当前姿态重新识别，不回旧位置，也不复用上轮增益。 */
     for(attempt=0;attempt<2;++attempt) {
@@ -3283,10 +3321,10 @@ static uint8_t arm_prepare_rough_pickup(const PlacementPose *released,
      * 保留原有80mm抬升净空；不降低高度，不走穿过中间物块的直线。
      * 两端都是地面工位，空爪随后沿旋转轴圆弧转移，无需先缩到10mm。 */
     move_all(released->push_mm,ARM_PUSH_SPEED_RPM,200,
-             clearance,ARM_LIFT_SPEED_RPM,200,released->yaw_command_deg,13);
+             clearance,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,released->yaw_command_deg,13);
     /* 空爪已高于地面物块，可旋转与推出同步；夹着物块或转向车上时不能复用此路径。 */
     move_all(pickup->push_mm,ARM_PUSH_SPEED_RPM,200,
-             clearance,ARM_LIFT_SPEED_RPM,200,pickup->yaw_command_deg,13);
+             clearance,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,pickup->yaw_command_deg,13);
     return 1;
 }
 #endif
@@ -3295,7 +3333,7 @@ static uint8_t arm_prepare_rough_pickup(const PlacementPose *released,
 
 static uint8_t rough_first_pickup_slot, rough_pickup_prepared_slot;
 static uint8_t rough_pickup_transition_pending;
-/* 首块料在三圆识别期间保持夹紧；只允许匹配的阶段/槽位消费一次。 */
+/* 三圆定位成功后夹起首件；只允许匹配的阶段/槽位消费一次。 */
 static uint8_t held_alignment_ready,held_alignment_stage,held_alignment_slot;
 static uint8_t tray_platform_for_slot(const uint8_t ground_slots[3], uint8_t slot);
 
@@ -3320,24 +3358,31 @@ static void na_last(uint8_t task);
 #ifndef ARM_MOTION_ASYNC_H
 #define ARM_MOTION_ASYNC_H
 /* 步进轴是否到位依靠保守时间估算，不是编码器反馈；同一轴上一个动作完成后才能接收新目标。 */
-/* 经过车盘边界时沿外圈进入/退出。先抬升，外伸量复用原料回车的55mm。
- * 只在越过车盘防碰角后改变到地面槽位的伸出量。 */
+/* 回车盘取55mm；从车盘转出只会预备粗加工取回位。
+ * 按实际取回姿态查找，不把其他阶段的前推量混入；回停车角则收至10mm。 */
+static float arm_station_push_at_yaw(float yaw)
+{
+    unsigned slot;
+    if(fabsf(yaw-placement_tray.yaw_command_deg)<0.1f)
+        return placement_tray.push_mm;
+    for(slot=0;slot<3;slot++)
+        if(fabsf(placement_rough_pickup[slot].yaw_command_deg-yaw)<0.1f)
+            return placement_rough_pickup[slot].push_mm;
+    return ARM_RETRACT_PUSH_MM;
+}
+
+/* 先竖直抬离，再在当前角度达到所需伸出量，随后整段平滑回转。
+ * 回转结束才收至目标前推，下降由调用方执行。 */
 static void arm_cross_tray(float push,float yaw,float target_yaw,
                            uint16_t push_speed,uint16_t lift_speed)
 {
-    float outer=placement_tray.push_mm+RAW_TRAY_BYPASS_EXTRA_MM;
-    float edge=placement_tray.yaw_command_deg+20.0f;
-    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
-    if(fabsf(yaw-placement_tray.yaw_command_deg)<0.1f) {
-        move_all(outer,push_speed,200,0,lift_speed,200,edge,13);
-        move_all(outer,push_speed,200,0,lift_speed,200,TRAY_INDEX_ARM_CLEAR_YAW_DEG,13);
-        move_all(outer,push_speed,200,0,lift_speed,200,target_yaw,13);
-    } else {
-        move_all(outer,push_speed,200,0,lift_speed,200,yaw,13);
-        move_all(outer,push_speed,200,0,lift_speed,200,TRAY_INDEX_ARM_CLEAR_YAW_DEG,13);
-        move_all(outer,push_speed,200,0,lift_speed,200,edge,13);
-        move_all(placement_tray.push_mm,push_speed,200,0,lift_speed,200,target_yaw,13);
-    }
+    float target_push=arm_station_push_at_yaw(target_yaw);
+    float turn_push=fmaxf(push,target_push);
+    move_all(push,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+    move_all(turn_push,push_speed,220,0,lift_speed,240,yaw,13);
+    /* move_all内使用现有400度/秒缓起停插值。 */
+    move_all(turn_push,push_speed,220,0,lift_speed,240,target_yaw,13);
+    move_all(target_push,push_speed,220,0,lift_speed,240,target_yaw,13);
 }
 
 static void arm_retract_begin(float push,int lift,float yaw,float folded_yaw,
@@ -3353,27 +3398,27 @@ static void arm_retract_begin(float push,int lift,float yaw,float folded_yaw,
         int gate=lift>ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
         /* 滑台全程不越过20mm边界，升降可直接到旋转允许高度，无需先停在31mm。 */
         move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,gate,
-                    lift_speed,200,yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         arm_wait_lift();
         /* 滑台收回时独立执行剩余升降；旋转仍须等待滑台让出空间，禁止在完全伸出时转臂。 */
         move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
-                    lift_speed,200,yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         arm_wait_push();
         move_all1(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
-                    lift_speed,200,folded_yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,folded_yaw,13);
         arm_wait_lift();
         /* 升降已回到软件零位，可在旋转期间继续收滑台。 */
         move_all1(ARM_RETRACT_PUSH_MM,push_speed,200,0,
-                    lift_speed,200,folded_yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,folded_yaw,13);
     } else {
         /* 滑台和升降位于禁止并行的角落时，必须依次运动。 */
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,lift,
-                    lift_speed,200,yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         if(lift>ARM_YAW_START_LIFT_MM)
             move_all(ARM_RETRACT_PUSH_MM,push_speed,200,ARM_YAW_START_LIFT_MM,
-                        lift_speed,200,yaw,13);
+                        lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         move_all1(ARM_RETRACT_PUSH_MM,push_speed,200,0,
-                    lift_speed,200,folded_yaw,13);
+                    lift_speed,ARM_LIFT_TRANSFER_ACCEL,folded_yaw,13);
     }
     /* 离站前两步进轴应完成动作；机械臂抬起并收回后，可随底盘移动继续旋转，不能覆盖未完成的轴目标。 */
     arm_wait_push();
@@ -3383,8 +3428,11 @@ static void arm_retract_overlap(float push,int lift,float yaw,float folded_yaw,
                                 uint16_t push_speed,uint16_t lift_speed)
 {
     arm_retract_begin(push,lift,yaw,folded_yaw,push_speed,lift_speed);
-    if(fabsf(folded_yaw-placement_tray.yaw_command_deg)>=0.1f)
-        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,folded_yaw,13);
+    /* 涉及车盘的回转已在arm_cross_tray到达下一动作的前推位置。
+     * 不得再收至10mm，否则随后取料又会伸出，造成伸—收—伸。 */
+    if(fabsf(yaw-placement_tray.yaw_command_deg)>=0.1f &&
+       fabsf(folded_yaw-placement_tray.yaw_command_deg)>=0.1f)
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,folded_yaw,13);
 }
 #endif
 
@@ -3395,6 +3443,7 @@ static void arm_retract_overlap(float push,int lift,float yaw,float folded_yaw,
 /* INLINE_BEGIN arm_motion_boundary.h */
 #ifndef ARM_MOTION_BOUNDARY_H
 #define ARM_MOTION_BOUNDARY_H
+#include <math.h>
 
 /* 调用前机械臂已转到目标角，滑台在起始位、升降为0；并行路径始终避开滑台≤20mm且升降≤30mm的区域，路点预留1mm余量。 */
 static void arm_approach_pose(float start_push, float push, int lift,
@@ -3405,23 +3454,23 @@ static void arm_approach_pose(float start_push, float push, int lift,
     {
         if (start_push <= ARM_PARALLEL_PUSH_MIN_MM)
             move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
-                     lift_speed,200,yaw,13);
-        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+                     lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,240,yaw,13);
     }
     else if (lift > ARM_PARALLEL_LIFT_MIN_MM)
     {
         move_all(start_push,push_speed,200,ARM_PARALLEL_LIFT_WAYPOINT_MM,
-                 lift_speed,200,yaw,13);
-        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+                 lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,240,yaw,13);
     }
     else
     {
-        move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
-        move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+        move_all(push,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        move_all(push,push_speed,200,lift,lift_speed,240,yaw,13);
     }
 }
 
-/* 升降回到0、滑台回到10mm；并行段在禁止区域外结束，最后一段分别运动。 */
+/* 一般收臂回高位10mm；回车盘停在55mm，从车盘转出则停在下一取回位。 */
 static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
                                     float folded_yaw, uint16_t push_speed,
                                     uint16_t lift_speed)
@@ -3434,34 +3483,34 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
         int waypoint_lift = lift > ARM_PARALLEL_LIFT_MIN_MM ?
                             ARM_PARALLEL_LIFT_WAYPOINT_MM : lift;
         move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,
-                 waypoint_lift,lift_speed,200,yaw,13);
+                 waypoint_lift,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         if (waypoint_lift > ARM_YAW_START_LIFT_MM)
             move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,
-                     ARM_YAW_START_LIFT_MM,lift_speed,200,yaw,13);
+                     ARM_YAW_START_LIFT_MM,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         /* 滑台停在让位路点，机械臂旋转与升降最后24mm同时进行，然后再收滑台。 */
         move_all(ARM_PARALLEL_PUSH_WAYPOINT_MM,push_speed,200,0,
-                 lift_speed,200,folded_yaw,13);
-        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                 lift_speed,ARM_LIFT_TRANSFER_ACCEL,folded_yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,
                  folded_yaw,13);
     }
     else if (lift > ARM_PARALLEL_LIFT_MIN_MM)
     {
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,
-                 ARM_PARALLEL_LIFT_WAYPOINT_MM,lift_speed,200,yaw,13);
+                 ARM_PARALLEL_LIFT_WAYPOINT_MM,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,
-                 ARM_YAW_START_LIFT_MM,lift_speed,200,yaw,13);
-        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                 ARM_YAW_START_LIFT_MM,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,
                  folded_yaw,13);
     }
     else
     {
         /* 短行程也可能靠近夹具，不能在任意滑台位置转臂；先收至10mm。 */
         move_all(ARM_RETRACT_PUSH_MM,push_speed,200,lift,
-                 lift_speed,200,yaw,13);
+                 lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
         if (lift > ARM_YAW_START_LIFT_MM)
             move_all(ARM_RETRACT_PUSH_MM,push_speed,200,ARM_YAW_START_LIFT_MM,
-                     lift_speed,200,yaw,13);
-        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,200,
+                     lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+        move_all(ARM_RETRACT_PUSH_MM,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,
                  folded_yaw,13);
     }
 #endif
@@ -3471,8 +3520,8 @@ static void arm_retract_pose_to_yaw(float push, int lift, float yaw,
 static void arm_stack_approach_pose(float push, int lift, float yaw,
                                     uint16_t push_speed, uint16_t lift_speed)
 {
-    move_all(push,push_speed,200,0,lift_speed,200,yaw,13);
-    move_all(push,push_speed,200,lift,lift_speed,200,yaw,13);
+    move_all(push,push_speed,200,0,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+    move_all(push,push_speed,200,lift,lift_speed,240,yaw,13);
 }
 
 /* 松爪后先抬到码垛上方，再向内收回。 */
@@ -3483,7 +3532,12 @@ static void arm_stack_retract_pose(float push, int lift, float yaw, float next_y
      * 到旋转允许高度后，余下上抬与收滑台重叠，旋转仍等滑台让位。
      * 对更高的放置面不额外向下运动。 */
     int gate=lift>ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM:lift;
-    move_all(push,push_speed,200,gate,lift_speed,200,yaw,13);
+    if(fabsf(next_yaw-placement_tray.yaw_command_deg)<0.1f) {
+        /* 回车盘的公共路径本就先竖直升到0，不再插入68→24的短停。 */
+        arm_retract_pose_to_yaw(push,lift,yaw,next_yaw,push_speed,lift_speed);
+        return;
+    }
+    move_all(push,push_speed,200,gate,lift_speed,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
     arm_retract_pose_to_yaw(push,gate,yaw,next_yaw,push_speed,lift_speed);
 }
 
@@ -3494,24 +3548,23 @@ static void arm_stack_retract_pose(float push, int lift, float yaw, float next_y
 static void complete_last_tray_transfer(float push,int lift,float yaw)
 {
     uint16_t waited = 0;
-    int lifted = lift > ARM_YAW_START_LIFT_MM ? ARM_YAW_START_LIFT_MM : lift;
+    (void)lift; /* 本动作统一一次竖直升到最高位，再回车盘。 */
     /* 松爪前保持最终目标槽位；颜色优先模式下最后一个物块可能属于任意转盘槽位。 */
-    move_all(push,ARM_PUSH_SPEED_RPM,200,lifted,ARM_LIFT_SPEED_RPM,200,yaw,13);
-    arm_retract_begin(push,lifted,yaw,
+    move_all(push,ARM_PUSH_SPEED_RPM,220,0,ARM_LIFT_SPEED_RPM,240,yaw,13);
+    arm_retract_begin(push,0,yaw,
                             placement_tray.yaw_command_deg,ARM_FINAL_RETRACT_SPEED_RPM,ARM_LIFT_SPEED_RPM);
     /* 物块松开放到车上后才允许底盘开始导航。 */
     while (!yuantai_motion_done() && waited < 1500)
     { delay_ms1(20); waited += 20; }
     if (!yuantai_motion_done()) safe_stop(&match_stats, "ARM YAW TIMEOUT");
     wait_tray_index();
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
              placement_tray.yaw_command_deg,13);
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
              placement_tray.yaw_command_deg,13);
+    (void)arm_lift_release_ready(); /* 只记录，不拦截开爪。 */
     set_zhuashou_kai(); /* 阻塞到松爪PWM插值完成。 */
-    /* 开走前只完成竖直脱离，不横向拖动物块；后续收滑台留给行驶期间。 */
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
-             placement_tray.yaw_command_deg,13);
+    /* 已松爪入盘，立即允许导航；空爪上抬与收回由行驶回调完成。 */
     tray_clearance_pending = 1;
 }
 
@@ -3519,11 +3572,14 @@ static void complete_last_tray_transfer(float push,int lift,float yaw)
 void finish_empty_tray_clearance(void)
 {
     if (!tray_clearance_pending) return;
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    /* 保持当前前推先竖直脱离已放物块；这段与底盘道路运动并行。
+     * 不先强制推到55mm，兼容已在高位或已部分收回的入口。 */
+    move_all(arm_push_command_position(),ARM_PUSH_SPEED_RPM,220,0,
+             ARM_LIFT_SPEED_RPM,240,placement_tray.yaw_command_deg,13);
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,
              placement_tray.yaw_command_deg,13);
-    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
-             placement_tray.yaw_command_deg,13);
-    set_wukuaipingtai_weizhi(1);
+    /* 收前推完成后再索引料盘，避免抬升时长估算偏短导致夹爪扫碰物块。 */
+    if(!nav_tray_center_stowed) set_wukuaipingtai_weizhi(1);
     /* 保持取料角，下一站准备直接从这里开始，不绕回73.1度。 */
     tray_clearance_pending = 0;
 }
@@ -3651,7 +3707,7 @@ static uint8_t raw_height_collect_ordered(uint8_t batch,const TaskPlan *plan,Mat
     uint8_t picked,i,colour,destination; float u,v,push,yaw,lift;
     raw_tray_begin(&raw_tray_inventory,plan->color_order[batch]);
     if(!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,YAW_RAW_CENTER_ANGLE_DEG,13);
         Serial_ClearRxPacket();raw_pending_request(raw_colour_bit(plan->color_order[batch][0]));
     }
     set_zhuashou_kai();
@@ -3672,7 +3728,7 @@ static uint8_t raw_height_collect_ordered(uint8_t batch,const TaskPlan *plan,Mat
         }
         /* 摄像头和机械臂已离开转盘，可同时转盘定位；下降到转盘前必须等转盘到位。 */
         set_wukuaipingtai_weizhi(destination);
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,yaw,13);
         arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
         if(RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,picked,stats,push,lift,yaw)) {
@@ -3682,20 +3738,21 @@ static uint8_t raw_height_collect_ordered(uint8_t batch,const TaskPlan *plan,Mat
         arm_retract_pose_to_yaw(push,(int)lift,yaw,placement_tray.yaw_command_deg,
                                 ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         RAW_HEIGHT_WAIT_TRAY();
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
                  placement_tray.yaw_command_deg,13);
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
                  placement_tray.yaw_command_deg,13);
+        (void)arm_lift_release_ready();
         set_zhuashou_kai();raw_tray_commit(&raw_tray_inventory,colour);
         stats->grasp_ok++;hmi_show_stats(stats,0);
         if(picked<2) {
-            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,
                      placement_tray.yaw_command_deg,13);
-            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,YAW_RAW_CENTER_ANGLE_DEG,13);
             Serial_ClearRxPacket();raw_pending_request(raw_colour_bit(plan->color_order[batch][picked+1]));
         }
     }
-    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,
              placement_tray.yaw_command_deg,13);
     set_wukuaipingtai_weizhi(1);
     return 1;
@@ -3715,7 +3772,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
 #endif
     /* 优先使用导航阶段预取坐标；未预取时先转到原料视野，再请求坐标。 */
     if (!RAW_HEIGHT_FIRST_POSITION_READY(batch)) {
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,YAW_RAW_CENTER_ANGLE_DEG,13);
         Serial_ClearRxPacket();
         Serial_SendByte((uint8_t)('j'+batch*3));
     }
@@ -3732,28 +3789,29 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
         v=(Serial_RxPacket[4]-'0')*1000+(Serial_RxPacket[5]-'0')*100+(Serial_RxPacket[6]-'0')*10+Serial_RxPacket[7]-'0';
         if(!raw_height_solve(u,v,&push,&yaw,&lift)) { hmi_show_vision_state("RAW UNREACHABLE");return 0; }
         /* 先在安全准备位转到目标角，再推进和升降。 */
-        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,yaw,13);
         arm_approach_pose(40.0f,push,(int)lift,yaw,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
         grip_close_and_wait();
         if (RAW_HEIGHT_LAST_GRASP_COMPLETE(batch,slot,stats,push,lift,yaw)) return 1;
         arm_retract_pose_to_yaw(push,(int)lift,yaw,
                                 placement_tray.yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,220,
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
                  placement_tray.yaw_command_deg,13);
-        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,
+        move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
                  placement_tray.yaw_command_deg,13);
+        (void)arm_lift_release_ready();
         set_zhuashou_kai();stats->grasp_ok++;hmi_show_stats(stats,0);
         if(slot<2) {
-            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+            move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,
                      placement_tray.yaw_command_deg,13);
-            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,YAW_RAW_CENTER_ANGLE_DEG,13);
+            move_all(40,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,YAW_RAW_CENTER_ANGLE_DEG,13);
             /* 机械臂及摄像头转稳后才请求新坐标，避免转盘或回转途中的画面误判为蓝色。 */
             Serial_ClearRxPacket();
             Serial_SendByte((uint8_t)('j'+batch*3+slot+1));
         }
     }
     /* 原料离站滑台收至10mm；最后放料已在车上角度，不再额外转回原料区。 */
-    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,240,
              placement_tray.yaw_command_deg,13);
     set_wukuaipingtai_weizhi(1);
     return 1;
@@ -3797,15 +3855,13 @@ static void place_from_platform(uint8_t platform, uint8_t slot, uint8_t stage,
 		place_slot(slot,stage,next_yaw,next_platform);
 		return;
 	}
-	/* 上一动作必须使机械臂抬起并收回。 */
-	/* 上一槽位已抬起并收回后，直接转到车上取料角，跳过中间回原位动作。 */
+	/* 上一放置的外圈回程已到车盘取料角、最高位和55mm。
+     * 不再55→10→55往返；等待盘索引完成后仅竖直下降。 */
 	set_wukuaipingtai_weizhi(platform);
-	move_all(ARM_RETRACT_PUSH_MM, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
-	         placement_tray.yaw_command_deg, 13);
 	wait_tray_index(); /* 转盘未停稳时禁止伸出滑台。 */
-	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, ARM_LIFT_TRANSFER_ACCEL,
 	         placement_tray.yaw_command_deg, 13);
-	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, TRAY_PICKUP_LIFT_MM, ARM_LIFT_SPEED_RPM, 200,
+	move_all(placement_tray.push_mm, ARM_PUSH_SPEED_RPM, 200, TRAY_PICKUP_LIFT_MM, ARM_LIFT_SPEED_RPM, 240,
 	         placement_tray.yaw_command_deg, 13);
 	grip_close_and_wait();
 	place_slot(slot, stage, next_yaw, next_platform);
@@ -3818,16 +3874,19 @@ static uint8_t hold_first_station_piece(uint8_t platform,uint8_t slot,uint8_t st
     if(held_alignment_ready || !placement_stage_ready(stage) ||
        platform<1 || platform>3 || slot<1 || slot>3) return 0;
 
+    /* 到站为空爪高位：料盘换位与前推同时进行，均完成后才定位。 */
     set_wukuaipingtai_weizhi(platform);
+    move_all1(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
+              placement_tray.yaw_command_deg,13);
+    arm_wait_push();
+    arm_wait_lift();
     wait_tray_index();
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
-             placement_tray.yaw_command_deg,13);
     /* 先在空爪高位完成定位，成功后才下降取首件。 */
     if(!nav_station_visual_align()) return 0;
     move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_PICKUP_LIFT_MM,
-             ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
+             ARM_LIFT_SPEED_RPM,240,placement_tray.yaw_command_deg,13);
     grip_close_and_wait();
-    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
              placement_tray.yaw_command_deg,13);
     held_alignment_stage=stage;
     held_alignment_slot=slot;
@@ -4058,16 +4117,19 @@ static uint8_t placement_stage_ready(uint8_t stage)
 	return 1;
 }
 
-/* 抬离车上物块后转向工位；转出120度且升降回0，才提前推出。
- * 平放只提前到21mm，让后续推出和下降仍可并行；码垛先在最高位伸到目标，
- * 避免带料掠过已放好的上层物块。最终下降仍等旋转插值结束。 */
+/* 前推以实际放置姿态为准，无额外外伸再收回的避让路点。 */
 static float arm_turn_to_place(const PlacementPose *pose,uint8_t stage)
 {
-    float outer=placement_tray.push_mm+RAW_TRAY_BYPASS_EXTRA_MM;
+    float push=arm_push_command_position();
+    float turn_push=fmaxf(push,pose->push_mm);
     (void)stage;
-    arm_cross_tray(placement_tray.push_mm,placement_tray.yaw_command_deg,
-                   pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-    return outer;
+    move_all(push,ARM_PUSH_SPEED_RPM,220,0,ARM_LIFT_SPEED_RPM,240,
+             placement_tray.yaw_command_deg,13);
+    move_all(turn_push,ARM_PUSH_SPEED_RPM,220,0,ARM_LIFT_SPEED_RPM,240,
+             placement_tray.yaw_command_deg,13);
+    /* 步进轴已经完成伸出；只有放置回转加长缓起停，不影响回收。 */
+    arm_place_yaw(pose->yaw_command_deg);
+    return turn_push;
 }
 
 static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
@@ -4075,34 +4137,36 @@ static void place_slot(uint8_t slot, uint8_t stage, float next_yaw,
 {
 	const PlacementPose *poses = placement_slots(stage);
 	const PlacementPose *pose;
-    int turn_lift;
-    float prepared_push;
 	if (!poses || slot < 1 || slot > 3 || !placement_stage_ready(stage))
 		safe_stop(&match_stats, "PLACE POSE UNSET");
 	pose = &poses[slot - 1];
     if(held_alignment_ready) {
         held_alignment_ready=0;
-        prepared_push=arm_turn_to_place(pose,stage);
+        /* 提前预约下一槽位，TIM2仍在越过防碰角后才启动料盘。
+         * 不等整段回转结束后再预约，料盘可与剩余转臂/放料并行。 */
         if(next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,TRAY_INDEX_ARM_CLEAR_YAW_DEG);
+        arm_turn_to_place(pose,stage);
     } else {
-	/* 35→24一次上抬11mm，合并原35→27→24两个短段；至少抬离8mm后才旋转。 */
-    turn_lift=TRAY_PICKUP_TURN_LIFT_MM < ARM_YAW_START_LIFT_MM ?
-                  TRAY_PICKUP_TURN_LIFT_MM : ARM_YAW_START_LIFT_MM;
-	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,turn_lift,ARM_LIFT_SPEED_RPM,200,
-	         placement_tray.yaw_command_deg,13);
+    /* 一次上抬到最高位，避免35→24→0两次短动作各自加减速。
+     * 前推不变，脱离车盘物块后才开始伸出和旋转。 */
+    move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
+             placement_tray.yaw_command_deg,13);
 	/* 机械臂向外转到实际120°后，TIM2才启动转盘，避免已抓物块撞上下一物块。 */
 	if (next_platform) set_wukuaipingtai_after_arm_yaw(next_platform,
                                       TRAY_INDEX_ARM_CLEAR_YAW_DEG);
-    /* 车上取料位保持1mm，转出车盘范围后把准备推出藏在剩余旋转中。 */
-    prepared_push=arm_turn_to_place(pose,stage);
+    /* 从实测车盘取料位外伸避让，转向地面槽位。 */
+    arm_turn_to_place(pose,stage);
     }
-	if (stage == PLACE_STAGE_TEMP_STACK)
-		arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
-		                        ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-	else
-		arm_approach_pose(prepared_push,pose->push_mm,pose->lift_mm,
-		                  pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
-	set_zhuashou_kai();
+    /* 平放恢复前推/下降并行；码垛先在高位对准下层物块。 */
+    if(stage==PLACE_STAGE_TEMP_STACK) {
+        arm_stack_approach_pose(pose->push_mm,pose->lift_mm,pose->yaw_command_deg,
+                                ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    } else {
+        arm_approach_pose(arm_push_command_position(),pose->push_mm,pose->lift_mm,
+                         pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+    }
+    (void)arm_lift_release_ready(); /* 只记录，不拦截开爪。 */
+    set_zhuashou_kai();
 	/* 粗加工最后放置直接过渡到第一次地面取回；其他放置和暂存松爪仍正常收臂。 */
     if(stage==PLACE_STAGE_ROUGH && rough_pickup_transition_pending) {
         rough_pickup_transition_pending=0;
@@ -4132,11 +4196,13 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
     if(rough_pickup_prepared_slot==task) {
         rough_pickup_prepared_slot=0;
         move_all(pose->push_mm,ARM_PUSH_SPEED_RPM,200,pose->lift_mm,
-                 ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
+                 ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,pose->yaw_command_deg,13);
     } else {
         rough_pickup_prepared_slot=0;
-        move_all(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,pose->yaw_command_deg,13);
-        arm_approach_pose(ARM_RETRACT_PUSH_MM,pose->push_mm,pose->lift_mm,
+        /* 上一个回程已在外圈转到本槽角度；不要再110→10→槽位。
+         * 保持已下发的滑台位置，完成高位/回转后直接到取料位上方。 */
+        move_all(arm_push_command_position(),ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,pose->yaw_command_deg,13);
+        arm_approach_pose(arm_push_command_position(),pose->push_mm,pose->lift_mm,
                           pose->yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
     }
 	grip_close_and_wait();
@@ -4151,11 +4217,12 @@ static void na_impl(uint8_t task,uint8_t last,float next_yaw)
                             pose->yaw_command_deg,placement_tray.yaw_command_deg,
                             ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
 	wait_tray_index();
-	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,200,
+	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
 	         placement_tray.yaw_command_deg,13);
-	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,200,
+	move_all(placement_tray.push_mm,ARM_PUSH_SPEED_RPM,200,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,
 	         placement_tray.yaw_command_deg,13);
-	set_zhuashou_kai();
+	(void)arm_lift_release_ready(); /* 只记录，不拦截开爪。 */
+    set_zhuashou_kai();
 	/* 松爪插值完成后立即收回。 */
 	/* 空爪抬离转盘并达到旋转门槛后，转向下一地面取料位；其余升降同时回0。 */
 	arm_retract_pose_to_yaw(placement_tray.push_mm,TRAY_DROPOFF_LIFT_MM,

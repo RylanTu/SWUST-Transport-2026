@@ -58,7 +58,9 @@ class ControlsTests(unittest.TestCase):
     def test_gripper_switches_auto_to_short_exposure_once(self):
         from vision_capture import Cameras
         cameras=Cameras()
-        with patch.dict(q.os.environ,{'SWUST_GRIPPER_PHASE_EXPOSURE':'1','SWUST_GRIPPER_EXPOSURE_US':'1200'}), \
+        with patch.dict(q.os.environ,{'SWUST_GRIPPER_PHASE_EXPOSURE':'1',
+                                      'SWUST_GRIPPER_EXPOSURE_US':'1200',
+                                      'SWUST_GRIPPER_BLUE_EXPOSURE_US':'1800'}), \
              patch('qr_capture.configure_positioning_controls') as control:
             self.assertTrue(cameras.set_material_exposure(overview=True))
             self.assertFalse(cameras.set_material_exposure(overview=True))

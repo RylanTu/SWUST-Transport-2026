@@ -31,6 +31,7 @@ void PID_car_move_distance(float x,float y,float angel,float speed);
 void PID_car_move_distance_profile(float x,float y,float angle,float speed,
                                   void (*work)(void),uint32_t ramp_ms,uint32_t brake_ms);
 int PID_arrival_straight_ready(void);
+int PID_arrival_push_ready(void);
 void PID_car_move_distance_with_work(float x,float y,float angel,float speed,
                                      void (*work)(void));
 uint8_t PID_car_move_curve(float first_x, float first_y,

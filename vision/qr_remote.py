@@ -52,7 +52,7 @@ class RemoteQR:
                     raise ValueError('Invalid task')
                 if value:
                     print('QR_REMOTE ms=%.1f value=%s' % ((time.monotonic()-begin)*1000, value), flush=True)
-                return None if value is None else dict(kind='qr', value=value, confidence=None)
+                return None if value is None else dict(kind='qr', value=value, confidence=None, compute_source='pc')
             except (OSError, http.client.HTTPException, ValueError, TypeError, cv2.error) as exc:
                 self.close()
                 self.retry_at = time.monotonic() + 2.0
@@ -61,4 +61,5 @@ class RemoteQR:
             if isinstance(frame, bytes):
                 from qr_mjpeg import decode_jpeg
                 frame = decode_jpeg(frame)
-            return read_moving_task_qr(frame)
+            found = read_moving_task_qr(frame)
+            return dict(found, compute_source='jetson') if found is not None else None

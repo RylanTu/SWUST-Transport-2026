@@ -23,10 +23,13 @@ static int placement_stage_ready(int stage) { (void)stage; return 1; }
 static void safe_stop(void *s,const char *why) { (void)s;(void)why;assert(0); }
 static void move_all(float p,int ps,int pa,int l,int ls,int la,float y,int ys)
 { (void)p;(void)ps;(void)pa;(void)l;(void)ls;(void)la;(void)y;(void)ys; }
-static void arm_approach_pose(float start,float p,int l,float y,int ps,int ls)
-{ (void)start;(void)p;(void)l;(void)y;(void)ps;(void)ls;assert(!closed); }
+static float arm_push_command_position(void) { return placement_tray.push_mm+RAW_TRAY_BYPASS_EXTRA_MM; }
+static void arm_stack_approach_pose(float p,int l,float y,int ps,int ls)
+{ (void)p;(void)l;(void)y;(void)ps;(void)ls;assert(!closed); }
+static void arm_approach_pose(float start,float p,int l,float y,uint16_t ps,uint16_t ls){(void)start;arm_stack_approach_pose(p,l,y,ps,ls);}
 static void grip_close_and_wait(void) { ++closed; }
 static void wait_tray_index(void) { assert(closed && !released); }
+static int arm_lift_release_ready(void) { return 1; }
 static void set_zhuashou_kai(void) { assert(closed && !released); ++released; }
 static void arm_retract_pose_to_yaw(float p,int l,float y,float next,int ps,int ls)
 {

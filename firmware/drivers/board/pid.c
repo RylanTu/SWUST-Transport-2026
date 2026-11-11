@@ -172,6 +172,20 @@ int PID_arrival_straight_ready(void)
     return arm_body_linear && !route_curve_active;
 }
 
+/* 原料前推只允许最后一个直线子段，不能借用转臂的1.5秒局部窗口。
+ * 先前直线即便足够长，后面还有弯时也不能提前伸出。 */
+int PID_arrival_push_ready(void)
+{
+    float start=0,distance;
+    unsigned i;
+    if(!PID_arrival_straight_ready()) return 0;
+    if(!arm_body_motion_active || !route_path_active) return 1;
+    if(!route_path.count || route_path.parts[route_path.count-1].radius!=0) return 0;
+    for(i=0;i+1<route_path.count;i++) start+=route_path.parts[i].length;
+    distance=route_feed_distance(&route_feed,(float)real_time);
+    return distance>=start;
+}
+
 static int pid_arm_wait_before_body(int rotating, float w)
 {
     if(pid_departure_parallel) return 0;

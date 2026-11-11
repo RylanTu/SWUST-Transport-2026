@@ -7,7 +7,7 @@ def function(name):
  while depth:
   depth+=(s[i]=='{')-(s[i]=='}');i+=1
  return s[m.start():i]
-yaw=function('set_yuantai_Angle')+function('set_yuantai_rate')+function('servo_update')
+yaw='static '+function('set_yuantai_profile')+function('set_yuantai_Angle')+function('set_yuantai_rate')+function('servo_update')
 for name in ('set_yuantai_Angle','set_zhuashou_Angle','set_wukuaipingtai_Angle'):
  assert '-=' not in function(name),name
 harness=r"""
@@ -20,6 +20,7 @@ typedef struct {float target_angle,current_angle,start_angle;int time,t,moving_f
 static void write_angle(float a){(void)a;}
 static Servo_t yuantai;
 static int dynamic_yaw_active;
+static float yaw_profile_ramp=0.15f;
 static uint32_t irq_mask;
 static uint32_t __get_PRIMASK(void){return irq_mask;}
 static void __disable_irq(void){irq_mask=1;}
@@ -27,6 +28,20 @@ static void __set_PRIMASK(uint32_t m){irq_mask=m;}
 """
 suite=r"""
 int main(void) {
+ /* 放置两端更柔和，时长同步增加，峰值速度仍为400度/秒。 */
+ float r=ARM_PLACE_RAMP_FRACTION;
+ float duration=servo_profile_duration_ramp(180,400,100,r);
+ float ramp_previous=0;
+ assert(r>SERVO_RAMP_FRACTION && r<0.5f);
+ assert(fabsf(duration-(180000.0f/(400.0f*(1.0f-r))))<0.01f);
+ for(int i=1;i<=1000;i++) {
+   float t=i/1000.0f, value=servo_profile_position_ramp(t,r);
+   assert(value>=ramp_previous && value<=1);
+   assert((value-ramp_previous)*180/(duration/1000000.0f)<400.1f);
+   ramp_previous=value;
+ }
+ assert(ramp_previous==1);
+
  float cases[]={0,25.8f,30,54.9f,134,182,229,360};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
   dynamic_yaw_active=1;

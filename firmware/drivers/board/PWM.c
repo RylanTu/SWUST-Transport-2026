@@ -7,6 +7,7 @@
 #include "tray_yaw_gate.h"
 #include "robot_config.h"
 #include "servo_motion_profile.h"
+#include "station_arc_profile.h"
 static TrayYawGate tray_yaw_gate={0};
 
 typedef struct {
@@ -23,6 +24,7 @@ static volatile uint32_t pwm_elapsed_ms = 0;
 static volatile uint32_t yaw_last_motion_ms = 0;
 
 static volatile uint8_t dynamic_yaw_active;
+static float yaw_profile_ramp=ARM_RETURN_RAMP_FRACTION;
 static volatile float dynamic_yaw_target;
 static float dynamic_yaw_speed;
 Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
@@ -142,7 +144,7 @@ void servo_update(Servo_t *servo) {
 				servo->t = 0;
 				servo->moving_flag = 0;
 			} else {
-                s = servo_profile_position((float)tau);
+                s = servo==&yuantai ? servo_profile_position_ramp((float)tau,yaw_profile_ramp) : servo_profile_position((float)tau);
                 servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
 			}	
         servo->SetServoAngle(servo->current_angle);
@@ -155,10 +157,11 @@ void servo_update(Servo_t *servo) {
 //77.4度为初始位置
 static void set_yuantai_profile(float target, float rate){
     float time;
+    yaw_profile_ramp=ARM_RETURN_RAMP_FRACTION;
     dynamic_yaw_active=0;
     yuantai.start_angle=yuantai.current_angle;
     yuantai.t=0;
-    time=servo_profile_duration(fabsf(target-yuantai.current_angle),rate,100.0f);
+    time=servo_profile_duration_ramp(fabsf(target-yuantai.current_angle),rate,100.0f,yaw_profile_ramp);
     Servo_t *servo = &yuantai;
 	if(target<0.0f){
 		target = 0.0f;
@@ -219,8 +222,23 @@ void set_yuantai_rate(float target, float rate)
         __set_PRIMASK(mask);return;
     }
     set_yuantai_Angle(target,0);
-    yuantai.time=(int)ceilf(servo_profile_duration(fabsf(target-yuantai.start_angle),rate,100.0f));
+    yuantai.time=(int)ceilf(servo_profile_duration_ramp(fabsf(target-yuantai.start_angle),rate,100.0f,yaw_profile_ramp));
     __set_PRIMASK(mask);
+}
+
+/* 放置专用曲线：原子设置时长与曲线，回收命令自动恢复通用曲线。 */
+int yuantai_motion_done(void);
+void arm_place_yaw(float target)
+{
+    uint32_t mask=__get_PRIMASK();
+    if(!isfinite(target) || target<0.0f || target>360.0f) return;
+    __disable_irq();
+    set_yuantai_profile(target,ARM_SERVO_RATE_DEG_S);
+    yaw_profile_ramp=ARM_PLACE_RAMP_FRACTION;
+    yuantai.time=ceilf(servo_profile_duration_ramp(fabsf(target-yuantai.start_angle),
+                     ARM_SERVO_RATE_DEG_S,100.0f,yaw_profile_ramp));
+    __set_PRIMASK(mask);
+    while(!yuantai_motion_done()) delay_ms1(2);
 }
 
 void set_yuantai_calibration_angle(float target)
@@ -230,6 +248,7 @@ void set_yuantai_calibration_angle(float target)
     yuantai.start_angle=yuantai.current_angle;
     yuantai.target_angle=target;
     yuantai.t=0;
+    yaw_profile_ramp=SERVO_RAMP_FRACTION;
     yuantai.time=1000.0f;
     yuantai.moving_flag=1;
 }
@@ -448,9 +467,10 @@ static int arm_begin_pose(float push,uint16_t ps,uint8_t pa,float lift,
 {
     double duration;
     uint32_t pr,lr,yr;
-    pa=230; la=240;
+    /* 使用调用方的加速度，不能覆盖工位缓起停参数。 */
     if(ls<2000) ls=2000;
-    if(ls>3200) ls=3200;
+    if(ls>ARM_LIFT_SPEED_LIMIT_RPM) ls=ARM_LIFT_SPEED_LIMIT_RPM;
+    if(ps>ARM_AXIS_SPEED_LIMIT_RPM) ps=ARM_AXIS_SPEED_LIMIT_RPM;
     /* 重复未完成目标保留剩余时间；改变目标不能覆盖未完成的相对步进指令。 */
     if(!axis_motion_same(&push_motion,push) ||
        fabsf(arm_push_command_position()-push)>0.01f) {
@@ -491,6 +511,52 @@ int move_all1(float push,uint16_t ps,uint8_t pa,float lift,uint16_t ls,
 
 /* 仅为PWM插值角，回转机构没有实测角度编码器。 */
 float arm_yaw_estimated_deg(void) { return yuantai.current_angle; }
+
+/* 工位外圈连续回转。调用者已完成竖直抬离；径向只发一个完整目标，
+ * 避免逐小段相对指令和过渡角反复启停。20度净空条件保持不变。 */
+void arm_tray_transition(float push,float yaw,float target_yaw,
+                         float edge,uint16_t push_speed,int departing)
+{
+    float span=fabsf(target_yaw-yaw),fraction,gate,duration,radial_ms;
+    float start_push=arm_push_command_position();
+    uint32_t start,now,last;
+    int sent=0;
+    arm_wait_push();
+    if(span<0.1f || edge<=fminf(yaw,target_yaw) || edge>=fmaxf(yaw,target_yaw)) {
+        /* 非标准短角度不外推过渡角。保留保守的先伸缩再回转。 */
+        move_all(push,push_speed,STATION_TRANSFER_PUSH_ACCEL,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+        set_yuantai_rate(target_yaw,STATION_TRANSFER_YAW_RATE_DEG_S);
+        while(!yuantai_motion_done()) delay_ms1(2);
+        return;
+    }
+    fraction=fabsf(edge-yaw)/span;
+    gate=station_arc_gate_time(fraction);
+    radial_ms=fabsf(push-start_push)<0.01f ? 0.0f :
+        (float)shengjiang_move_delay(floorf(fabsf(push-start_push)*25.465f),
+                                     STATION_TRANSFER_PUSH_ACCEL,push_speed);
+    duration=station_arc_duration(span,STATION_TRANSFER_YAW_RATE_DEG_S,radial_ms,gate,departing);
+    start=pwm_millis();last=start-20U;
+    for(;;) {
+        float t;
+        now=pwm_millis();t=(float)(uint32_t)(now-start)/duration;
+        if(!sent && (departing || (arm_yaw_estimated_deg()<=edge))) {
+            double actual_duration=pingtui_control(push,push_speed,STATION_TRANSFER_PUSH_ACCEL);
+            axis_motion_record(&push_motion,push,pwm_millis(),(float)actual_duration);
+            sent=1;
+        }
+        /* CAN调用耗时后重新取时，不能用旧时间推进角度。 */
+        now=pwm_millis();t=(float)(uint32_t)(now-start)/duration;
+        if(now-last>=20U || t>=1.0f) {
+            arm_yaw_path_sample(yaw+copysignf(station_arc_sample((float)(uint32_t)(now-start),
+                span,STATION_TRANSFER_YAW_RATE_DEG_S,radial_ms,gate,departing),target_yaw-yaw));
+            last=now;
+        }
+        if(t>=1.0f && sent) break;
+        delay_ms1(2);
+    }
+    arm_wait_push(); /* 最后一步仍等待单次径向指令完成，禁止未落位就下降。 */
+}
+
 
 /* 连续目标按400度每秒限速推进，不反复重启普通S曲线。 */
 void arm_yaw_track_target(float angle)

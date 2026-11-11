@@ -409,6 +409,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
     检测粗加工区/暂存区三组同心圆的中间位。
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
     """
+    cameras.station_compute_source = None
     fine = precision == "fine"
     try:
         target = load_station_target() if calibrated_target is None else calibrated_target
@@ -424,10 +425,12 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
             center = batch_locate(cameras, calibrated_camera, target)
         except StationImageRejected as exc:
             # 图像连续拒绝不能伪装成网络故障并重开相机、再等待本地8秒。
+            cameras.station_compute_source = 'pc'
             print('STATION_IMAGE_REJECTED %s' % exc, flush=True)
             send('STATION UNSTABLE', MSG_ERROR)
             return False
         if center is not None:
+            cameras.station_compute_source = 'pc'
             from held_station_profile import held_metric_packet
             try:
                 packet = held_metric_packet(center, target, calibrated_camera, False, metric_tenths=metric_tenths)
@@ -501,6 +504,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
         last_frame = frame
         frames_read += 1
         diagnostics = {}
+        cameras.station_compute_source = 'jetson'
         tick = time.monotonic()
         if fine:
             result = station_joint_center(

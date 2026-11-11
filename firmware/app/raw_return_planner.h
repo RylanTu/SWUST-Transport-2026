@@ -234,6 +234,10 @@ static int raw_return_fixed_slot(float push,float yaw,float drop_push,float drop
     if(!raw_return_geometry_valid(g) || !isfinite(push) || !isfinite(yaw) ||
        !isfinite(drop_push) || !isfinite(drop_yaw) || yaw<=g->tray_guard_yaw ||
        g->tray_guard_yaw<=drop_yaw+20) return 0;
+    /* 实测起点允许一个视觉指令量化单位（0.1mm）的边界误差。
+     * 只归一化规划目标，运行层仍按原始编码器起点换算绝对脉冲。 */
+    if(push<g->push_min-0.1f || push>g->push_max+0.1f) return 0;
+    push=fminf(g->push_max,fmaxf(g->push_min,push));
     raw_return_xy(g,push,yaw,&x,&y);
     if(hypotf(x-g->cx,y-g->cy)<1) return 0;
     phase=raw_return_stopped_phase(atan2f(y-g->cy,x-g->cx));

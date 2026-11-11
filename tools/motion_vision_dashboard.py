@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
 from station_result_view import ROOT, ARCHIVE, list_batches, load_result
-from vision_display_state import select_task, visual_stage, station_numbers
+from vision_display_state import compute_location, select_task, visual_stage, station_numbers
 
 # 深色视觉面板，任务状态决定结果画面。
 BG='#0c1017';PANEL='#151c26';TEXT='#edf2f7';MUTED='#93a3b8';ACCENT='#69b7ff';LINE='#273345'
@@ -88,6 +88,8 @@ def run_dashboard(preview=False, snapshot=None):
     image_panel=tk.Frame(content,bg=PANEL,highlightbackground=LINE,highlightthickness=1);image_panel.pack(side='left',fill='both',expand=True)
     image_header=tk.Frame(image_panel,bg=PANEL);image_header.pack(fill='x',padx=16,pady=12)
     image_title=label(image_header,'采集图像',17);image_title.pack(side='left')
+    compute_label=label(image_header,'识别计算位置  暂无记录',13,ACCENT)
+    compute_label.pack(side='right')
     canvas=tk.Canvas(image_panel,bg='#080d18',highlightthickness=0);canvas.pack(fill='both',expand=True,padx=12)
     image_note=label(image_panel,'等待识别画面',10,MUTED,anchor='w')
     image_note.pack(fill='x',padx=16,pady=10)
@@ -169,6 +171,7 @@ def run_dashboard(preview=False, snapshot=None):
             elif kind in ('log','error'):
                 append_log(value)
                 if kind=='error':
+                    compute_label.config(text='识别计算位置  暂无记录')
                     status.set(value[:140]);stage_title.config(text='连接异常');stage_detail.config(text='请查看运行日志');strip.config(bg='#722f39',highlightbackground='#a34b58');stage_title.config(bg='#722f39');stage_detail.config(bg='#722f39')
             elif kind=='status':
                 last_status=value
@@ -193,7 +196,15 @@ def run_dashboard(preview=False, snapshot=None):
                     for control in controls.winfo_children():control.config(state='normal' if task_view=='station' else 'disabled')
                     accept.config(text='等待当前任务结果');correction.config(text='—');metrics.config(text='—');timing.config(text='上传 — ms\n识别 — ms')
                     if task_view=='station':load(force=True)
-                status.set(('● 已连接' if value['service']=='active' else '○ 服务未启动')+'    ·    '+{'qr':'动态扫码','station':'三圆定位','grasp':'三停位抓取'}.get(task_view,'等待任务'))
+                location = compute_location(task_view, value) if phase in ('qr','station','grasp','error') else '暂无记录'
+                compute_label.config(text='识别计算位置  '+location)
+                missing_ports = value.get('pc_missing_ports', [])
+                if missing_ports:
+                    ports = '、'.join(map(str, missing_ports))
+                    status.set(f'电脑识别未就绪（{ports}），请点击「启动视觉」')
+                    stage_detail.config(text=f'电脑识别端口 {ports} 未就绪')
+                else:
+                    status.set(('● 已连接' if value['service']=='active' else '○ 服务未启动')+'    ·    '+{'qr':'动态扫码','station':'三圆定位','grasp':'三停位抓取'}.get(task_view,'等待任务'))
                 qr.config(text=str(value.get('qr_result') or '—').replace('+', '  +  \n'))
                 if task_view=='grasp':
                     grasp=value.get('grasp') or {}
@@ -278,6 +289,7 @@ def run_dashboard(preview=False, snapshot=None):
         for panel in (qr_card,result_card,timing_card):panel.pack_forget()
     root.after(200,pump)
     if not preview:
+        start()
         threading.Thread(target=poll,daemon=True).start()
     if snapshot:
         def save():

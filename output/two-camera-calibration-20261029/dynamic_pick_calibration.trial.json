@@ -685,7 +685,7 @@
     "disk": "规则名义点+车边距盘边30mm（按停车点偏移推算），最终抓取用视觉目标"
   },
   "source_sha256": {
-    "firmware/app/robot_config.h": "df921abec1b1394bdcac5020809b72abf938b7e79e606a6dfad4f3b3c555fd76",
+    "firmware/app/robot_config.h": "eaa0ad5fb8ed624dad5dc9bee7d65a3ea0048224236a1d33b904bdcab18534a0",
     "output/two-camera-calibration-20261029/dot_grasp_mapping.trial.json": "60dd4decb2876ae1062914a376d8d46fc63fd9a613d17c158d08eb8bfc3e146d",
     "output/two-camera-calibration-20261029/indexed_search.rule-trial.json": "a66a1896a0451ed1f4144d2f14a00ab9c8371d4a360ba47a19385b1fae33db38",
     "output/two-camera-calibration-20261029/arm_servo_positions.json": "b41b4af80170d2c2737e9e63e567c3fdad0a6559415402a7fea1f5f57868ff7c"

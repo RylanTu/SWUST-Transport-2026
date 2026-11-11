@@ -703,13 +703,10 @@ static int chassis_stream_finish(void)
         }
         if(stream_stop_verified && (stream_finish_ready_mask!=15U || !heading_ready || !stream_finish_flow_ready))
             break; /* 已停稳但未到位，不在原地追赶；交给上层记录并继续。 */
-        /* 超时只追加一次有限制动窗口，不放宽到位验收。
-           追加期限从原期限计算，不能因循环耗时或反复抖动无限延期。 */
-        if(wait>=deadline && !stream_finish_grace) {
-            stream_finish_grace=1;
-            stream_braking=1; /* 超时也必须先进入统一制动，再给有限停稳窗口。 */
+        /* 期限到达即发出制动请求，不再追加停稳等待窗口。 */
+        if(wait>=deadline) {
+            stream_braking=1;
             stream_finish_drive(&state,0,heading_ready,stream_finish_flow_ready);
-            deadline+=NAV_POSITION_SETTLE_GRACE_MS;
         }
     }
     ++stream_finish_timeouts;

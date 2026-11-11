@@ -48,6 +48,18 @@ def visual_stage(state):
     return 'ready', '等待下一步任务', '视觉服务已就绪'
 
 
+def compute_location(task, state):
+    if task == 'grasp':
+        source = (state.get('grasp') or {}).get('compute_source')
+    elif task == 'qr':
+        source = state.get('qr_compute_source')
+    elif task == 'station':
+        source = state.get('station_compute_source')
+    else:
+        source = None
+    return {'pc': '电脑本机', 'jetson': 'Jetson'}.get(source, '暂无记录')
+
+
 def station_numbers(data):
     """格式化同一识别批次的数据，不将缺失值伪装为零。"""
     def pair(value):

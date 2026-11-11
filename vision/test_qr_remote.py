@@ -30,10 +30,13 @@ class RemoteTests(unittest.TestCase):
   remote=RemoteQR(server.server_port,'test')
   try:
    with patch('qr_remote.read_moving_task_qr',side_effect=AssertionError('unexpected fallback')):
-    for _ in range(2):self.assertEqual(remote.decode(frame)['value'],'123+123+213+321')
+    for _ in range(2):
+     result=remote.decode(frame)
+     self.assertEqual(result['value'],'123+123+213+321')
+     self.assertEqual(result['compute_source'],'pc')
    invalid=RemoteQR(server.server_port,'wrong')
    with patch('qr_remote.read_moving_task_qr',return_value={'value':'local'}) as local:
-    self.assertEqual(invalid.decode(frame)['value'],'local')
+    self.assertEqual(invalid.decode(frame)['compute_source'],'jetson')
     self.assertEqual(invalid.decode(frame)['value'],'local')
     self.assertEqual(local.call_count,2)
    invalid.close()

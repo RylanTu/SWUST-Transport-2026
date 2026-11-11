@@ -17,7 +17,7 @@ static RoutePathProfile route_path;
 static int route_feed;
 static float distance,future_distance;
 static float route_feed_distance(const int*p,float t){(void)p;(void)t;return t>(float)real_time ? future_distance:distance;}
-'''+c_function(s,'PID_arrival_straight_ready')+c_function(s,'pid_arm_wait_before_body')+r'''
+'''+c_function(s,'PID_arrival_straight_ready')+c_function(s,'PID_arrival_push_ready')+c_function(s,'pid_arm_wait_before_body')+r'''
 int main(void){
  RoutePathPoint points[]={{0,0},{1400,0},{1400,1400}};
  assert(route_path_build(&route_path,points,3,150));
@@ -32,13 +32,13 @@ int main(void){
  pid_departure_parallel=0;
  assert(pid_arm_wait_before_body(1,1));
  route_path_active=1;real_time=2000;
- distance=0;future_distance=100;assert(PID_arrival_straight_ready());
+ distance=0;future_distance=100;assert(PID_arrival_straight_ready());assert(!PID_arrival_push_ready());
  future_distance=route_path.parts[0].length+1;assert(!PID_arrival_straight_ready());
  float start=route_path.length-route_path.parts[route_path.count-1].length;
  distance=start-.01f;assert(!PID_arrival_straight_ready());
- distance=start;future_distance=route_path.length;assert(PID_arrival_straight_ready());
- route_path_active=0;route_curve_active=1;assert(!PID_arrival_straight_ready());
- route_curve_active=0;arm_body_linear=0;assert(!PID_arrival_straight_ready());
+ distance=start;future_distance=route_path.length;assert(PID_arrival_straight_ready());assert(PID_arrival_push_ready());
+ route_path_active=0;route_curve_active=1;assert(!PID_arrival_straight_ready());assert(!PID_arrival_push_ready());
+ route_curve_active=0;arm_body_linear=0;assert(!PID_arrival_straight_ready());assert(!PID_arrival_push_ready());
  arm_body_linear=1;assert(PID_arrival_straight_ready());
  arm_body_motion_active=0;assert(PID_arrival_straight_ready());
  return 0;

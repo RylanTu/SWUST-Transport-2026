@@ -15,10 +15,13 @@
 #define DYNAMIC_GRASP_ENCODER_PULSES_PER_REV 3200.0f
 #define ARM_PUSH_SPEED_RPM 600
 #define ARM_LIFT_SPEED_RPM 600
+#define RAW_PICK_LIFT_UP_ACCEL 240U
 #define YAW_RAW_CENTER_ANGLE_DEG 180
 #define RAW_PICK_OBSERVE_PUSH_MM 118.8f
 #define RAW_PICK_OBSERVE_YAW_DEG 284.4f
 #define TRAY_DROPOFF_LIFT_MM 35
+#define ARM_TRANSFER_AXIS_ACCEL 255U
+#define ARM_LIFT_TRANSFER_ACCEL 200U
 #define RAW_PICK_PUSH_TRAVEL_RPM 2000U
 #define RAW_PICK_PUSH_SCAN_RPM 800U
 #define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 200.f
@@ -76,7 +79,9 @@ uint32_t can_motion_failure_count(void){return failed_batch;}
 void arm_can_diagnostic(uint8_t a,uint32_t *q,uint32_t *r,uint32_t *id,uint8_t *d,uint8_t *b){(void)a;*q=*r=*id=0;*d=0;memset(b,0,8);}
 static void delay_ms1(unsigned ms){clock_ms+=ms;}
 uint32_t arm_position_snapshot(uint8_t addr,int32_t *p){*p=encoder[addr];return encoder_seq[addr];}
+static unsigned carry_lift_pending,feedback_during_lift;
 uint32_t arm_position_timed_snapshot(uint8_t addr,int32_t *p,uint32_t *ms){
+    if(addr==6 && carry_lift_pending)feedback_during_lift++;
     /* 模拟取本轮now之后、读CAN快照之前，中断带来晚1ms的新反馈。 */
     if(mode==15 && sends && addr==5 && !snapshot_interrupt_injected){
         snapshot_interrupt_injected=1;clock_ms++;encoder_ms[addr]=clock_ms;encoder_seq[addr]++;
@@ -89,7 +94,8 @@ static void set_yuantai_rate(float a,float rate){
     assert(rate==RAW_SCAN_YAW_RATE_DEG_S || (batch_tray_requests && rate==RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S));
     yaw=a;
 }
-static unsigned carry_samples,carry_freeze,travel_commands,carry_lift_pending,parallel_plan_checks;
+static uint8_t tray_clearance_pending;
+static unsigned carry_samples,carry_freeze,travel_commands,parallel_plan_checks;
 void arm_yaw_path_sample(float a){assert(!carry_lift_pending);yaw=a;carry_samples++;}
 void arm_yaw_loaded_target(float target){
     if(batch_tray_requests>1 && target==placement_tray.yaw_command_deg) {
@@ -200,7 +206,8 @@ static void move_all1(float p,int a,int b,int l,int c,int d,float y,int e){
     move_all(p,a,b,l,c,d,y,e);carry_lift_pending=1;
 }
 static void arm_wait_lift(void){carry_lift_pending=0;}
-static void set_zhuashou_kai(void){
+static int arm_lift_release_ready(void) { return 1; }
+void set_zhuashou_kai(void){
     if(batch_tray_requests && yaw==RAW_PICK_OBSERVE_YAW_DEG){closed=0;sends=0;}
 }
 static void set_wukuaipingtai_weizhi(int p){(void)p;}
@@ -272,7 +279,8 @@ int main(void){
     TaskPlan plan={{{1,2,3},{1,2,3}}};MatchStats stats={0};
     assert(dynamic_collect_batch(0,&plan,&stats));
     assert(batch_tray_requests==3 && batch_retracts==0 && batch_outer_turns==0 && carry_samples>10 && stats.grasp_ok==3);
-    assert(parallel_plan_checks==3);
+    assert(parallel_plan_checks==3 && feedback_during_lift>0);
+    assert(tray_clearance_pending && command_push==placement_tray.push_mm && command_lift==TRAY_DROPOFF_LIFT_MM);
     reset(0);yaw=283.5f;fallback_warnings=0;carry_samples=0;
     assert(raw_carry_to_tray(25.4f,283.5f,clock_ms-10000U,2));
     assert(carry_samples>0 && fallback_warnings==0); /* 静盘模式不因过去时间扩大障碍。 */

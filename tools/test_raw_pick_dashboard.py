@@ -1,5 +1,6 @@
 """统一桌面入口的模式路由测试，不连接设备。"""
 import sys
+import hashlib
 import json
 import tempfile
 from types import SimpleNamespace
@@ -8,13 +9,15 @@ from pathlib import Path
 from unittest.mock import Mock,MagicMock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'vision'))
 import motion_vision_ui as ui
-from vision_display_state import visual_stage,select_task
+from vision_display_state import compute_location,visual_stage,select_task
 
 
 class DashboardTests(unittest.TestCase):
     def test_active_trial_connect_does_not_deploy_or_restart(self):
         c=MagicMock()
-        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.return_value=(ui.ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_bytes()
+        config=(ui.ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_bytes()
+        manifest={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ui.ROOT/'vision').glob('*.py')}
+        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.side_effect=[config,json.dumps(manifest).encode()]
         with patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
              patch.object(ui,'command',return_value='active'),patch('start_raw_pick_worker.start'), \
              patch('start_station_batch_worker.main'), \
@@ -63,13 +66,19 @@ class DashboardTests(unittest.TestCase):
             svc.scanner=Mock()
             svc.scanner.snapshot.return_value=('123+123+213+321',None)
             svc.scanner.running.return_value=False
+            svc.scanner.result_source.return_value='pc'
             svc.dynamic=SimpleNamespace(indexed=SimpleNamespace(phase='scan'),
-                indexed_pose=np.array([40.,0.,283.5]),color=1,session=1)
+                indexed_pose=np.array([40.,0.,283.5]),color=1,session=1,compute_source='jetson')
             for session in (1,None):
                 svc.dynamic.session=session;svc.last_publish=0
                 svc.publish()
                 state=json.loads(Path(folder,'status.json').read_text(encoding='utf8'))
                 self.assertEqual(state['qr_result'],'123+123+213+321')
+                self.assertEqual(state['qr_compute_source'],'pc')
+                self.assertEqual(state['grasp']['compute_source'],'jetson')
+                self.assertEqual(compute_location('qr',state),'电脑本机')
+                self.assertEqual(compute_location('grasp',state),'Jetson')
+                self.assertEqual(compute_location('station',state),'暂无记录')
                 self.assertEqual(state['grasp']['pose'],[40.,0.,283.5])
                 self.assertEqual(state['grasp']['session'],session)
 

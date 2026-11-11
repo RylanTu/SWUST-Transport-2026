@@ -49,6 +49,7 @@ class MovingTaskScanner:
         self.stop = threading.Event()
         self.cancelled = False
         self.value = None
+        self.compute_source = None
         self.error = None
 
     def running(self):
@@ -60,11 +61,16 @@ class MovingTaskScanner:
         with self.lock:
             return self.value, self.error
 
+    def result_source(self, value):
+        with self.lock:
+            return self.compute_source if value is not None and value == self.value else None
+
     def start(self, capture=None):
         if self.running():
             return False
         with self.lock:
             self.value = None
+            self.compute_source = None
             self.error = None
             self.cancelled = False
         with self.ready:
@@ -211,6 +217,7 @@ class MovingTaskScanner:
                     if self.cancelled or self.value is not None:
                         return
                     self.value = found["value"]
+                    self.compute_source = found.get("compute_source", "jetson" if remote is None else None)
                 self.stop.set()
                 with self.ready:
                     self.ready.notify_all()

@@ -170,7 +170,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 /* 恢复只抬升，但同步批次仍需完整提交5/6两轴。
                  * 前推目标取本轮实际反馈，保持当前位置，不继续旧追踪目标。 */
                 dyn_absolute(6,(float)origin_p*scale+(push-push0)*25.465f,ARM_PUSH_SPEED_RPM,200,true);
-                dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,200,true);
+                dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,true);
                 Emm_V5_Synchronous_motion(0);
                 if(can_motion_failure_count()!=send_failures) {exit_reason="RETREAT_CAN";break;}
                 continue;
@@ -255,7 +255,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 send_failures=can_motion_failure_count();
                 dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,push_speed,200,true);
             }
-            dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,200,true);
+            dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,true);
             Emm_V5_Synchronous_motion(0);
             /* 前台同步调用有界等待CAN队列完成；已知发送失败时不能继续闭爪或宣告成功。 */
             if(can_motion_failure_count()!=send_failures) {exit_reason="TARGET_CAN";break;}
@@ -340,6 +340,9 @@ static uint8_t raw_carry_to_tray(float push,float yaw,uint32_t grasp_ms,uint8_t 
         RAW_RETURN_PUSH_RATE_MM_S,RAW_RETURN_YAW_RATE_DEG_S,
         TRAY_INDEX_ARM_CLEAR_YAW_DEG,placement_tray.push_mm+RAW_TRAY_BYPASS_EXTRA_MM};
     (void)grasp_ms; /* 固定停位不随抓取时间改变。 */
+    /* 闭爪已完成：先发完整高位目标，让反馈查询和路径计算与抬升重叠。
+     * 回车横向轨迹仍在下面arm_wait_lift()之后才能启动。 */
+    move_all1(push,RAW_PICK_PUSH_TRAVEL_RPM,200,0,ARM_LIFT_SPEED_RPM,RAW_PICK_LIFT_UP_ACCEL,yaw,13);
     old_seq=arm_position_timed_snapshot(6,&origin,&received);
     start=pwm_sample_millis();
     do {
@@ -352,9 +355,7 @@ static uint8_t raw_carry_to_tray(float push,float yaw,uint32_t grasp_ms,uint8_t 
         hmi_show_vision_state("CARRY START FEEDBACK");return 0;
     }
     plan_started=pwm_sample_millis();
-    /* 抬升与纯计算并行；横向动作仍在抬升完成后才开始。
-     * 当前按用户指定的静盘模型，等待多久都不扩大物块的角度扫掠。 */
-    move_all1(push,RAW_PICK_PUSH_TRAVEL_RPM,200,0,ARM_LIFT_SPEED_RPM,200,yaw,13);
+    /* 抬升已在入口启动；当前仍沿用用户指定的静盘回车模型。 */
     if(!raw_return_fixed_slot(push,yaw,placement_tray.push_mm,placement_tray.yaw_command_deg,
                               &geometry,&path,&return_slot)) {
         Serial_Printf("~CARRY:FIXED_RANGE:P%.2f:Y%.2f\n",push,yaw);
@@ -436,7 +437,7 @@ static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchSta
         set_wukuaipingtai_after_arm_yaw(slot+1,TRAY_INDEX_ARM_CLEAR_YAW_DEG);
         /* 回观察位是空载转场；到位后的视觉遍历使用独立慢速参数。 */
         set_yuantai_rate(RAW_PICK_OBSERVE_YAW_DEG,RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S);
-        move_all(RAW_PICK_OBSERVE_PUSH_MM,RAW_OBSERVE_TRANSFER_PUSH_RPM,200,0,ARM_LIFT_SPEED_RPM,200,RAW_PICK_OBSERVE_YAW_DEG,13);
+        move_all(RAW_PICK_OBSERVE_PUSH_MM,RAW_OBSERVE_TRANSFER_PUSH_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,RAW_PICK_OBSERVE_YAW_DEG,13);
         set_zhuashou_kai();
         if(!dynamic_pick_one(plan->color_order[batch][slot],&push,&lift,&yaw)) return 0;
         grasp_ms=raw_grasp_started_ms;
@@ -444,12 +445,15 @@ static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchSta
          * 抬升在回车入口启动，与路径计算并行，避免再串行等待计算。 */
         if(!raw_carry_to_tray(push,yaw,grasp_ms,(uint8_t)(2-slot))) return 0;
         wait_tray_index();
-        move_all(placement_tray.push_mm,RAW_PICK_PUSH_TRAVEL_RPM,220,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,220,placement_tray.yaw_command_deg,13);
+        move_all(placement_tray.push_mm,RAW_PICK_PUSH_TRAVEL_RPM,220,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,placement_tray.yaw_command_deg,13);
+        (void)arm_lift_release_ready();
         set_zhuashou_kai();stats->grasp_ok++;hmi_show_stats(stats,0);
-        move_all(placement_tray.push_mm,RAW_PICK_PUSH_TRAVEL_RPM,200,0,ARM_LIFT_SPEED_RPM,220,placement_tray.yaw_command_deg,13);
+        if(slot<2)
+            move_all(placement_tray.push_mm,RAW_PICK_PUSH_TRAVEL_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,placement_tray.yaw_command_deg,13);
     }
-    move_all(ARM_RETRACT_PUSH_MM,RAW_PICK_PUSH_TRAVEL_RPM,200,0,ARM_LIFT_SPEED_RPM,200,placement_tray.yaw_command_deg,13);
-    set_wukuaipingtai_weizhi(1);
+    /* 三件均已松爪入盘；最后一次上抬和收回留给道路启动后的回调；
+     * 不能提前换盘，回调先收回再索引，并保留中心横移的0度收纳。 */
+    tray_clearance_pending=1;
     return 1;
 }
 #endif

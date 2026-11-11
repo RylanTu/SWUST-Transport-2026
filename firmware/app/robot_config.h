@@ -223,8 +223,8 @@
 #define NAV_COMMON_DECEL_PER_S 0.5
 #define NAV_COMMON_RECOVERY_PER_S 0.25
 #define NAV_POSITION_SETTLE_MS 150U
-/* 四轮位置及航向已达标时，仅追加一次停稳窗口；持续运动仍会超时。 */
-#define NAV_POSITION_SETTLE_GRACE_MS 600U
+/* 用户要求超时不追加等待，保留零值供诊断和测试引用。 */
+#define NAV_POSITION_SETTLE_GRACE_MS 0U
 /* 停车验收：100mm轮约0.98mm/s，避免把1RPM慢爬误判为停稳。 */
 #define NAV_POSITION_SETTLE_PULSES_PER_S 10.0f
 /* 收尾阶段独立于轨迹末周期：共同进度协调四轮，不改变最终位置目标。
@@ -711,6 +711,14 @@ extern const float ARM_RETRACT_PUSH_MM;
 /* 加工及暂存三圆检测前将空夹爪滑台收回。 */
 extern const float STATION_DETECT_PUSH_MM;
 /* 速度单位RPM；升降优先抬起，动作等待时间根据速度重新估算。 */
+/* 当前机构的软件指令上限；不是驱动协议上限或实测带载速度。 */
+#define ARM_AXIS_SPEED_LIMIT_RPM 3200U
+/* 升降独立限速，不随升降提速放宽前推上限。 */
+#define ARM_LIFT_SPEED_LIMIT_RPM 3200U
+/* 前推传动每毫米脉冲较少：降低径向加速度，减少伸缩冲击。 */
+#define ARM_TRANSFER_AXIS_ACCEL 200U
+/* 普通取放升降加速度：短行程优先提高响应，仍保留硬件加减速。 */
+#define ARM_LIFT_TRANSFER_ACCEL 240U
 extern const int ARM_PUSH_SPEED_RPM;
 extern const int ARM_FINAL_RETRACT_SPEED_RPM;
 extern const int ARM_LIFT_SPEED_RPM;
@@ -791,11 +799,12 @@ extern const float RAW_IMAGE_CENTER_V;
 /* 原料中心高位观察：车边距盘边40mm，匹配视觉相机安装偏置反解。
  * 独立于手动标定基准40mm；到站和每个物块抓取入口共用，避免缩回。 */
 #define RAW_PICK_OBSERVE_PUSH_MM 109.4f
-#define RAW_PICK_PUSH_TRAVEL_RPM 2000U  /* 带料回车与放料前推限速。 */
+#define RAW_PICK_LIFT_UP_ACCEL 240U /* 闭爪后完整上抬：提高硬件加速度，保留缓起停。 */
+#define RAW_PICK_PUSH_TRAVEL_RPM ARM_AXIS_SPEED_LIMIT_RPM  /* 带料回车与放料前推限速。 */
 #define RAW_PICK_PUSH_SCAN_RPM 800U    /* 空载遍历慢速，便于观察。 */
 #define RAW_SCAN_YAW_RATE_DEG_S 60.0f
 #define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 300.0f /* 放料后空载回观察位。 */
-#define RAW_OBSERVE_TRANSFER_PUSH_RPM 2000U
+#define RAW_OBSERVE_TRANSFER_PUSH_RPM ARM_AXIS_SPEED_LIMIT_RPM
 #define RAW_RETURN_YAW_RATE_DEG_S 320.0f /* 回车连续曲线峰值，末端仍缓停。 */
 /* 连续回车试验几何。盘心取现有40mm车边距布局；按用户要求视作静盘，
  * 不影响抓取阶段的运动跟踪。60mm包括两块25mm半径+10mm试验余量。
@@ -805,7 +814,7 @@ extern const float RAW_IMAGE_CENTER_V;
 #define RAW_RETURN_CLEARANCE_MM 60.0f
 #define RAW_RETURN_PHASE_ERROR_DEG 3.0f
 #define RAW_RETURN_DISK_SPEED_BOUND_DEG_S 0.0f /* 仅回车避让使用静止假设。 */
-#define RAW_RETURN_PUSH_RATE_MM_S 600.0f /* 轨迹速度，驱动RPM上限仍用2000。 */
+#define RAW_RETURN_PUSH_RATE_MM_S 600.0f /* 轨迹速度，驱动RPM上限用ARM_AXIS_SPEED_LIMIT_RPM。 */
 #define RAW_RETURN_PLAN_BUDGET_MS 250U
 #define RAW_PICK_PUSH_TRACK_RPM 1800U   /* 直降时的前推修正，仍沿用小步限幅。 */
 #define RAW_LOADED_YAW_RATE_DEG_S 120.0f
@@ -814,6 +823,10 @@ extern const float RAW_IMAGE_CENTER_V;
 #define RAW_SIDE_EXIT_OFFSET_DEG 35.0f
 #define RAW_TRAY_BLEND_YAW_DEG 6.0f
 #define RAW_TRAY_BYPASS_EXTRA_MM 55.0f /* 带料从外侧绕过内槽；实际落点仍用placement_tray。 */
+/* 工位取放外圈回转专用；保留全局400度/秒和原料抓取参数。
+ * 减少伸臂带料惯性，同时用连续圆弧消除中途重复起停。需实车验证。 */
+#define STATION_TRANSFER_YAW_RATE_DEG_S 300.0f
+#define STATION_TRANSFER_PUSH_ACCEL 220U /* 工位径向硬件缓起停；不改变底盘。 */
 #define RAW_PICK_OBSERVE_YAW_DEG 284.4f
 extern const int RAW_DEBUG_READY_PUSH_MM;
 extern const int RAW_DEBUG_GRAB_HEIGHT_MM;
@@ -876,6 +889,9 @@ extern const float GRIP_OPEN_TIME_MS;
 extern const float ARM_SERVO_RATE_DEG_S;
 extern const float TRAY_SERVO_RATE_DEG_S;
 extern const float SERVO_RAMP_FRACTION;
+/* 放置回转两端各占35%；普通机械臂回收回转两端各占30%。 */
+#define ARM_RETURN_RAMP_FRACTION 0.30f
+#define ARM_PLACE_RAMP_FRACTION 0.35f
 extern const float GRIP_CLOSE_TIME_MS;
 
 /* 参数实值：修改后重新编译；驱动通过上面的声明共享。 */
@@ -891,7 +907,7 @@ const float NAV_POSITION_PULSES_PER_REV = 3200.0f;
 const int NAV_POSITION_LOOKAHEAD_MS = 150;
 const int NAV_POSITION_START_TIMEOUT_MS = 150;
 const int NAV_POSITION_FINISH_TIMEOUT_MS = 600;
-/* 常规收尾只给一个600ms预算；必要时另用有限制动窗口，不重复等待。 */
+/* 常规收尾只有600ms预算，超时制动后直接返回。 */
 const int NAV_POSITION_FINISH_RETRIES = 0;
 /* 100mm轮约0.79mm轮缘位移，略宽于驱动器默认0.8°到位窗口；不是地面定位精度。 */
 const float NAV_POSITION_TOLERANCE_PULSES = 8.0f;
@@ -929,7 +945,7 @@ const float NAV_HALF_TURN_KD = 0.8f;
 const float NAV_HALF_TURN_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 120.0f : 230.0f;
 const float NAV_TURN_FINAL_KP = 2.0f;
 const float NAV_HALF_TURN_FINAL_KP = 2.0f;
-const float NAV_TURN_FINAL_KI = 0.03f; /* 每50 ms积分增益，仅末段精调使用。 */
+const float NAV_TURN_FINAL_KI = 0.06f; /* 每50 ms积分增益，仅末段精调使用。 */
 const float NAV_TURN_FINAL_KD = 0.4f;
 const float NAV_TURN_FINAL_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 90.0f : 230.0f;
 const float NAV_HALF_TURN_FINAL_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 90.0f : 230.0f;
@@ -938,7 +954,7 @@ const int NAV_TURN_ACCELERATION = NAV_SLOW_TUNING_MODE ? 120 : 150;
 const float NAV_TURN_KP = 4.0f;
 const float NAV_TURN_KD = 8.0f;
 const float NAV_TURN_FINAL_KD = 1.0f;
-const float NAV_TURN_FINAL_KI = 0.03f; /* 每50 ms积分增益，仅末段精调使用。 */
+const float NAV_TURN_FINAL_KI = 0.06f; /* 每50 ms积分增益，仅末段精调使用。 */
 const float NAV_TURN_FINAL_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 90.0f : 170.0f;
 const float NAV_HALF_TURN_FINAL_MAX_OUTPUT = 35.0f;
 const float NAV_TURN_MAX_OUTPUT = NAV_SLOW_TUNING_MODE ? 120.0f : 170.0f;
@@ -998,9 +1014,10 @@ const float NAV_TEMP_TO_RAW_SHORTEN_MM = NAV_RAW_LONGITUDINAL_COMPENSATION(0.0f)
 /* 放置参数，集中定义在本文件。 */
 const float ARM_RETRACT_PUSH_MM = 10.0f;
 const float STATION_DETECT_PUSH_MM = 1.0f;
-const int ARM_PUSH_SPEED_RPM = 1600;
-const int ARM_FINAL_RETRACT_SPEED_RPM = 1200;
-const int ARM_LIFT_SPEED_RPM = 3000;
+/* 前推与升降传动比例不同，不共用最高转速；数值待带载实测验证。 */
+const int ARM_PUSH_SPEED_RPM = ARM_AXIS_SPEED_LIMIT_RPM;
+const int ARM_FINAL_RETRACT_SPEED_RPM = ARM_AXIS_SPEED_LIMIT_RPM;
+const int ARM_LIFT_SPEED_RPM = ARM_AXIS_SPEED_LIMIT_RPM;
 const float ARM_PARALLEL_PUSH_MIN_MM = 20.0f;
 const int ARM_PARALLEL_LIFT_MIN_MM = 30;
 const float ARM_PARALLEL_PUSH_WAYPOINT_MM = 21.0f;
@@ -1013,12 +1030,13 @@ const int ROUGH_TRANSFER_CLEARANCE_MM = 20;
 const int TRAY_PICKUP_CLEARANCE_MM = 8;
 
 /* BEGIN_PLACEMENT_POSES */
-const int TRAY_PICKUP_LIFT_MM = 35;
+const int TRAY_PICKUP_LIFT_MM = 27;
 const int TRAY_DROPOFF_LIFT_MM = 30; /* 用户实调：放料下降30mm，取料仍下降35mm。 */
 const int PLACEMENT_BLOCK_STACK_HEIGHT_MM = 60;
-const PlacementPose placement_tray = {55.0f, 35, ARM_TRAY_YAW_DEG, 1}; /* 已确认取料姿态；放料高度单独使用TRAY_DROPOFF_LIFT_MM。 */
+const PlacementPose placement_tray = {55.0f, 35, ARM_TRAY_YAW_DEG, 1}; /* 已确认取料姿态；这个里面的高度参数被弃用了。 */
 /* 地面槽位沿用原标定角 +103.5°（180° → 283.5°）；滑台前移25mm后，
  * 地面槽位指令减25mm。独立实测的车载料盘姿态不套用这项换算。 */
+
 const PlacementPose placement_rough_flat[3] = {
     {86.5f, 128, 331.3f, 1},
     {21.2f, 128, 283.5f, 1},

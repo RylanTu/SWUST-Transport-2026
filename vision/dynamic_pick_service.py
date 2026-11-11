@@ -532,6 +532,7 @@ class DynamicPickService:
                 if self.continuous and fields[-1] not in ('3', '4', '5', '6', '7'):
                     raise ValueError('DYNAMIC NEED NONBLOCKING MCU V3')
                 self.session = session
+                self.compute_source = None
                 self.color = color
                 self.last_sequence = None
                 self.last_mcu_ms = None
@@ -661,6 +662,8 @@ class DynamicPickService:
                 previous = self.tracker.predict(stamp)
             self.overview_points = None
             overview_hint = None
+            self.compute_source = None
+            self.backend.last_source = None
             inference_started = time.perf_counter()
             input_age_ms = (time.monotonic()-stamp)*1000
             if self.indexed is not None and self.indexed.overview_pending:
@@ -678,6 +681,7 @@ class DynamicPickService:
                     self.overview_points = coarse_color_stops(frame,self.geometry,capture_pose,
                                                                self.settings['materials'],self.indexed.centers)
                     candidates = self.overview_points.get(str(self.color),[])
+                    self.compute_source = 'jetson'
                 else:
                     candidates = []
             elif self.indexed is not None and not self.geometry.c.get('plane_rectified'):
@@ -688,6 +692,8 @@ class DynamicPickService:
                                                  stop_window=self.indexed.disk_window)
             else:
                 candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous)
+            self.compute_source = ('jetson' if overview_hint is not None else
+                                   self.compute_source or self.backend.last_source)
             now = time.monotonic()
             inference_ms = (time.perf_counter()-inference_started)*1000
             if now-getattr(self, 'last_timing_report', 0) >= 1:
@@ -696,6 +702,7 @@ class DynamicPickService:
                        input_age_ms,inference_ms,(now-stamp)*1000),flush=True)
                 self.last_timing_report=now
             if now-stamp > self.limits.max_frame_age:
+                self.compute_source = None
                 if now-self.last_report >= .5:
                     print('DYNAMIC WAIT: inference_frame_age_ms=%.1f' % ((now-stamp)*1000), flush=True)
                     self.last_report = now
@@ -865,6 +872,7 @@ class DynamicPickService:
             stop=int(self.indexed.index),action=action,age_ms=round(age*1000,1),
             capture_pose=list(capture_pose),pose=pose.tolist(),goal=None if goal is None else goal.tolist(),
             requested_push_mm=self.indexed.requested_push_mm,
+            compute_source=getattr(self, 'compute_source', None),
             candidates_xy=[np.asarray(p).tolist() for p in candidates],
             candidates_uv=[project(p) for p in candidates],
             selected_uv=project(selected) if selected is not None else None))

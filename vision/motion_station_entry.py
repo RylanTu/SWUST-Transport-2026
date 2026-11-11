@@ -19,9 +19,12 @@ def make_service(port):
             if now-getattr(self,'last_publish',0)<1: return
             self.last_publish=now
             value,error=self.scanner.snapshot()
+            qr_source = getattr(self.scanner, 'result_source', None)
             state=dict(updated=now, acceptance='manual_unvalidated',
                        qr_result=value or self.task, qr_error=error,
                        qr_running=self.scanner.running(),
+                       qr_compute_source=qr_source(value) if qr_source else None,
+                       station_compute_source=getattr(self.cameras, 'station_compute_source', None),
                        mcu_log=getattr(self,'last_mcu_log',''),
                        command=getattr(self,'last_ui_command','等待发车'),
                        visual_phase=getattr(self,'visual_phase','waiting'),
@@ -33,6 +36,7 @@ def make_service(port):
                 pose=getattr(self.dynamic,'indexed_pose',None)
                 state['grasp']=dict(phase=getattr(indexed,'phase','waiting'),
                     color=getattr(self.dynamic,'color',None),session=self.dynamic.session,
+                    compute_source=getattr(self.dynamic, 'compute_source', None),
                     pose=pose.tolist() if pose is not None else None)
             temp=status_path.with_suffix('.tmp')
             temp.write_text(json.dumps(state,ensure_ascii=False),encoding='utf8')
@@ -90,6 +94,7 @@ def make_service(port):
             if command in ('q','1'):
                 self.visual_phase='qr_processing'
             elif command in ('7','9'):
+                self.cameras.station_compute_source = None
                 self.visual_phase='station_processing'
             elif command.startswith('#H,'):
                 self.visual_phase='station_ready'

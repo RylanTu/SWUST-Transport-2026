@@ -231,8 +231,10 @@ class DynamicOnlineTests(unittest.TestCase):
         args = (np.zeros((480, 640, 3), np.uint8), Geometry(c), [40, 0, 180], {'color': '1'}, None)
         with patch.dict('os.environ', {'SWUST_WORKER_TOKEN': 'test-only'}), patch('dynamic_inference.urlopen', side_effect=TimeoutError):
             self.assertEqual(backend.detect(*args), [])
+            self.assertIsNone(backend.last_source)
             local.assert_not_called()
             self.assertEqual(len(backend.detect(*args)), 1)
+            self.assertEqual(backend.last_source, 'jetson')
             local.assert_called_once()
 
     def test_remote_auth_error_does_not_hide_bad_configuration(self):
@@ -269,6 +271,7 @@ class DynamicOnlineTests(unittest.TestCase):
                                   [40, 0, 180], {'color': '1'}, None,
                                   stop_window=(np.array([160., 10.]), 20.))
         np.testing.assert_allclose(rows, [[161., 10.]])
+        self.assertEqual(backend.last_source, 'pc')
         local.assert_not_called()
 
 

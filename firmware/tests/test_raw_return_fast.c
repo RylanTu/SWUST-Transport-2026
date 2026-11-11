@@ -78,6 +78,15 @@ int main(void)
     }
     g.cx+=10.f;
     assert(raw_return_fixed_slot(199.53f,303.30f,55,155.2f,&g,&p,&slot));
+    assert(raw_return_fixed_slot(0.97f,289.90f,55,155.2f,&g,&p,&slot));
+    assert(p.q[0][0]==g.push_min && slot==0);
+    assert(raw_return_fixed_slot(0.999f,282.30f,55,155.2f,&g,&p,&slot));
+    assert(p.q[0][0]==g.push_min && slot==0);
+    assert(raw_return_fixed_slot(200.03f,303.30f,55,155.2f,&g,&p,&slot));
+    assert(p.q[0][0]==g.push_max);
+    assert(!raw_return_fixed_slot(0.8f,282.30f,55,155.2f,&g,&p,&slot));
+    assert(!raw_return_fixed_slot(200.2f,303.30f,55,155.2f,&g,&p,&slot));
+    assert(raw_return_fixed_slot(199.53f,303.30f,55,155.2f,&g,&p,&slot));
     assert(slot==1);
     verify(&p,&g,1);
     for(i=0;i<6;i++) for(n=0;n<3;n++) {
