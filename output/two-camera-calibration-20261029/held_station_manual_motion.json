@@ -1,0 +1,165 @@
+{
+  "validated": false,
+  "body_mapping_validated": false,
+  "acceptance": "manual_unvalidated",
+  "scope": "motion_only_station",
+  "acceptance_note": "用户人工接受、未完成独立验收；仅纯运动试用，不授权正式抓放",
+  "mount_revision": "guide-forward-25-v1",
+  "camera_role": "station",
+  "camera_moves_with": [
+    "yaw"
+  ],
+  "pickup_yaw_deg": 155.2,
+  "target": [
+    315.40158329716434,
+    248.80391257957177
+  ],
+  "sensor_size": [
+    1920,
+    1080
+  ],
+  "camera": {
+    "camera_matrix": [
+      [
+        304.90641874225565,
+        0.0,
+        320.6722708316451
+      ],
+      [
+        0.0,
+        301.13427425741446,
+        251.73087195136628
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "distortion": [
+      [
+        0.0664698571990266,
+        -0.10154907996912138,
+        0.0023886620556542327,
+        0.0015733876440896706,
+        0.028252138939216846
+      ]
+    ],
+    "body_mm_from_working_pixel": [
+      [
+        -1.1100584936563618,
+        0.10126850793620397
+      ],
+      [
+        -0.08470240383464271,
+        -1.0807601131210522
+      ]
+    ]
+  },
+  "calibration_report": {
+    "held": {
+      "status": "draft_unvalidated",
+      "passed": false,
+      "reference": {
+        "center": [
+          315.40158329716434,
+          248.80391257957177
+        ],
+        "yaw": 155.2,
+        "imu": 0.3,
+        "frame": {
+          "sequence": 7508,
+          "role": "station",
+          "size": [
+            1920,
+            1080
+          ],
+          "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+          "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+          "card": "HJ USB 2.0 Camera"
+        }
+      },
+      "training_count": 4,
+      "validation_count": 0,
+      "jacobian_px_per_mm": [
+        [
+          0.8944582153708306,
+          0.08381179855009896
+        ],
+        [
+          -0.07010136666939334,
+          0.9187061283431085
+        ]
+      ],
+      "correction_mm_per_px": [
+        [
+          -1.1100584936563618,
+          0.10126850793620397
+        ],
+        [
+          -0.08470240383464271,
+          -1.0807601131210522
+        ]
+      ],
+      "samples": [
+        {
+          "actual_mm": [
+            0,
+            -40
+          ],
+          "estimated_mm": [
+            0.4246449861211869,
+            -40.85327055100916
+          ],
+          "residual_mm": 0.9530970556335483
+        },
+        {
+          "actual_mm": [
+            0,
+            30
+          ],
+          "estimated_mm": [
+            0.5661933148282461,
+            28.86230593198781
+          ],
+          "residual_mm": 1.2707960741780429
+        },
+        {
+          "actual_mm": [
+            60,
+            0
+          ],
+          "estimated_mm": [
+            59.65066287907967,
+            -0.36553987352704226
+          ],
+          "residual_mm": 0.5056241916592525
+        },
+        {
+          "actual_mm": [
+            -60,
+            0
+          ],
+          "estimated_mm": [
+            -60.34933712092033,
+            -0.3655398735270341
+          ],
+          "residual_mm": 0.5056241916592467
+        }
+      ],
+      "training_max_mm": 1.2707960741780429,
+      "training_rms_mm": 0.8710092287091171,
+      "condition_number": 1.0310918523643253,
+      "imu_overridden_samples": 0
+    },
+    "binding": {
+      "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+      "card": "HJ USB 2.0 Camera",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "source_digest": "c00f6731d24942a87805a2d61ad435177c872e506bd4d99cc0201836ed8a02f0"
+  }
+}

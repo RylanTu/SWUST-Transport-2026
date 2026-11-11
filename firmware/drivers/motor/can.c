@@ -21,6 +21,18 @@ uint8_t can_RxFlag = 0;
 uint8_t test4 = 0;
 
 __IO CAN_t can = {0};
+/* Arm query diagnostics: IRQ only copies; foreground formats after failure. */
+static volatile uint32_t arm_query_count[2],arm_raw_count[2],arm_raw_id[2];
+static volatile uint8_t arm_raw_dlc[2],arm_raw_bytes[2][8];
+void arm_can_diagnostic(uint8_t addr,uint32_t *queries,uint32_t *received,uint32_t *id,uint8_t *dlc,uint8_t *data)
+{
+    uint32_t saved;unsigned i,index;
+    if(addr<5 || addr>6) return;
+    index=addr-5;saved=__get_PRIMASK();__disable_irq();
+    *queries=arm_query_count[index];*received=arm_raw_count[index];*id=arm_raw_id[index];*dlc=arm_raw_dlc[index];
+    for(i=0;i<8;i++) data[i]=arm_raw_bytes[index][i];
+    __set_PRIMASK(saved);
+}
 static volatile int32_t motor_actual_position[6];
 static volatile uint32_t motor_actual_sequence[6];
 static volatile uint32_t motor_actual_received_ms[6];
@@ -126,6 +138,13 @@ void CAN1_RX0_IRQHandler (void)
      * Do not consume or alter the existing CAN frame used by arm feedback. */
     {
         uint32_t addr=can.CAN_RxMsg.ExtId>>8;
+        if(addr>=5 && addr<=6) {
+            unsigned i,index=addr-5;
+            ++arm_raw_count[index];arm_raw_id[index]=can.CAN_RxMsg.ExtId;
+            arm_raw_dlc[index]=can.CAN_RxMsg.DLC;
+            for(i=0;i<8;i++) arm_raw_bytes[index][i]=can.CAN_RxMsg.Data[i];
+        }
+
         if(can.CAN_RxMsg.IDE==CAN_Id_Extended &&
            (can.CAN_RxMsg.ExtId&255)==0 && addr>=1 && addr<=6 &&
            can.CAN_RxMsg.DLC==7 && can.CAN_RxMsg.Data[0]==0x36 &&
@@ -164,6 +183,7 @@ void can_SendCmd(__IO uint8_t *cmd,uint8_t len)
     unsigned context=__get_IPSR()!=0;
     if(!cmd || len<3 || len>CAN_TX_CMD_MAX) return;
     saved=can_tx_lock();
+    if(cmd[0]>=5 && cmd[0]<=6 && cmd[1]==0x36) ++arm_query_count[cmd[0]-5];
     ticket=can_enqueue(cmd,len,context,DWT->CYCCNT);
     __set_BASEPRI(saved);
     /* Preserve foreground command-completion semantics. Interrupt producers

@@ -319,6 +319,15 @@ def apply_camera_controls(capture, group="material", draft=False, device=None):
     controls = config["groups"][group].get("controls", {})
     if device is not None:
         from qr_capture import configure_positioning_controls
+        phased = os.getenv('SWUST_GRIPPER_PHASE_EXPOSURE') == '1'
+        exposure_us = int(os.getenv('SWUST_GRIPPER_EXPOSURE_US','0')) if group == 'material' and not phased else 0
+        if exposure_us:
+            try:
+                actual = configure_positioning_controls(device,controls.get('white_balance'),exposure_us)
+                print('GRIPPER_EXPOSURE device=%s exposure_us=%s' % (device,actual),flush=True)
+                return
+            except (OSError,ValueError) as exc:
+                print('GRIPPER_EXPOSURE manual failed; auto fallback: %s' % exc,flush=True)
         configure_positioning_controls(device, controls.get("white_balance"))
         return
     if not capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75):
@@ -348,7 +357,8 @@ def material_top_circles(
         gray,circles,edge_channels=contour_edge_candidates(frame,expected_radius)
     else:
         gray, circles, edge_channels = material_edge_candidates(
-            frame, hsv, hough_param2, expected_radius if fast_search else None
+            frame, hsv, hough_param2, expected_radius if fast_search else None,
+            grayscale_only=candidate_mode=='gray'
         )
     if circles is None:
         circles = np.empty((1, 0, 4), np.float32)
@@ -534,7 +544,7 @@ def material_top_circles(
     from material_circle_fast import refine_centers, occluded_top_circles
 
     rows = refine_centers(frame, rows)
-    if candidate_mode=='contour':
+    if candidate_mode in ('contour', 'gray'):
         return rows  # 快速路径不再做Hough遮挡恢复，由调用方统一回退。
     rows.extend(
         occluded_top_circles(

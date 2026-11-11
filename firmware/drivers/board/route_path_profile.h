@@ -6,6 +6,8 @@
 #define ROUTE_PATH_MAX_POINTS 9
 #define ROUTE_PATH_MAX_PARTS (2 * ROUTE_PATH_MAX_POINTS)
 #define ROUTE_PATH_HALF_PI 1.57079632679f
+/* 兼容近直角连接；当前中心列共线，普通90度弯不受影响。 */
+#define ROUTE_PATH_RIGHT_ANGLE_DOT_MAX 0.023f
 typedef struct { float x,y; } RoutePathPoint;
 typedef struct {
     float length, ax,ay,bx,by,radius;
@@ -36,7 +38,7 @@ static int route_path_build_mode(RoutePathProfile *path,const RoutePathPoint *p,
     }
     for(i=1;i+1<count;++i) {
         float dot=dx[i-1]*dx[i]+dy[i-1]*dy[i];
-        if (fabsf(dot)<0.001f) corners[i]=1;
+        if (fabsf(dot)<ROUTE_PATH_RIGHT_ANGLE_DOT_MAX) corners[i]=1;
         /* Preserve the original start-to-road connector.  Its first join may
          * change translation direction without stopping; later joins retain
          * the normal straight, rounded-90-degree, or shallow-angle rules. */
@@ -169,8 +171,12 @@ static void route_path_tangent(const RoutePathProfile *path,float s,
     if(s>part->length) s=part->length;
     if(part->radius>0) {
         float a=part->smooth ? route_smooth_angle(s/part->length):s/part->radius;
+        float length;
         *x=cosf(a)*part->ax+sinf(a)*part->bx;
         *y=cosf(a)*part->ay+sinf(a)*part->by;
+        /* 近直角用两侧实际方向构造弯道，航向切线仍返回单位向量。 */
+        length=sqrtf(*x * *x + *y * *y);
+        *x/=length; *y/=length;
     } else { *x=part->ax; *y=part->ay; }
 }
 #endif

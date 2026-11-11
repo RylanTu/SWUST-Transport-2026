@@ -10,7 +10,9 @@ import os
 import struct
 import threading
 import time
+import traceback
 from collections import deque
+from functools import partial
 from pathlib import Path
 import cv2
 import numpy as np
@@ -45,6 +47,8 @@ class Geometry:
         self.tc = np.asarray(config['tool_from_camera'], float)
         self._undistort_maps = None
         self._undistort_size = None
+        self._scaled_maps = None
+        self._scaled_key = None
         if self.k.shape != (3, 3) or self.tc.shape != (4, 4):
             raise ValueError('DYNAMIC MATRIX')
         if not all(np.isfinite(v).all() for v in (self.k, self.distortion, self.tc)):
@@ -56,12 +60,16 @@ class Geometry:
             raise ValueError('DYNAMIC MATRIX')
         if config['yaw_sign'] not in (-1, 1):
             raise ValueError('DYNAMIC YAW SIGN')
+        # 旧配置默认单位倍率；新实车配置显式复用固件的实测前推倍率。
+        self.push_scale = float(config.get('push_scale', 1.0))
+        if not math.isfinite(self.push_scale) or self.push_scale <= 0:
+            raise ValueError('DYNAMIC PUSH SCALE')
 
     def tool(self, pose):
         push, lift, yaw = pose
         angle = math.radians((yaw-self.c['yaw_zero_deg'])*self.c['yaw_sign'])
         co, si = math.cos(angle), math.sin(angle)
-        radius = self.c['base_radius_mm'] + push
+        radius = self.c['base_radius_mm'] + push*self.push_scale
         return np.array([[co, -si, 0, radius*co], [si, co, 0, radius*si],
                          [0, 0, 1, self.c['home_grip_z_mm']-lift], [0, 0, 0, 1.]])
 
@@ -74,13 +82,34 @@ class Geometry:
             self._undistort_size = size
         return cv2.remap(frame, *self._undistort_maps, interpolation=cv2.INTER_LINEAR)
 
+    def undistort_scaled(self, frame, scale):
+        """直接生成检测尺寸的去畸变图，避免逐帧处理整张1280×960。
+
+        按OpenCV像素中心约定变换内参；检测坐标须用相同半像素变换还原。
+        仅缓存最近一个尺寸，避免随升降比例变化积累整套映射。
+        """
+        size = (int(round(frame.shape[1]*scale)), int(round(frame.shape[0]*scale)))
+        key = (frame.shape[:2], float(scale), size)
+        if self._scaled_key != key:
+            matrix = self.k.copy()
+            matrix[:2, :] *= scale
+            matrix[0, 2] += (scale-1)*.5
+            matrix[1, 2] += (scale-1)*.5
+            self._scaled_maps = cv2.initUndistortRectifyMap(
+                self.k, self.distortion, None, matrix, size, cv2.CV_16SC2)
+            self._scaled_key = key
+        return cv2.remap(frame, *self._scaled_maps, interpolation=cv2.INTER_LINEAR)
+
     def camera(self, pose):
         return self.tool(pose).dot(self.tc)
+
+    def plane_point(self, uv, pose, z):
+        return pixel_to_base(uv, self.k, self.camera(pose), z)
 
     def inverse(self, xy, z, near_yaw):
         angle = math.degrees(math.atan2(xy[1], xy[0])) / self.c['yaw_sign'] + self.c['yaw_zero_deg']
         angle += round((near_yaw-angle)/360)*360
-        return np.array([np.linalg.norm(xy)-self.c['base_radius_mm'],
+        return np.array([(np.linalg.norm(xy)-self.c['base_radius_mm'])/self.push_scale,
                          self.c['home_grip_z_mm']-z, angle])
 
     def project(self, point, pose):
@@ -140,21 +169,21 @@ class LatestFrame:
             raise RuntimeError('DYNAMIC CAMERA READ BLOCKED')
 
 
-def detect(frame, geometry, pose, material, predicted=None, prepared=None):
+def detect(frame, geometry, pose, material, predicted=None, prepared=None, stop_window=None):
     """按实际投影尺寸归一化至36px再调用现有圆检测；恢复全幅坐标后再投影。
     大尺寸近景不会被旧算法的65px半径上限丢掉。完整圆验证失败则保持，不猜中心。
     """
     from recognition import material_top_circles, color_mask
-    from material_circle_fast import target_circles, contour_first_top
+    from material_circle_fast import (target_circles, contour_first_top, red_outer_rims,
+                                      complete_color_rims, dark_blue_top_rims)
     height, width = frame.shape[:2]
     if [width, height] != geometry.c['image_size']:
         raise ValueError('DYNAMIC IMAGE SIZE')
-    matrix = geometry.camera(pose)
     if geometry.c.get('plane_rectified',False):
         # 顶面是已知高度的平面：先消除透视再检测圆，避免将斜视椭圆硬当圆。
         # 该路径需要可靠手眼/高度，保留显式配置，不默认套用到实车。
         corners=np.array([[0,0],[width-1,0],[width-1,height-1],[0,height-1]],np.float32)
-        world=np.array([pixel_to_base(p,geometry.k,matrix,material['top_z_mm'])[:2] for p in corners])
+        world=np.array([geometry.plane_point(p,pose,material['top_z_mm'])[:2] for p in corners])
         lo=world.min(axis=0);hi=world.max(axis=0)
         if predicted is not None:
             lo=np.maximum(lo,np.asarray(predicted)-60);hi=np.minimum(hi,np.asarray(predicted)+60)
@@ -169,29 +198,129 @@ def detect(frame, geometry, pose, material, predicted=None, prepared=None):
         if not rows and previous is not None:
             rows=target_circles(flat,material['color'],detector,color_mask,36)
         return [np.array([r['u'],r['v']])/scale+lo for r in rows]
-    center = predicted if predicted is not None else pixel_to_base(
-        (width/2, height/2), geometry.k, matrix, material['top_z_mm'])[:2]
+    center = predicted
+    if center is None:
+        center = geometry.plane_point(
+            (width/2, height/2), pose, material['top_z_mm'])[:2]
     center3 = np.r_[center, material['top_z_mm']]
     uv = geometry.project(center3, pose)
     # 使用两个正交直径的平均投影估计尺度，歪相机也先经手眼映射。
     radius = material['top_radius_mm']
     projected = [np.linalg.norm(geometry.project(center3+delta, pose)-uv)
                  for delta in ([radius, 0, 0], [0, radius, 0])]
-    scale = 36/max(1., sum(projected)/2)
+    projected_radius = max(1., sum(projected)/2)
+    if stop_window is not None and str(material['color']) == '1':
+        # 用原图完整红色外缘。先缩到36px会让内侧反光与真实轮廓粘连。
+        # 低位实拍半径已经达到预测值的1.40倍，继续下降后仍须沿用完整外缘。
+        max_radius_ratio = 1.65 if pose[1] >= 12. else 1.38
+        rims = red_outer_rims(frame,projected_radius,max_radius_ratio)
+        if rims:
+            pixels = np.array([[[r['u'],r['v']]] for r in rims],dtype=float)
+            corrected = cv2.undistortPoints(pixels,geometry.k,geometry.distortion,P=geometry.k)
+            points = [geometry.plane_point(pixel[0],pose,material['top_z_mm'])[:2] for pixel in corrected]
+            points = [p for p in points if np.linalg.norm(p-stop_window[0]) <= stop_window[1]]
+            if points:
+                return points
+    scale = 36/projected_radius
     if not .15 <= scale <= 3:
         return []
-    image = geometry.undistort(frame) if prepared is None else prepared
-    image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    if prepared is None:
+        image = geometry.undistort_scaled(frame, scale)
+    else:
+        image = cv2.resize(prepared, None, fx=scale, fy=scale,
+                           interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    origin = np.zeros(2)
+    if stop_window is not None:
+        # 给允许区域内的整个顶面留出余量；坐标仍按完整标定画面反解。
+        extent = stop_window[1] + 1.15*radius + 4
+        window_center3 = np.r_[stop_window[0], material['top_z_mm']]
+        try:
+            corners = np.array([geometry.project(window_center3 + [x, y, 0], pose)
+                                for x in (-extent, extent) for y in (-extent, extent)])
+        except ValueError:
+            # 近处俯拍可能只看见盘的一部分，外接矩形有角点越过相机平面。
+            corners = None
+        if corners is not None:
+            corners = (corners+.5)*scale-.5
+            left, top = np.maximum(0, np.floor(corners.min(axis=0))).astype(int)
+            right, bottom = np.minimum(image.shape[1::-1], np.ceil(corners.max(axis=0))+1).astype(int)
+            if right-left < 20 or bottom-top < 20:
+                return []
+            image = image[top:bottom, left:right]
+            origin = np.array([left, top])
     detector=contour_first_top if geometry.c.get('contour_first',False) else material_top_circles
-    rows = target_circles(image, material['color'], detector, color_mask, 36,
-                          previous=uv*scale if predicted is not None else None)
+    if stop_window is not None:
+        # Hough直接搜索最终允许的半径范围，避免先投票无效尺寸再过滤。
+        detector = partial(detector, fast_search=True)
+    previous = (uv+.5)*scale-.5-origin if predicted is not None else None
+    rows = []
+    if stop_window is not None and str(material['color']) == '2':
+        # 实拍边角黄色顶面的归一化半径约46px，原36px搜索会漏外缘或误选侧壁。
+        # 额外尺寸只接受完整强外缘；颜色与后续盘面坐标校验照常执行。
+        outer_detector = partial(material_top_circles, candidate_mode='contour', fast_search=True)
+        rows = [row for row in target_circles(image, '2', outer_detector, color_mask, 44,
+                                              previous=previous)
+                if row['support'] >= .9 and row['rim_contrast'] >= .2]
+    if not rows:
+        rows = target_circles(image, material['color'], detector, color_mask, 36, previous=previous)
     if not rows and predicted is not None:
         # 局部跟踪失败才重新搜索目标颜色连通域，不直接放宽圆心验收。
         rows = target_circles(image, material['color'], detector, color_mask, 36)
     points = []
     for row in rows:
-        point = pixel_to_base((row['u']/scale, row['v']/scale), geometry.k, matrix, material['top_z_mm'])
-        points.append(point[:2])
+        pixel = (np.array([row['u'], row['v']])+origin+.5)/scale-.5
+        point = geometry.plane_point(pixel, pose, material['top_z_mm'])[:2]
+        if stop_window is None or np.linalg.norm(point-stop_window[0]) <= stop_window[1]:
+            points.append(point)
+    if not points and stop_window is not None and str(material['color']) == '3' and pose[1] < 12.:
+        # 仅高位蓝色漏检时补亮度。圆面颜色仍用原图验收，不能把浅蓝或黑色提亮成深蓝。
+        lookup = np.minimum(np.arange(256)*1.5, 255).astype(np.uint8)
+        if prepared is None:
+            boosted = geometry.undistort_scaled(cv2.LUT(frame,lookup), scale)
+        else:
+            boosted = cv2.resize(cv2.LUT(prepared,lookup), None, fx=scale, fy=scale,
+                                 interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+        left, top = origin.astype(int)
+        boosted = boosted[top:top+image.shape[0], left:left+image.shape[1]]
+        recovered = target_circles(boosted, '3', detector, color_mask, 36)
+        if len(recovered) == 1:
+            row = recovered[0]
+            u, v = round(row['u']), round(row['v'])
+            face = image[max(0,v-5):v+6, max(0,u-5):u+6]
+            if face.size:
+                hsv = cv2.cvtColor(face, cv2.COLOR_BGR2HSV)
+                hue, saturation, value = cv2.split(hsv)
+                deep_blue = (hue >= 109) & (hue <= 135) & (saturation >= 80) & (value >= 18)
+                if np.mean(deep_blue) >= .75:
+                    pixel = (np.array([row['u'],row['v']])+origin+.5)/scale-.5
+                    point = geometry.plane_point(pixel,pose,material['top_z_mm'])[:2]
+                    if np.linalg.norm(point-stop_window[0]) <= stop_window[1]:
+                        return [point]
+
+        # 保持高位的常规精识别优先，漏检才从深蓝顶面补一个完整外缘。
+        blue_rims = dark_blue_top_rims(frame, projected_radius)
+        if blue_rims:
+            pixel = np.array([[[blue_rims[0]['u'], blue_rims[0]['v']]]], dtype=float)
+            corrected = cv2.undistortPoints(pixel, geometry.k, geometry.distortion, P=geometry.k)
+            point = geometry.plane_point(corrected[0,0], pose, material['top_z_mm'])[:2]
+            if np.linalg.norm(point-stop_window[0]) <= stop_window[1]:
+                return [point]
+    if stop_window is not None and predicted is not None and pose[1] >= 24.:
+        # 低位只恢复已关联的物块。原图完整外缘可覆盖归一化搜索之外的大尺寸，
+        # 颜色阈值不变，转盘区域和与上一圆心的距离都在机械基座坐标中检查。
+        from indexed_stop_pick import DIRECT_ASSOCIATION_MM
+        if any(np.linalg.norm(p-predicted) <= DIRECT_ASSOCIATION_MM for p in points):
+            return points
+        mask = color_mask(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), material['color'])
+        rims = complete_color_rims(mask, projected_radius, max_radius_ratio=2.00)
+        if rims:
+            pixels = np.array([[[row['u'], row['v']]] for row in rims], dtype=float)
+            corrected = cv2.undistortPoints(pixels, geometry.k, geometry.distortion, P=geometry.k)
+            rim_points = [geometry.plane_point(pixel[0], pose, material['top_z_mm'])[:2] for pixel in corrected]
+            nearby = [p for p in rim_points if np.linalg.norm(p-stop_window[0]) <= stop_window[1]
+                      and np.linalg.norm(p-predicted) <= DIRECT_ASSOCIATION_MM]
+            if len(nearby) == 1:
+                return nearby
     return points
 
 
@@ -204,12 +333,70 @@ def detect_all(frame, geometry, pose, materials):
             for color,material in materials.items()}
 
 
+def coarse_color_stops(frame, geometry, pose, materials, centers):
+    """颜色块仅选择搜索停位，允许截边；输出名义停位，绝非抓取坐标。"""
+    from recognition import color_mask
+    h,w=frame.shape[:2]
+    if [w,h]!=geometry.c['image_size']: raise ValueError('DYNAMIC IMAGE SIZE')
+    small=cv2.resize(frame,(320,240),interpolation=cv2.INTER_AREA)
+    hsv=cv2.cvtColor(small,cv2.COLOR_BGR2HSV)
+    result={}
+    for color,material in materials.items():
+        mask=color_mask(hsv,str(color))
+        count,labels,stats,centroids=cv2.connectedComponentsWithStats(mask)
+        choices=[]
+        for j in range(1,count):
+            if stats[j,cv2.CC_STAT_AREA]<100: continue
+            uv=centroids[j]*[w/320,h/240]
+            uv=cv2.undistortPoints(np.asarray(uv,float).reshape(1,1,2),geometry.k,geometry.distortion,P=geometry.k).reshape(2)
+            point=geometry.plane_point(uv,pose,material['top_z_mm'])[:2]
+            distances=np.linalg.norm(np.asarray(centers)-point,axis=1)
+            order=np.argsort(distances)
+            # 侧壁/截边质心只提供方向：距停位过远或两个停位难分就不猜。
+            if distances[order[0]]<=80 and distances[order[1]]-distances[order[0]]>=25:
+                choices.append(int(order[0]))
+        slots=set(choices)
+        result[str(color)]=[np.asarray(centers[next(iter(slots))]).copy()] if len(slots)==1 else []
+    # 黑色易与阴影混淆：只把另两种颜色的唯一不同停位用于补全搜索。
+    # 推断输出依旧是名义停位，overview结束后必须重新精识别，不能作为闭爪证据。
+    if not result.get('5'):
+        known={}
+        for color,points in result.items():
+            if color!='5' and len(points)==1:
+                known[color]=int(np.argmin(np.linalg.norm(np.asarray(centers)-points[0],axis=1)))
+        if len(known)==2 and len(set(known.values()))==2:
+            remaining=({0,1,2}-set(known.values())).pop()
+            result['5']=[np.asarray(centers[remaining]).copy()]
+    return result
+
+
+def center_color_hint(frame, geometry, pose, material, disk_center):
+    """颜色块给出盘面方向。截边质心只用于高位靠近。"""
+    from recognition import color_mask
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA)
+    mask = color_mask(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), str(material['color']))
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    regions = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= 100]
+    if len(regions) != 1:
+        return None
+    uv = centroids[regions[0]] * [w/320, h/240]
+    uv = cv2.undistortPoints(uv.reshape(1,1,2), geometry.k, geometry.distortion, P=geometry.k)[0,0]
+    point = geometry.plane_point(uv, pose, material['top_z_mm'])[:2]
+    direction = point - disk_center
+    distance = np.linalg.norm(direction)
+    if not 45 <= distance <= 150:
+        return None
+    return disk_center + direction * (100 / distance)
+
+
 class DynamicPickService:
     def __init__(self, cameras, port, config=None, calibration_trial=False):
         self.cameras, self.port, self.config = cameras, port, config
         self.calibration_trial = calibration_trial
         self.session = None
         self.reader = None
+        self.frame_archive = None
         self.last_command = time.monotonic()
 
     def load(self):
@@ -217,18 +404,29 @@ class DynamicPickService:
         if config is None:
             path = Path(os.getenv('SWUST_DYNAMIC_CONFIG', str(Path(__file__).with_name('dynamic_pick_calibration.json'))))
             config = json.loads(path.read_text(encoding='utf-8'))
+        if config.get('dot_grid_mapping') is not None:
+            from dot_grasp_mapping import merge_runtime
+            config = merge_runtime(config, config['dot_grid_mapping'], self.calibration_trial)
         if config.get('schema') != 1 or config.get('mount_revision') != 'guide-forward-25-v1':
             raise ValueError('DYNAMIC MOUNT CAL')
         if config.get('calibration_trial') and not self.calibration_trial:
             raise ValueError('TRIAL CONFIG IS NOT FORMAL')
+        # 实车调试用于取得时延/扫掠证据，不能要求取得证据之后才允许调试。
+        # 双重试验开关+专用V5策略授权；未验收标志仍保留，不扩展至动态追抓。
+        self.unverified_indexed_trial = (
+            self.calibration_trial and config.get('calibration_trial') is True
+            and config.get('pick_strategy') == 'indexed_stop_v5'
+            and config.get('trial_policy') == 'indexed_v5_measure_timing_and_clearance')
         for name in ('hand_eye_validated', 'timing_validated', 'swept_volume_validated', 'capture_validated'):
+            if self.unverified_indexed_trial and name in ('timing_validated', 'swept_volume_validated'):
+                continue
             if name == 'capture_validated' and self.calibration_trial and config.get('calibration_trial') is True:
                 continue  # 仅专用单次试验允许尚无成功记录，其余验收保持不变。
             if config.get(name) is not True:
                 raise ValueError('DYNAMIC NEED CAL: '+name)
         self.geometry = Geometry(config)
         self.limits = Limits(**config['limits'])
-        if self.limits.max_frame_age > .12 or not .04 <= self.limits.close_seconds <= .4:
+        if self.limits.max_frame_age > .30 or not .04 <= self.limits.close_seconds <= .4:
             raise ValueError('DYNAMIC TIME BUDGET')
         for name in ('camera_latency_seconds', 'feedback_latency_seconds', 'command_latency_seconds', 'encoder_latency_seconds'):
             if not math.isfinite(config[name]) or not 0 <= config[name] <= .1:
@@ -271,16 +469,19 @@ class DynamicPickService:
         now = time.monotonic()
         if self.reader is None:
             return
+        # 同步处理期间前台无法读串口，不能刚算完就把计算时间算成通信空闲。
+        # 图像/反馈仍按原始时间验新鲜度；不刷新它们，也不延长任务总时限。
+        idle_since = max(self.last_command, getattr(self, 'last_dispatch_finished', self.last_command))
         if self.closing:
             if getattr(self,'close_confirmation',False):
-                if now-self.last_command > .5 or now-self.started_at > self.limits.timeout_seconds:
+                if now-idle_since > .5 or now-self.started_at > self.limits.timeout_seconds:
                     self.cancel()
                 return
             # 给闭合及MCU收尾留出结果时限；V3闭合期间仍处理遥测与短程跟随。
             if now-self.close_sent_at > self.limits.close_seconds + .8:
                 print('DYNAMIC close result timeout', flush=True)
                 self.cancel()
-        elif now-self.last_command > .5:
+        elif now-idle_since > .5 or now-self.started_at > self.limits.timeout_seconds:
             self.cancel()
 
     def cancel(self):
@@ -303,7 +504,7 @@ class DynamicPickService:
                 print('DYNAMIC completed:', command, flush=True)
                 self.close()
             return
-        if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4', '5'):
+        if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4', '5', '6', '7'):
             return
         self.last_decision = None  # 搜索/返回不沿用上一次跟随判断，避免日志伪装成新验收。
         session, seq, color = map(int, fields[1:4])
@@ -316,16 +517,29 @@ class DynamicPickService:
             if self.session != session:
                 self.close()
                 self.load()
-                self.close_confirmation = fields[-1] in ('4', '5')
+                if self.unverified_indexed_trial:
+                    print('DYNAMIC TRIAL: timing/clearance UNVERIFIED; latency values are estimates', flush=True)
+            if self.unverified_indexed_trial and fields[-1] not in ('5', '6', '7'):
+                raise ValueError('UNVERIFIED TRIAL REQUIRES V5')
+            if self.session != session:
+                self.close_confirmation = fields[-1] in ('4', '5', '6', '7')
                 from indexed_stop_pick import IndexedStopPick
-                self.indexed = IndexedStopPick(self.settings.get('indexed_search'),self.geometry,self.limits) if fields[-1]=='5' else None
-                if self.continuous and fields[-1] not in ('3', '4', '5'):
+                self.indexed = IndexedStopPick(self.settings.get('indexed_search'),self.geometry,self.limits,
+                                              calibration_trial=self.calibration_trial) if fields[-1] in ('5', '6', '7') else None
+                if self.indexed is not None:
+                    self.indexed.full_descent = fields[-1] in ('6', '7')
+                    self.indexed.full_travel = fields[-1] == '7'
+                if self.continuous and fields[-1] not in ('3', '4', '5', '6', '7'):
                     raise ValueError('DYNAMIC NEED NONBLOCKING MCU V3')
                 self.session = session
                 self.color = color
                 self.last_sequence = None
                 self.last_mcu_ms = None
+                from dynamic_clock import TelemetryClock
+                self.telemetry_clock = TelemetryClock(self.settings['feedback_latency_seconds'])
                 self.last_frame = None
+                self.exposure_after = float('-inf')
+                self.indexed_handoff_goal = None
                 self.last_pose = None
                 self.indexed_pose = None
                 self.stable_since = None
@@ -339,7 +553,23 @@ class DynamicPickService:
                 from dynamic_inference import InferenceBackend
                 self.backend = InferenceBackend(self.settings, detect)
                 self.material = dict(self.settings['materials'][str(color)], color=str(color))
-                self.reader = LatestFrame(self.cameras.material(), self.settings['camera_latency_seconds'])
+                try:
+                    # 预热线程退出后才启动带曝光时延的正式读帧线程。
+                    # 不复用预热图，仍由新鲜图像与遥测共同建立姿态配对。
+                    stop_warm_reader = getattr(self.cameras, 'stop_material_warm_reader', None)
+                    if stop_warm_reader is not None:
+                        try:
+                            stop_warm_reader()
+                        except RuntimeError as exc:
+                            raise ValueError('DYNAMIC PREWARM HANDOFF BLOCKED') from exc
+                    capture = self.cameras.material()
+                    if self.indexed is not None:
+                        self.switch_indexed_exposure(self.indexed.overview_pending)
+                    self.reader = LatestFrame(capture, self.settings['camera_latency_seconds'])
+                except Exception:
+                    # 打开失败不能留下“已有session、却没有reader”的半初始化状态。
+                    self.session = None
+                    raise
                 self.last_sequence = seq
                 self.hold(session, seq)
                 return  # 相机打开可能耗时；下一条新鲜遥测才建立时钟锚点。
@@ -348,21 +578,50 @@ class DynamicPickService:
             if self.last_sequence is not None and not 0 < ((seq-self.last_sequence)&65535) < 32768:
                 return
             self.last_sequence = seq
-            # 不用MCU时间直接减Jetson时钟。锚定第一次包，在同一会话内用MCU差值。
-            if self.last_mcu_ms is None:
-                self.mcu_origin = stamp_ms
-                self.host_origin = now-self.settings['feedback_latency_seconds']
-            dt_mcu = ((stamp_ms-self.mcu_origin)&0xffffffff)/1000.
-            feedback_time = self.host_origin+dt_mcu
-            if not -.02 <= now-feedback_time <= .12:
-                raise ValueError('DYNAMIC CLOCK')
-            self.last_mcu_ms = stamp_ms
             if now-self.started_at > self.limits.timeout_seconds:
                 raise ValueError('DYNAMIC TASK TIMEOUT')
+            feedback_time, clock_state, clock_lag = self.telemetry_clock.update(stamp_ms, now)
+            self.last_mcu_ms = stamp_ms
+            if clock_state in ('reanchor', 'late'):
+                # 重建映射后，旧曝光姿态不可继续插值；迟包也不发送追踪目标。
+                self.history = ArmPoseHistory(.12)
+                self.last_frame = None
+                self.tracker.reset()
+                self.last_pose = None
+                self.stable_since = None
+                if self.indexed is not None: self.indexed.reset_observation()
+                print('DYNAMIC CLOCK WAIT: state=%s seq=%d lag_ms=%.1f' %
+                      (clock_state,seq,clock_lag*1000),flush=True)
+                self.port.write(packet(session,seq,0))
+                return
             for name, value, age in zip(('push_mm', 'lift_mm'), pose[:2], ages):
                 self.history.append_axis(name, feedback_time-age-self.settings['encoder_latency_seconds'], value)
             self.history.append_axis('yaw_deg', feedback_time, pose[2])
             self.indexed_pose = pose.copy()
+            if self.indexed is not None:
+                if self.closing and not self.close_accepted:
+                    # 串口和识别共用前台。等确认时先消费串口，避免一轮推理挡住已到的ACK。
+                    self.check_close_receipt(now)
+                    return
+                if self.indexed.direct_descent_active and self.direct_close_from_feedback(session, seq, pose, now):
+                    return
+                bounded_pose = self.indexed.execution_pose(pose)
+                if (not np.array_equal(pose[:2],bounded_pose[:2]) and
+                        now-getattr(self,'last_feedback_range_report',float('-inf')) >= .5):
+                    print('DYNAMIC FEEDBACK RANGE seq=%d push_mm=%.2f lift_mm=%.2f planning=%.2f,%.2f' %
+                          (seq,pose[0],pose[1],bounded_pose[0],bounded_pose[1]),flush=True)
+                    self.last_feedback_range_report = now
+                travel = self.indexed.travel_step(pose, self.closing)
+                if travel is not None:
+                    # 途中过期图不能反复撤销高位搜索移动；到位后恢复严格图像验收。
+                    action, goal = travel
+                    self.port.write(packet(session, seq, action, goal, 0, 0))
+                    self.last_goal = goal.copy()
+                    if now-self.last_report >= .5:
+                        print('DYNAMIC TRAVEL phase=%s push=%.2f goal=%.2f' %
+                              (self.indexed.phase, pose[0], goal[0]), flush=True)
+                        self.last_report = now
+                    return
             if self.closing and self.indexed is None:
                 self.check_close_receipt(now)
                 if self.continuous or self.close_confirmation:
@@ -373,11 +632,18 @@ class DynamicPickService:
                 self.hold(session, seq)
                 return
             stamp, frame = result
+            if stamp < self.exposure_after:
+                self.keep_indexed_handoff(session,seq,now)
+                return  # 曝光切换与到观察位并行，只用稳定后的新帧。
             if not 0 <= now-stamp <= self.limits.max_frame_age:
                 self.hold(session, seq)
                 return
             if stamp == self.last_frame:
-                return  # 重复图不推进验收，也不续期旧指令；由MCU独立看门狗兜底。
+                if self.indexed is not None and self.indexed.direct_descent_active:
+                    self.advance_indexed_descent(session, seq, now)
+                else:
+                    self.keep_indexed_handoff(session,seq,now)
+                return  # 同一帧只做一次跟踪或闭爪验收。
             try:
                 exposure = self.history.at(stamp)
             except ValueError:
@@ -394,22 +660,52 @@ class DynamicPickService:
             if self.indexed is None and self.tracker.count >= 3 and stamp >= self.tracker.stamp:
                 previous = self.tracker.predict(stamp)
             self.overview_points = None
+            overview_hint = None
+            inference_started = time.perf_counter()
+            input_age_ms = (time.monotonic()-stamp)*1000
             if self.indexed is not None and self.indexed.overview_pending:
                 # 移向总览位时不反复传三色图；曝光时和当前姿态均到位才做总览。
                 goal=self.indexed.overview_pose
                 arrived=all(np.max(np.abs(np.asarray(q)-goal)/[2.,1.,.8])<=1
                             for q in (capture_pose,pose))
-                if arrived:
-                    self.overview_points = self.backend.detect_all(frame,self.geometry,capture_pose)
-                candidates = (self.overview_points or {}).get(str(self.color),[])
+                if arrived and self.indexed.center_only:
+                    candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, None,
+                                                     stop_window=self.indexed.disk_window)
+                    if not candidates:
+                        overview_hint = center_color_hint(frame, self.geometry, capture_pose,
+                                                          self.material, self.indexed.disk_center)
+                elif arrived:
+                    self.overview_points = coarse_color_stops(frame,self.geometry,capture_pose,
+                                                               self.settings['materials'],self.indexed.centers)
+                    candidates = self.overview_points.get(str(self.color),[])
+                else:
+                    candidates = []
+            elif self.indexed is not None and not self.geometry.c.get('plane_rectified'):
+                # 停位只决定相机去哪观察，当前视野中的整个转盘都可精定位。
+                previous_center = (self.indexed.predicted_tracking_point(stamp) if self.indexed.direct_descent_active
+                                   and capture_pose[1] >= 24. else None)
+                candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous_center,
+                                                 stop_window=self.indexed.disk_window)
             else:
                 candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous)
             now = time.monotonic()
+            inference_ms = (time.perf_counter()-inference_started)*1000
+            if now-getattr(self, 'last_timing_report', 0) >= 1:
+                print('DYNAMIC TIMING: stage=%s input_age_ms=%.1f compute_ms=%.1f result_age_ms=%.1f' %
+                      ('overview' if self.indexed is not None and self.indexed.overview_pending else 'precise',
+                       input_age_ms,inference_ms,(now-stamp)*1000),flush=True)
+                self.last_timing_report=now
             if now-stamp > self.limits.max_frame_age:
+                if now-self.last_report >= .5:
+                    print('DYNAMIC WAIT: inference_frame_age_ms=%.1f' % ((now-stamp)*1000), flush=True)
+                    self.last_report = now
                 self.hold(session,seq)
                 return
             if self.indexed is not None:
-                self.indexed_command(session,seq,pose,stamp,candidates,now)
+                was_overview = self.indexed.overview_pending
+                self.indexed_command(session,seq,pose,stamp,candidates,now,frame,capture_pose,overview_hint)
+                if was_overview != self.indexed.overview_pending:
+                    self.switch_indexed_exposure(self.indexed.overview_pending)
                 return
             # 返回动作也通过同一三轴目标协议；无目标时不能卡在左侧等下一圈。
             # 多候选不猜颜色身份，按丢失处理。恢复过程中不接受新目标打断抬升。
@@ -438,31 +734,140 @@ class DynamicPickService:
             self.command(session, seq, pose, feedback_time, stamp)
         except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
             print('DYNAMIC abort:', str(exc), flush=True)
+            # 保留具体文件和行号，避免实车仅留下无法定位的类型错误。
+            traceback.print_exc()
             self.port.write(packet(session, seq, 3))
             self.close()
+        finally:
+            self.last_dispatch_finished = time.monotonic()
 
-    def indexed_command(self, session, seq, pose, stamp, candidates, now):
+    def switch_indexed_exposure(self, overview):
+        if os.getenv('SWUST_GRIPPER_PHASE_EXPOSURE') == '1' and self.cameras.set_material_exposure(overview,self.color):
+            self.exposure_after = time.monotonic()+(.12 if overview else .08)
+
+    def indexed_command(self, session, seq, pose, stamp, candidates, now, frame=None, capture_pose=None,
+                        overview_hint=None):
         """V5独立停留抓取，不进入连续运动截获/预测下降分支。"""
         if self.closing:
             self.check_close_receipt(now)
-        complete = (self.closing and self.close_accepted and
-                    stamp >= self.close_accepted_at+self.limits.close_seconds)
-        decision = self.indexed.step(pose,stamp,candidates,now,self.material,self.closing,complete,getattr(self,"overview_points",None))
-        if decision is None: return
+        # 主控独立检查闭合计时和PWM到位。视觉使用ACK后的新鲜图复核位置，
+        # 不再从ACK到达电脑时额外重复等一整段闭合时间。
+        complete = (self.closing and self.close_accepted and stamp >= self.close_accepted_at
+                    and now >= self.close_sent_at+self.limits.close_seconds)
+        handoff = self.indexed_handoff_active(now)
+        decision = self.indexed.step(pose,stamp,candidates,now,self.material,self.closing,complete,
+                                     getattr(self,"overview_points",None),overview_hint,
+                                     coast_on_loss=handoff)
+        archive_path = os.getenv('SWUST_RAW_PICK_ARCHIVE') if self.calibration_trial else None
+        if decision is None:
+            self.keep_indexed_handoff(session,seq,now)
+            if self.indexed.direct_descent_active:
+                self.advance_indexed_descent(session, seq, now)
+                if (archive_path and frame is not None and capture_pose is not None
+                        and now-getattr(self, 'last_gap_archive', float('-inf')) >= .5):
+                    self.last_gap_archive = now
+                    self.archive_indexed_frame(archive_path, frame, capture_pose, candidates, seq,
+                                               pose, None, None, now-stamp)
+            return
         action,goal = decision
+        if action == 7 and self.indexed.phase in ('overview_target','center_probe'):
+            if getattr(self,'indexed_handoff_goal',None) is None:
+                self.indexed_handoff_deadline = now+.8
+            self.indexed_handoff_goal = goal.copy()
+        else:
+            self.indexed_handoff_goal = None
         command=packet(session,seq,action,goal,(now-stamp)*1000,self.limits.close_seconds*1000)
         self.port.write(command)
         self.last_goal=goal.copy()
+        # 仅新鲜图的高位移动允许跨过短暂读帧空隙；等待不得刷新这个期限。
+        self.indexed_goal_stamp = stamp if action in (1,7) else None
         self.last_decision=dict(phase=self.indexed.phase,search_index=int(self.indexed.index),
                                 visited=sorted(self.indexed.visited),close_requested=action==2,
                                 overview_reason=self.indexed.overview_reason,
                                 overview_colors=self.indexed.overview_colors)
+        if now-self.last_report >= .5 or action in (2,4):
+            if self.indexed.requested_push_mm is not None:
+                print('DYNAMIC LIMIT ATTEMPT seq=%d requested_push_mm=%.2f command_push_mm=%.2f action=%d' %
+                      (seq,self.indexed.requested_push_mm,goal[0],action),flush=True)
+            print('DYNAMIC INDEXED phase=%s stop=%d candidates=%d age_ms=%.1f action=%d mode=%s '
+                  'samples=%d stopped=%d xy_hold=%d lift_mm=%.2f lift_goal_mm=%.2f '
+                  'push_mm=%.2f push_goal_mm=%.2f' %
+                  (self.indexed.phase,self.indexed.index,len(candidates),(now-stamp)*1000,action,
+                   'direct' if self.indexed.direct_grasp else 'stop',len(self.indexed.samples),
+                   not self.indexed.direct_grasp and self.indexed.anchor is not None,
+                   self.indexed.aligned_joints is not None,pose[1],goal[1],pose[0],goal[0]),flush=True)
+            self.last_report=now
         if action==5:
             self.closing=False; self.close_accepted=False
         elif action==2:
-            self.closing=True;self.close_accepted=self.close_retried=False
-            self.close_packet=command;self.close_sequence=seq;self.close_sent_at=now
-            self.close_grasp_z=self.material['grasp_z_mm']
+            self.remember_indexed_close(command, seq, now)
+        if archive_path and frame is not None:
+            self.archive_indexed_frame(archive_path,frame,capture_pose,candidates,seq,pose,goal,action,now-stamp)
+
+    def indexed_handoff_active(self, now):
+        return (getattr(self,'indexed_handoff_goal',None) is not None
+                and now < self.indexed_handoff_deadline and not self.closing
+                and not self.indexed.overview_pending and not self.indexed.direct_descent_active)
+
+    def keep_indexed_handoff(self, session, seq, now):
+        if not self.indexed_handoff_active(now):
+            return False
+        # MCU对相同观察目标去重。此包只维持已有有限行程，不提供新视觉证据。
+        self.port.write(packet(session,seq,7,self.indexed_handoff_goal))
+        return True
+
+    def remember_indexed_close(self, command, seq, now):
+        self.closing = True
+        self.close_accepted = self.close_retried = False
+        self.close_packet = command
+        self.close_sequence = seq
+        self.close_sent_at = now
+        self.close_grasp_z = (self.indexed.direct_grasp_z if self.indexed.direct_descent_active
+                              else self.material['grasp_z_mm'])
+
+    def direct_close_from_feedback(self, session, seq, pose, now):
+        # 下降许可已锁定目标。闭爪由新鲜编码器到位触发，近距看不清也不再等待图像。
+        if self.closing:
+            if self.close_accepted and now-self.close_sent_at >= self.limits.close_seconds:
+                # 主控仍需同时验收自己的闭合计时和PWM到位，才允许抬升。
+                self.port.write(packet(session, seq, 4))
+                return True
+            return False
+        # 中心跟踪同样使用已锁定下降高度；不等待下一帧重新对中。
+        goal = self.indexed.direct_height_goal(pose)
+        if goal is None:
+            return False
+        command = packet(session, seq, 2, goal, close_ms=self.limits.close_seconds*1000)
+        self.port.write(command)
+        self.last_goal = goal.copy()
+        self.indexed.phase = 'close_stationary'
+        self.remember_indexed_close(command, seq, now)
+        print('DYNAMIC CLOSE AT DEPTH seq=%d stop=%d lift_mm=%.2f target_mm=%.2f' %
+              (seq,self.indexed.index,pose[1],goal[1]),flush=True)
+        return True
+
+    def archive_indexed_frame(self, path, frame, capture_pose, candidates, seq, pose, goal, action, age):
+        if self.frame_archive is None:
+            from raw_pick_archive import RawPickArchive
+            self.frame_archive = RawPickArchive(path)
+        camera_from_base = np.linalg.inv(self.geometry.camera(capture_pose))
+        def project(point):
+            camera_point = (camera_from_base @ np.r_[point,self.material['top_z_mm'],1.])[:3]
+            if camera_point[2] <= 0:
+                return None
+            # 留档是原始图，标记坐标需要加回镜头畸变。
+            pixel = cv2.projectPoints(camera_point.reshape(1,3),np.zeros(3),np.zeros(3),
+                                      self.geometry.k,self.geometry.distortion)[0].reshape(2)
+            return pixel.tolist() if np.isfinite(pixel).all() else None
+        selected = self.indexed.tracking_point if action is not None and self.indexed.samples else None
+        self.frame_archive.submit(frame,dict(
+            session=self.session,sequence=seq,color=self.color,phase=self.indexed.phase,
+            stop=int(self.indexed.index),action=action,age_ms=round(age*1000,1),
+            capture_pose=list(capture_pose),pose=pose.tolist(),goal=None if goal is None else goal.tolist(),
+            requested_push_mm=self.indexed.requested_push_mm,
+            candidates_xy=[np.asarray(p).tolist() for p in candidates],
+            candidates_uv=[project(p) for p in candidates],
+            selected_uv=project(selected) if selected is not None else None))
 
     def check_close_receipt(self, now):
         """只重发原编号、原目标，且不刷新原图像年龄；超出时效就中止。
@@ -473,7 +878,9 @@ class DynamicPickService:
         if self.close_accepted:
             return
         elapsed = now-self.close_sent_at
-        if elapsed > .12:
+        # V5留出一轮串口排队余量，仍早于固件340ms的命令失联处理。
+        timeout = .24 if self.indexed is not None else .12
+        if elapsed > timeout:
             raise ValueError('DYNAMIC CLOSE NOT ACCEPTED')
         if elapsed >= .06 and not self.close_retried:
             self.port.write(self.close_packet)
@@ -532,9 +939,68 @@ class DynamicPickService:
         self.port.write(packet(session,seq,1,goal,(now-self.tracker.stamp)*1000,0))
         self.last_goal=goal.copy()
 
+    def advance_indexed_descent(self, session, sequence, now):
+        if not self.closing and self.indexed.direct_tracking_lost(now):
+            action, goal = self.indexed.retreat(self.indexed_pose)
+            self.port.write(packet(session,sequence,action,goal))
+            self.last_goal = goal.copy()
+            return
+        if self.closing:
+            if self.close_accepted:
+                # 闭爪过程丢帧时只保持当前轴位置，给主控留足实际闭合时间。
+                pose = self.indexed.execution_pose(self.indexed_pose)
+                self.port.write(packet(session, sequence, 1, pose))
+            return
+        self.indexed.hold_direct_descent()
+        last_goal = getattr(self, 'last_goal', None)
+        goal = self.indexed.continue_direct_descent(self.indexed_pose, last_goal)
+        depth = self.indexed.g.c['home_grip_z_mm'] - self.indexed.direct_grasp_z
+        if not self.indexed.full_descent and last_goal is not None and (goal[1] <= last_goal[1] or
+                                      (goal[1] < depth and goal[1] - last_goal[1] < 1.0)):
+            return  # 让已有目标继续执行，不因一次丢帧重复发送或回拉。
+        # 这是锁定高度的续行，未消费图像，不更新图像时间或对中证据。
+        action = 6 if self.indexed.full_descent else 1
+        self.port.write(packet(session, sequence, action, goal))
+        self.last_goal = goal.copy()
+        if now-self.last_report >= .5:
+            print('DYNAMIC DESCENT CONTINUE seq=%d lift_mm=%.2f goal_mm=%.2f' %
+                  (sequence,self.indexed_pose[1],goal[1]),flush=True)
+            self.last_report=now
+
     def hold(self, session, sequence):
         if getattr(self,'indexed',None) is not None and getattr(self,'indexed_pose',None) is not None:
+            if self.keep_indexed_handoff(session,sequence,time.monotonic()):
+                return
+            if self.indexed.direct_descent_active:
+                self.advance_indexed_descent(session, sequence, time.monotonic())
+                return
+            stamp = self.indexed.tracking_stamp
+            if (self.indexed.anchor is not None and stamp is not None and
+                    0 <= time.monotonic()-stamp <= self.limits.max_frame_age):
+                # 只是没有可配对的新帧，允许上一条有限指令执行完；不刷新看门狗，
+                # 真正的目标偏移仍由新鲜图进入step后判断。
+                return
+            # 高位等待首帧/姿态配对时只保持，不发送无意义的抬升重搜。
+            # 已下降或正在闭爪仍必须走恢复分支，不能把丢图当作夹取完成。
+            if not self.closing and self.indexed_pose[1] <= self.indexed.safe+.05:
+                goal = getattr(self, 'last_goal', None)
+                stamp = getattr(self, 'indexed_goal_stamp', None)
+                # 缺一张可配对的新图不等于丢失目标。让驱动完成已经接受的有限
+                # 高位目标，不发停止、回拉或新目标，也不刷新图像/MCU看门狗。
+                # 下降和闭爪不走这个分支；超过300ms预算仍停止并重建观察。
+                if (stamp is not None and goal is not None
+                        and goal[1] <= self.indexed.safe
+                        and 0 <= time.monotonic()-stamp <= self.limits.max_frame_age):
+                    return
+                if self.indexed.locked is not None:
+                    self.indexed.begin_reacquire(time.monotonic())
+                self.indexed.reset_observation()
+                self.stable_since = None
+                self.last_goal = None
+                self.port.write(packet(session, sequence, 0))
+                return
             action,goal=self.indexed.retreat(self.indexed_pose)
+            print('DYNAMIC RETREAT frame_unavailable seq=%d' % sequence,flush=True)
             self.port.write(packet(session,sequence,action,goal))
             self.closing=False;self.close_accepted=False
             return

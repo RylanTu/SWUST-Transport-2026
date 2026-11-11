@@ -1,5 +1,6 @@
 #ifndef SERVO_MOTION_PROFILE_H
 #define SERVO_MOTION_PROFILE_H
+#include <math.h>
 #include "robot_config.h"
 static float servo_profile_duration(float delta,float rate,float minimum)
 {
@@ -15,5 +16,22 @@ static float servo_profile_position(float t)
     if(t<r) return t*t/(2*r*(1-r));
     if(t>1-r) return 1-(1-t)*(1-t)/(2*r*(1-r));
     return (t-r/2)/(1-r);
+}
+
+/* 流式回转保留上一周期速度，按剩余距离制动。换目标也不重启曲线。 */
+static float servo_tracking_step(float delta,float *speed,float rate,float accel,float dt)
+{
+    float remaining=fabsf(delta);
+    float dv=accel*dt;
+    float braking=sqrtf(dv*dv+2.0f*accel*remaining)-dv;
+    float wanted=copysignf(fminf(rate,braking),delta);
+    float next=fminf(*speed+dv,fmaxf(*speed-dv,wanted));
+    float step=next*dt;
+    if(remaining<=0.02f || (delta*step>0.0f && fabsf(step)>=remaining)) {
+        *speed=0.0f;
+        return delta;
+    }
+    *speed=next;
+    return step;
 }
 #endif

@@ -121,6 +121,9 @@ void PID_set_path_calibration_direction(int direction)
 
 void PID_set_scan_vertex(unsigned vertex) { scan_vertex=vertex; }
 static void (*pid_overlap_work)(void) = 0;
+/* 仅发车入口设置，下一段动作消费，不影响后续道路互锁。 */
+static uint8_t pid_departure_parallel;
+void PID_set_departure_parallel(void) { pid_departure_parallel=1; }
 /* 前台轮询异步准备；返回1后自动撤销，禁止中断内发机构指令。 */
 static int (*pid_prepare_poll)(void) = 0;
 void PID_set_prepare_poll(int (*poll)(void)) { pid_prepare_poll=poll; }
@@ -167,6 +170,15 @@ int PID_arrival_straight_ready(void)
         return 0;
     }
     return arm_body_linear && !route_curve_active;
+}
+
+static int pid_arm_wait_before_body(int rotating, float w)
+{
+    if(pid_departure_parallel) return 0;
+    if(rotating || w!=0 || route_curve_active) return 1;
+    if(!route_path_active) return 0;
+    return !route_path.count || route_path.parts[0].radius!=0 ||
+           route_feed_distance(&route_feed,1500.0f)>route_path.parts[0].length;
 }
 
 static TurnSettle turn_settle;
@@ -681,9 +693,10 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
 	TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
 	USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
     /* 仅可能改变车身航向的动作等待转臂；普通直线/横移允许并行。
-     * 组合路径仍保守等待，避免剩余转臂跨入其下一弯道。
+     * 组合路径先检查起始直线是否覆盖1.5秒转臂窗口，不能因后面有弯就阻塞起步。
+     * 窗口与PID_arrival_straight_ready一致；短直线或直接入弯仍等待转臂完成。
      * 原地转向用rotation_pd_active识别，不能仅判断w（PID转向的w也是0）。 */
-    if(rotation_pd_active || w!=0 || route_path_active || route_curve_active) {
+    if(pid_arm_wait_before_body(rotation_pd_active,w)) {
         uint32_t arm_wait_started=pwm_millis();
         while(!yuantai_motion_done()) delay_ms1(2);
         if(pwm_millis()-arm_wait_started>=10U)
@@ -691,6 +704,7 @@ uint8_t PID_move(float v_x,float v_y,int w,uint32_t time,float target,int pid_ch
                          (unsigned long)(pwm_millis()-arm_wait_started),pid_choose);
     }
     arm_body_motion_active=1;
+    pid_departure_parallel=0;
     arm_body_linear=(w==0);
 	TIM_Cmd(TIM4, ENABLE); // 参数和完成标志就绪后再开始本次动作
     if (pid_overlap_work != 0)

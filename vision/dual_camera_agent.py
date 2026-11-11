@@ -136,7 +136,7 @@ class Agent:
                 result = f[2:17].split(b"\0", 1)[0].decode("ascii", "replace")
                 if f[1] == ord("G") and result.startswith(prefix):
                     return result[2:]
-        if operation not in ("Q", "V", "I", "H", "q"):
+        if operation not in ("Q", "V", "I", "H", "q") and not (operation == 'e' and value == 0):
             self.uncertain = True
         raise ValueError("标定固件未应答；动作状态未知，未自动重试。请检查固件/串口。")
 
@@ -170,7 +170,7 @@ class Agent:
     def servo_installation(self, action, value, confirmed):
         """调用方持有串口锁；独立读取回转PWM，不依赖准备位、IMU或相机。"""
         if self.exchange("Q", 0, 4) != "DUAL CAM V1":
-            raise ValueError("请烧录新版 DualCameraCalibration.hex")
+            raise ValueError("请编译烧录当前统一标定源码")
         def read():
             raw = self.exchange("q", 0, 4)
             match = re.fullmatch(r"W(\d{4})A(\d{4})", raw)
@@ -186,6 +186,18 @@ class Agent:
             raise ValueError("上次动作状态未知，先核对实物并恢复会话")
         if not confirmed:
             raise ValueError("先确认回转路径无干涉")
+        if action == 'servo_preset':
+            if isinstance(value, bool) or value not in (1, 2, 3):
+                raise ValueError('常用位置编号只能为1、2、3')
+            try:
+                status = self.exchange('w', int(value))
+                if status != 'DONE':
+                    raise ValueError('常用位置未完成：'+status+'；RANGE可能为旧固件或机构忙')
+                return read()
+            except Exception:
+                if locals().get('status') not in ('RANGE', 'YAW LOCKED'):
+                    self.uncertain = True
+                raise
         if isinstance(value, bool) or not isinstance(value, (float, int)) or not (-5 <= value <= 5) or value == 0:
             raise ValueError("每次点动±0.1～5°")
         number = round(value*10)
@@ -202,12 +214,118 @@ class Agent:
             self.uncertain = True
             raise
 
+    def independent_lift(self, action, value, confirmed):
+        """调用方持有串口锁。独立升降基准不使整臂ready，也不改写前推。"""
+        if self.exchange('Q', 0, 4) != 'DUAL CAM V1':
+            raise ValueError('请烧录统一标定源码')
+        def read():
+            raw = self.exchange('e', 0, 4)
+            match = re.fullmatch(r'L(\d{3})', raw)
+            if raw != 'LIFT UNSET' and not match:
+                raise ValueError('固件尚不支持独立升降，请重新编译烧录')
+            return dict(ready=False, lift_ready=bool(match),
+                        lift_mm=int(match[1]) if match else None,
+                        uncertain=self.uncertain,
+                        pose_source='人工最高位基准及主控累计下降量，非实测位置反馈')
+        state = read()
+        if action == 'lift_query':
+            return state
+        if self.uncertain:
+            raise ValueError('上次动作状态未知，先核对实物，不自动重试')
+        if confirmed is not True:
+            raise ValueError('请确认最高位或本次升降空间')
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError('升降数值无效')
+        if action == 'lift_home':
+            if value != 0:
+                raise ValueError('最高位基准只能为0')
+            op, target = 'e', 1
+        else:
+            if not state['lift_ready']:
+                raise ValueError('先确认升降最高位')
+            if not 0 <= value <= 135 or value != int(value) or abs(value-state['lift_mm']) > 10:
+                raise ValueError('升降绝对值0～135 mm，每次变化不超过10 mm')
+            op, target = 'l', int(value)
+        status = self.exchange(op, target)
+        if status != 'DONE':
+            if status != 'RANGE':
+                self.uncertain = True
+            raise ValueError('独立升降未完成：'+status)
+        result = read()
+        if not result['lift_ready'] or result['lift_mm'] != (0 if action == 'lift_home' else target):
+            self.uncertain = True
+            raise ValueError('升降坐标读回不一致，请核对实物')
+        return result
+
+    def installation_axes(self, action, value, confirmed):
+        """独立前推/开合标定；调用方持锁，失败不重发，不伪造实际反馈。"""
+        import math
+        if self.exchange('Q', 0, 4) != 'DUAL CAM V1':
+            raise ValueError('请编译烧录当前统一标定源码')
+        push = action.startswith('push_')
+        def read():
+            raw = self.exchange('u' if push else 'c', 0, 4)
+            if push:
+                match = re.fullmatch(r'P(\d{4})', raw)
+                if raw != 'PUSH UNSET' and not match:
+                    raise ValueError('固件尚不支持独立前推，请重新编译烧录')
+                return dict(push_ready=bool(match), push_mm=int(match[1])/10 if match else None,
+                            uncertain=self.uncertain, ready=False, pose_source='人工基准与主控累计量，非编码器实测')
+            match = re.fullmatch(r'W(\d{4})A(\d{4})', raw)
+            if not match or not 500 <= int(match[1]) <= 2500 or not 0 <= int(match[2]) <= 2700:
+                raise ValueError('固件尚不支持夹爪调角或PWM无效，请检查当前标定源码')
+            return dict(grip_deg=int(match[2])/10, pwm_us=int(match[1]), uncertain=self.uncertain,
+                        ready=False, pose_source='夹爪PWM输出换算，非实测角度或夹紧确认')
+        state = read()
+        if action.endswith('_query'):
+            return state
+        if self.uncertain or confirmed is not True:
+            raise ValueError('先确认动作状态和本次机构空间；采用基准须实测当前位置')
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('请输入有限数值')
+        if action == 'push_adopt':
+            if value != int(value) or not 0 <= value <= 999:
+                raise ValueError('实测前推基准填非负整毫米（协议最多999）；不移动、不自动回零')
+            op, number, expected = 'k', int(value), value
+        else:
+            number = round(value*10)
+            limit = 200 if push else 50  # 前推粗调20mm，夹爪仍限制5度。
+            if not 0 < abs(number) <= limit or abs(number-value*10) > 1e-6:
+                raise ValueError('前推每次±0.1～20mm，夹爪每次±0.1～5度')
+            if push and not state['push_ready']:
+                raise ValueError('先实测当前前推位置并采用基准')
+            expected = state['push_mm' if push else 'grip_deg'] + value
+            if not 0 <= expected <= (999.9 if push else 270):
+                raise ValueError('前推坐标超出协议表示范围0～999.9mm' if push else '夹爪目标超出软件范围')
+            op = 'g' if push else 'v'
+        try:
+            status = self.exchange(op, number)
+            if status != 'DONE':
+                if status == 'RANGE':
+                    raise ValueError('主控拒绝动作：范围或机构忙，请重新读取状态')
+                self.uncertain = True
+                raise ValueError('动作未确认完成：'+status)
+            result = read()
+            actual = result['push_mm' if push else 'grip_deg']
+            if actual is None or abs(actual-expected) > (0.11 if push else 0.25):
+                raise ValueError('指令读回不一致，请核对实物')
+            return result
+        except Exception:
+            # 明确RANGE表示未执行，其余异常都不能自动叠加下一步。
+            if locals().get('status') != 'RANGE':
+                self.uncertain = True
+            raise
+
     def motion(self, action, value=0, confirmed=False):
         """唯一的标定运动入口：校验固件、确认状态、单位及范围后发送一次。"""
         if not self.serial_lock.acquire(False):
             raise ValueError("已有指令执行中")
         try:
-            if action in ("servo_query", "servo_jog"):
+            if action in ('push_query', 'push_adopt', 'push_jog', 'grip_query', 'grip_jog'):
+                return self.installation_axes(action, value, confirmed)
+            if action in ('lift_query', 'lift_home', 'lift_only'):
+                return self.independent_lift(action, value, confirmed)
+            if action in ("servo_query", "servo_jog", "servo_preset"):
                 return self.servo_installation(action, value, confirmed)
             pose = self.pose()
             if action == "query":

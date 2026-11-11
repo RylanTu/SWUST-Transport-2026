@@ -1,6 +1,8 @@
 """界面任务选择：握手与停止采集不代表开始另一个视觉任务。"""
 def select_task(current, state):
     command = str(state.get('command', ''))
+    if state.get('visual_phase','').startswith('raw_pick'):
+        return 'grasp'
     if command in ('7', '9'):
         return 'station'
     if command in ('q', '1'):
@@ -14,6 +16,19 @@ def visual_stage(state):
         return 'idle', '视觉未启动', '点击右上角启动视觉'
     phase = state.get('visual_phase', '')
     command = str(state.get('command', ''))
+    if phase.startswith('raw_pick'):
+        grasp=state.get('grasp') or {}
+        titles={'overview_raise':'抬升至总览高度','overview_move':'转到转盘总览位',
+            'overview_observe':'搜索目标颜色','overview_to_stop':'前往目标停位',
+            'scan':'遍历三个停位','observe_stop':'等待物块停稳',
+            'target_missing_hold':'原地重新锁定','track_approach':'边跟踪边下降','align_high':'高位跟踪对中',
+            'track_gap_hold':'保持位置，等待新图',
+            'align_low':'保持高度并继续对中',
+            'align_descend':'对中并下降','close_stationary':'闭合夹爪',
+            'closing_stationary':'闭合确认','move_next_stop':'前往下一停位',
+            'wait_next_stop':'等待目标到下一停位','raise_research':'抬升重新搜索'}
+        title='本次抓取会话结束' if phase=='raw_pick_end' else titles.get(grasp.get('phase'),'等待抓取反馈')
+        return 'grasp',title,'目标颜色编号：'+str(grasp.get('color') or '—')
     if phase == 'error':
         return 'error', '识别异常', str(state.get('last_reply') or '请查看运行日志')
     if phase == 'station_processing':

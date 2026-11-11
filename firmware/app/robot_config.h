@@ -1,6 +1,12 @@
 #ifndef ROBOT_CONFIG_H
 #define ROBOT_CONFIG_H
 #include <stdint.h>
+/* 二号出发首批抓取调试：到原料区按任务码抓三件入车载料盘，随后结束。
+ * 已测最大前推200mm，开启首批试抓，不进入后续工位。 */
+#define NAV_RAW_PICK_TEST 1
+/* 原料区原地调试：优先进入G协议，底盘不跑路线；由上位机逐次发机械臂动作。
+ * 关闭后恢复原二号出发试抓入口；路线、倍率和转弯补偿不变。 */
+#define STATIC_RAW_PICK_DEBUG_MODE 0
 /* 动态扫码测试：按原路线到原料区停车，只扫码，不执行抓放。 */
 #ifndef NAV_DYNAMIC_QR_TEST
 #define NAV_DYNAMIC_QR_TEST 0
@@ -19,6 +25,9 @@
 /* 只在完整纯运动入口生效，标定/正式视觉等入口保留原串口协议。 */
 #define MOTION_RAW_LOG_ACTIVE (MOTION_RAW_LOG_ENABLED && BASIC_MOTION_ONLY && !NAV_DYNAMIC_QR_TEST && !NAV_MOTION_QR_ENABLED && !DUAL_CAMERA_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !MOTION_CALIBRATION_MODE && !FLOW_RAW_CAPTURE_MODE && !DYNAMIC_GRASP_ENABLED && !NAV_MOTION_STATION_VISION)
 /* 回转舵机实测PWM角；所有调用共享同一基准。 */
+// 2026-11-10 实测：上电夹取，发车后张开；统一开合通道参数。
+#define GRIP_CLOSE_COMMAND_ANGLE_DEG 15.3f
+#define GRIP_BOOT_ANGLE_DEG GRIP_CLOSE_COMMAND_ANGLE_DEG
 #define ARM_HOME_YAW_DEG 73.1f
 #define ARM_TRAY_YAW_DEG 155.2f
 #define ARM_FORWARD_YAW_DEG 283.5f
@@ -48,7 +57,7 @@
 /* 0正式比赛；1停车网页放置标定。 */
 #define PLACEMENT_CALIBRATION_MODE 0
 /* 1启用统一视觉/舵机标定；直接用当前Keil工程编译烧录。0关闭。 */
-#define DUAL_CAMERA_CALIBRATION_MODE 0
+#define DUAL_CAMERA_CALIBRATION_MODE STATIC_RAW_PICK_DEBUG_MODE
 /* 临时三圆标定：上电固定车载料盘取料角155.2°；标定结束置0恢复回转调试。
  * 仅统一标定模式生效，不改变正式任务的角度、路线或补偿。 */
 #define THREE_CIRCLE_FIXED_YAW 0
@@ -273,13 +282,22 @@
 #ifndef DYNAMIC_GRASP_ENABLED
 #define DYNAMIC_GRASP_ENABLED 0
 #endif
+#if NAV_RAW_PICK_TEST
+#undef DYNAMIC_GRASP_ENABLED
+#define DYNAMIC_GRASP_ENABLED 1
+#endif
 #define DYNAMIC_GRASP_BAUD 115200U
 /* 原料抓取策略：1=三停位遍历、停稳夹取(V5)，0=旧连续跟随(V4)。
  * 不改变DYNAMIC_GRASP_ENABLED及当前纯运动入口。 */
 #define RAW_INDEXED_STOP_PICK 1
-#define DYNAMIC_GRASP_TIMEOUT_MS 20000U
+#define DYNAMIC_GRASP_TIMEOUT_MS 40000U
 #define DYNAMIC_GRASP_FEEDBACK_MS 120U
-#define DYNAMIC_GRASP_COMMAND_MS 160U
+/* 图像年龄在Jetson发送结果时计算；回包往返包含计算时间，二者重叠。
+ * 各自最多300ms，不能把两者相加再用旧160ms阈值重复扣除计算预算。
+ * 命令断供留一个40ms遥测周期；编码器反馈仍独立限制120ms。 */
+#define DYNAMIC_GRASP_IMAGE_AGE_MS 300U
+#define DYNAMIC_GRASP_REPLY_RTT_MS 300U
+#define DYNAMIC_GRASP_COMMAND_MS 340U
 #define DYNAMIC_GRASP_ENCODER_PULSES_PER_REV 3200.0f
 /* 1使用原始旋转PID；平移控制器独立。 */
 #define NAV_TURN_LEGACY_PROFILE 1
@@ -447,11 +465,12 @@ extern const float NAV_DISTANCE_TEST_DISTANCE_MM;
  * 原先依靠让位得到的旋转边界结论不再适用，实际旋转净空需复核。
  * 暂存侧整列累计左移60mm（较上一版减少20mm），进出路径共用新坐标，不追加到站偏移或离站退回。 */
 #define NAV_TEMP_ROAD_INSET_MM 15
-#define NAV_RAW_ROAD_INSET_MM (-15)
+#define NAV_RAW_NORTH_SHIFT_MM 10
+#define NAV_RAW_ROAD_INSET_MM (-15 - NAV_RAW_NORTH_SHIFT_MM)
 #define NAV_GRID_X0 (275 + NAV_TEMP_ROAD_INSET_MM)
-#define NAV_GRID_X1 1200
-/* 仅原料任务点左移20mm，中心道路N5和粗加工N8的X保持1200。 */
-#define NAV_RAW_TASK_X (NAV_GRID_X1 - 20)
+/* 原料N2、中心N5、粗加工N8整列位于地图中线左侧5mm，保持共线。 */
+#define NAV_GRID_X1 (1200 - 5)
+#define NAV_RAW_TASK_X NAV_GRID_X1
 #define NAV_GRID_X2 2125
 #define NAV_GRID_Y0 (275 + NAV_RAW_ROAD_INSET_MM)
 #define NAV_GRID_Y1 1200
@@ -771,6 +790,33 @@ extern const float raw_sampled_hull_uv[16];
 /* 原始3264×2464画面等比例缩为640×480，两侧留2像素；目标坐标以当前标定为准。 */
 extern const float RAW_IMAGE_CENTER_U;
 extern const float RAW_IMAGE_CENTER_V;
+/* 原料中心高位观察：车边距盘边40mm，匹配视觉相机安装偏置反解。
+ * 独立于手动标定基准40mm；到站和每个物块抓取入口共用，避免缩回。 */
+#define RAW_PICK_OBSERVE_PUSH_MM 109.4f
+#define RAW_PICK_PUSH_TRAVEL_RPM 2000U  /* 带料回车与放料前推限速。 */
+#define RAW_PICK_PUSH_SCAN_RPM 800U    /* 空载遍历慢速，便于观察。 */
+#define RAW_SCAN_YAW_RATE_DEG_S 60.0f
+#define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 300.0f /* 放料后空载回观察位。 */
+#define RAW_OBSERVE_TRANSFER_PUSH_RPM 2000U
+#define RAW_RETURN_YAW_RATE_DEG_S 320.0f /* 回车连续曲线峰值，末端仍缓停。 */
+/* 连续回车试验几何。盘心取现有40mm车边距布局；按用户要求视作静盘，
+ * 不影响抓取阶段的运动跟踪。60mm包括两块25mm半径+10mm试验余量。
+ * 完整支架/相机与车载物块尚需实物验路径，不能宣称任意相位保证避碰。 */
+#define RAW_RETURN_DISK_CENTER_X_MM (242.6227512f - NAV_RAW_NORTH_SHIFT_MM)
+#define RAW_RETURN_DISK_CENTER_Y_MM 0.0f
+#define RAW_RETURN_CLEARANCE_MM 60.0f
+#define RAW_RETURN_PHASE_ERROR_DEG 3.0f
+#define RAW_RETURN_DISK_SPEED_BOUND_DEG_S 0.0f /* 仅回车避让使用静止假设。 */
+#define RAW_RETURN_PUSH_RATE_MM_S 600.0f /* 轨迹速度，驱动RPM上限仍用2000。 */
+#define RAW_RETURN_PLAN_BUDGET_MS 250U
+#define RAW_PICK_PUSH_TRACK_RPM 1800U   /* 直降时的前推修正，仍沿用小步限幅。 */
+#define RAW_LOADED_YAW_RATE_DEG_S 120.0f
+#define RAW_SIDE_MIN_PUSH_MM 120.0f
+#define RAW_SIDE_CROSS_PUSH_MM 125.0f
+#define RAW_SIDE_EXIT_OFFSET_DEG 35.0f
+#define RAW_TRAY_BLEND_YAW_DEG 6.0f
+#define RAW_TRAY_BYPASS_EXTRA_MM 55.0f /* 带料从外侧绕过内槽；实际落点仍用placement_tray。 */
+#define RAW_PICK_OBSERVE_YAW_DEG 284.4f
 extern const int RAW_DEBUG_READY_PUSH_MM;
 extern const int RAW_DEBUG_GRAB_HEIGHT_MM;
 extern const int RAW_DEBUG_LIFT_MAX_MM;
@@ -970,9 +1016,9 @@ const int TRAY_PICKUP_CLEARANCE_MM = 8;
 
 /* BEGIN_PLACEMENT_POSES */
 const int TRAY_PICKUP_LIFT_MM = 35;
-const int TRAY_DROPOFF_LIFT_MM = 25;
+const int TRAY_DROPOFF_LIFT_MM = 30; /* 用户实调：放料下降30mm，取料仍下降35mm。 */
 const int PLACEMENT_BLOCK_STACK_HEIGHT_MM = 60;
-const PlacementPose placement_tray = {1.0f, 35, ARM_TRAY_YAW_DEG, 0}; /* Revalidate after +25 mm mount change. */
+const PlacementPose placement_tray = {55.0f, 35, ARM_TRAY_YAW_DEG, 1}; /* 已确认取料姿态；放料高度单独使用TRAY_DROPOFF_LIFT_MM。 */
 const PlacementPose placement_rough_flat[3] = {
     {111.5f, 128, 331.3f, 1},
     {46.2f, 128, 283.5f, 1},
@@ -1010,7 +1056,7 @@ const float RH_YAW_CENTER_DEG = ARM_FORWARD_YAW_DEG;
 const float RH_YAW_SIGN = -1.0f;
 const float rh_grasp_lift_mm = 45.0f;
 const float RH_PUSH_MIN_MM = 1.0f;
-const float RH_PUSH_MAX_MM = 190.0f;
+const float RH_PUSH_MAX_MM = 200.0f; /* 用户实测最大前推。 */
 const float RH_YAW_MIN_DEG = 0.0f;
 const float RH_YAW_MAX_DEG = 360.0f;
 const float raw_ground_h[9] = {-0.7115465981f,-0.001980786428f,244.797033f,-0.007450319609f,0.7024441957f,34.89247634f,-0.00003745881771f,-0.00009694498175f,1.0f};
@@ -1023,7 +1069,7 @@ const float RAW_IMAGE_CENTER_V = 140.0f;
 const int RAW_DEBUG_READY_PUSH_MM = 40;
 const int RAW_DEBUG_GRAB_HEIGHT_MM = 45;
 const int RAW_DEBUG_LIFT_MAX_MM = 135;
-const int RAW_DEBUG_PUSH_LIMIT_MM = 190;
+const int RAW_DEBUG_PUSH_LIMIT_MM = 200;
 const float RAW_DEBUG_YAW_COMMAND_DEG = THREE_CIRCLE_FIXED_YAW_ACTIVE ? ARM_TRAY_YAW_DEG : ARM_FORWARD_YAW_DEG;
 const float RAW_DEBUG_PUSH_PULSES_PER_MM = 25.465f;
 const float RAW_ALIGN_XX_MM_PER_PX = 1.5326f;
@@ -1040,7 +1086,7 @@ const int RAW_ALIGN_SETTLE_MS = 500;
 const int RAW_ALIGN_VISION_TIMEOUT_MS = 5000U;
 const int RAW_ALIGN_PAUSE_TIMEOUT_MS = 3000U;
 const float START_PROJECTION_SERVO_ANGLE_DEG = ARM_HOME_YAW_DEG;
-const float START_PROJECTION_PUSH_MM = 115.0f; /* 上电前推准备位；最大行程仍为190 mm。 */
+const float START_PROJECTION_PUSH_MM = 115.0f; /* 上电前推准备位；实测最大行程200 mm。 */
 const int START_PROJECTION_PUSH_DELAY_MS = 1000;
 const float ARM_LEGACY_BOOT_YAW_DEG = ARM_HOME_YAW_DEG;
 const float TRAY_LEGACY_BOOT_ANGLE_DEG = 60.0f;
@@ -1049,7 +1095,7 @@ const float ARM_SERVO_RATE_DEG_S = 400.0f;
 const float TRAY_SERVO_RATE_DEG_S = 1000.0f;
 const float SERVO_RAMP_FRACTION = 0.15f;
 const float GRIP_CLOSE_TIME_MS = 180.0f;
-const float GRIP_OPEN_COMMAND_ANGLE_DEG = 34.0f;
+const float GRIP_OPEN_COMMAND_ANGLE_DEG = 60.2f;
 const float GRIP_OPEN_TIME_MS = 180.0f;
 
 #endif

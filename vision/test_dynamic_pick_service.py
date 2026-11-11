@@ -95,7 +95,7 @@ class DynamicOnlineTests(unittest.TestCase):
             uv = g.project(point, pose)
             radius = np.linalg.norm(g.project(point+[20, 0, 0], pose)-uv)
             frame = np.full((480, 640, 3), 180, np.uint8)
-            cv2.circle(frame, tuple(np.round(uv).astype(int)), round(radius), (0, 0, 220), -1)
+            cv2.circle(frame, tuple(map(int, np.round(uv))), int(round(radius)), (0, 0, 220), -1)
             rows = detect(frame, g, pose, dict(c['materials']['1'], color='1'))
             self.assertTrue(rows)
             self.assertLess(min(np.linalg.norm(row-point[:2]) for row in rows), 1.)
@@ -195,14 +195,19 @@ class DynamicOnlineTests(unittest.TestCase):
 
     def test_held_camera_requires_correct_yaw_and_role(self):
         data = dict(validated=True, mount_revision='guide-forward-25-v1', camera_role='station',
-                    camera_moves_with=['yaw'], pickup_yaw_deg=52.9, target=[320, 240],
-                    sensor_size=[3264, 2464], body_mapping_validated=True,
+                    camera_moves_with=['yaw'], pickup_yaw_deg=155.2, target=[320, 240],
+                    sensor_size=[1920, 1080], body_mapping_validated=True,
                     camera=dict(camera_matrix=calibration()['camera_matrix'], distortion=[0]*5,
                                 body_mm_from_working_pixel=[[-1, 0], [0, -1]]))
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder)/'held.json'; p.write_text(json.dumps(data), encoding='utf-8')
-            self.assertEqual(load_held_station(52.9, p)['camera_role'], 'station')
-            with self.assertRaises(ValueError): load_held_station(180, p)
+            self.assertEqual(load_held_station(155.2, p)['camera_role'], 'station')
+            with self.assertRaisesRegex(ValueError, 'HELD YAW CAL'):
+                load_held_station(180, p)
+            data['camera_role'] = 'gripper'
+            p.write_text(json.dumps(data), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'HELD CAMERA ROLE'):
+                load_held_station(155.2, p)
 
     def test_held_mapping_preserves_cross_axis_signs(self):
         from held_station_profile import held_metric_packet
@@ -210,7 +215,10 @@ class DynamicOnlineTests(unittest.TestCase):
         coarse = held_metric_packet([330, 245], [320, 240], camera, False)
         movement = [(int(coarse[:4])-316)*1.1805555, (int(coarse[4:8])-238)*1.1805555]
         np.testing.assert_allclose(movement, [-10, 30], atol=.6)
-        fine = held_metric_packet([955+10*3264/636, 519+5*2464/480], [320, 240], camera, True)
+        # The 1080p input crop and the legacy packet decoder use different scales.
+        target = np.array([320., 240.])
+        center = (target + [10., 5.] + .5) * 2.25 - .5 + [240., 0.]
+        fine = held_metric_packet(center, target, camera, True)
         movement = [(int(fine[:4])-955)*1.1805555*636/3264,
                     (int(fine[4:8])-519)*1.1805555*480/2464]
         np.testing.assert_allclose(movement, [-10, 30], atol=.15)
@@ -235,6 +243,32 @@ class DynamicOnlineTests(unittest.TestCase):
         with patch.dict('os.environ', {'SWUST_WORKER_TOKEN': 'test-only'}), patch('dynamic_inference.urlopen', side_effect=HTTPError('test', 403, 'forbidden', {}, None)):
             with self.assertRaises(ValueError):
                 backend.detect(np.zeros((480, 640, 3), np.uint8), Geometry(c), [40, 0, 180], {'color': '1'}, None)
+        local.assert_not_called()
+
+    def test_remote_jpeg_carries_calibrated_stop_window(self):
+        import json
+        from unittest.mock import MagicMock, Mock
+        config = calibration()
+        config.update(worker_url='http://127.0.0.1:18978', worker_image_codec='jpeg')
+        local = Mock()
+        backend = InferenceBackend(config, local)
+
+        def reply(request, timeout):
+            self.assertEqual(request.get_header('Content-type'), 'image/jpeg')
+            self.assertTrue(request.data.startswith(b'\xff\xd8'))
+            self.assertEqual(json.loads(request.get_header('X-stop-window')), [160., 10., 20.])
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.headers = {'X-Request-ID': request.get_header('X-request-id')}
+            response.read.return_value = json.dumps({'calibration_sha256': backend.digest,
+                                                     'points': [[161., 10.]]}).encode()
+            return response
+
+        with patch.dict('os.environ', {'SWUST_WORKER_TOKEN': 'test-only'}), patch('dynamic_inference.urlopen', side_effect=reply):
+            rows = backend.detect(np.zeros((480, 640, 3), np.uint8), Geometry(config),
+                                  [40, 0, 180], {'color': '1'}, None,
+                                  stop_window=(np.array([160., 10.]), 20.))
+        np.testing.assert_allclose(rows, [[161., 10.]])
         local.assert_not_called()
 
 

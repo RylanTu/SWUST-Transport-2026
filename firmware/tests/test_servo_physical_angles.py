@@ -56,6 +56,19 @@ int main(void) {
   assert(steps<100);
  }
  assert(steps>20 && fabsf(previous-283.5f)<.01f);
+ float speed=0, angle=300.0f;
+ for(int i=0;i<80 && angle!=267.0f;i++) {
+  float old_speed=speed;
+  float step=servo_tracking_step(267.0f-angle,&speed,180.0f,900.0f,.02f);
+  if(i==0)assert(fabsf(step-.0f)<=.361f);
+  assert(fabsf(step)<=3.601f && step<0.0f);
+  assert(fabsf(speed-old_speed)<=18.01f);
+  angle+=step;
+ }
+ assert(fabsf(angle-267.0f)<.001f && speed==0.0f);
+ speed=90.0f;
+ assert(servo_tracking_step(-10.0f,&speed,180.0f,900.0f,.02f)>0.0f);
+ assert(fabsf(speed-72.0f)<.01f);
  return 0;
 }
 """

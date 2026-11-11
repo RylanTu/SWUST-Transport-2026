@@ -9,6 +9,29 @@ def stamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def empty_group(group):
+    """只有完全未采样的分组可换基准；中心本身也属于已保存数据。"""
+    return (not group.get('points') and group.get('center_uv') is None
+            and not group.get('samples') and not group.get('report')
+            and not group.get('joint_report'))
+
+
+def local_pose(panel):
+    """纸面映射允许手摆前推；未知位置保存为null，不能拿来拟合轴响应。"""
+    pose = panel.motion('query', 0, False)
+    if pose.get('uncertain'):
+        raise ValueError('动作状态未知，请先核对实物')
+    if pose.get('ready'):
+        return pose
+    lift = panel.motion('lift_query', 0, False)
+    yaw = panel.motion('servo_query', 0, False)
+    push = panel.motion('push_query', 0, False)
+    if not lift.get('lift_ready') or lift.get('uncertain') or yaw.get('uncertain') or push.get('uncertain'):
+        raise ValueError('先确认独立升降最高位，读取有效升降位置')
+    return dict(push_mm=push['push_mm'] if push.get('push_ready') else None,
+                lift_mm=lift['lift_mm'], yaw_deg=yaw['yaw_deg'])
+
+
 def context(model):
     from motion_calibration import digest
     p = model.lenses.profile('gripper')
@@ -48,7 +71,8 @@ def fit(group):
     if np.linalg.matrix_rank(q/scale) < 2 or np.linalg.cond(q/scale) > 30:
         raise ValueError('两个轴采样退化，请分别前推和回转')
     uv = np.asarray([r['uv'] for r in train])-uv0
-    j = np.linalg.lstsq(q, uv, rcond=None)[0].T
+    # Jetson 旧版 NumPy 需要数值阈值；与新版默认规则一致。
+    j = np.linalg.lstsq(q, uv, rcond=np.finfo(float).eps * max(q.shape))[0].T
     if np.linalg.cond(j*scale) > 30:
         raise ValueError('像素响应方向无法区分，重新采样')
     # 大棋盘局部像素→毫米映射只用于误差验收，不作为机械臂绝对坐标。
@@ -106,7 +130,7 @@ def fit_plane(group):
 
 
 def execute(panel, action, data):
-    from motion_calibration_panel import frame, stable_pose
+    from motion_calibration_panel import frame
     import uuid
     m=panel.advanced
     store=load(m)
@@ -119,14 +143,17 @@ def execute(panel, action, data):
     if group and group['context']!=context(m):raise ValueError('镜头配置改变，请新建分组')
     if action=='freeze':
         if data.get('confirmed') is not True:raise ValueError('请确认点阵纸与底盘固定、机构停稳')
-        before=stable_pose(panel)
+        before=local_pose(panel)
         image,meta=frame(panel,'gripper')
         _,k,d=m.lens('gripper')
         image=cv2.undistort(image,k,d)
-        after=stable_pose(panel)
+        after=local_pose(panel)
         keys=('push_mm','lift_mm','yaw_deg')
         pose=[before[a] for a in keys]
-        if not np.isfinite(pose).all() or any(abs(before[a]-after[a])>.1 for a in keys):
+        if (not np.isfinite(pose[1:]).all() or
+            any((before[a] is None) != (after[a] is None) or
+                (before[a] is not None and (not np.isfinite(before[a]) or
+                 not np.isfinite(after[a]) or abs(before[a]-after[a])>.1)) for a in keys)):
             raise ValueError('采样期间姿态变化或无效')
         if meta.get('epoch') is None or meta.get('sequence') is None:raise ValueError('缺少帧身份')
         if group and abs(pose[1]-group['base']['pose'][1])>.1:raise ValueError('高度改变，请另建分组')
@@ -137,6 +164,11 @@ def execute(panel, action, data):
             group=dict(method='manual_dot_grid',context=context(m),base=frozen,points=[],center_uv=None,samples=[],report=None,joint_report=None)
             store['groups'][name]=group
             save(m,store)
+        elif empty_group(group):
+            # 重复拍照或服务重启后，空分组没有需要保留的像素关联。
+            # 有点、中心或轴响应时禁止替换，避免旧数据配上新图。
+            group['base']=frozen
+            save(m,store)
         panel.local_dot_frozen=frozen
         panel.advanced_image=cv2.imencode('.jpg',image)[1].tobytes()
         return dict(local_frame_id=frozen['id'],image_updated=True,group=name,pose=pose,
@@ -146,6 +178,8 @@ def execute(panel, action, data):
         group['report']=fit_plane(group);group['joint_report']=None
         save(m,store);return group['report']
     if action=='joint_fit':
+        if group['base']['pose'][0] is None:
+            raise ValueError('前推坐标未知，只能做纸面映射，不能拟合轴响应')
         if not (group.get('report') or {}).get('passed'):raise ValueError('先通过点阵毫米映射验收')
         adapted=dict(reference=dict(pose=group['base']['pose'],uv=group['center_uv'],pixel_to_board=group['report']['pixel_to_board']),samples=group['samples'])
         group['joint_report']=fit(adapted);save(m,store);return group['joint_report']
@@ -178,6 +212,8 @@ def execute(panel, action, data):
         if group['points']:group['points'].pop()
         group['report']=None;group['joint_report']=None
     elif action=='sample':
+        if group['base']['pose'][0] is None or frozen['pose'][0] is None:
+            raise ValueError('前推坐标未知，只能做纸面映射，不能记录轴响应')
         if not group.get('report') or not group['report']['passed']:raise ValueError('先拟合并验收毫米映射')
         if data.get('confirmed') is not True:raise ValueError('确认选中的是基准夹持中心对应的同一个实体点')
         if any(np.max(np.abs(np.array(r['pose'])-frozen['pose']))<.2 for r in [group['base']]+group['samples']):

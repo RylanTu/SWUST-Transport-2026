@@ -10,6 +10,14 @@ SERVICE='swust-motion-station-trial'
 REMOTE='/home/rylantu/vision/motion-station-trial'
 
 
+def raw_pick_mode():
+    """沿用当前源码模式，不让桌面入口另存一个可能失配的模式开关。"""
+    text=(ROOT/'firmware/app/robot_config.h').read_text(encoding='utf8')
+    match=re.search(r'^\s*#define\s+NAV_RAW_PICK_TEST\s+([01])\b',text,re.M)
+    if not match:raise RuntimeError('无法确定NAV_RAW_PICK_TEST，请检查当前固件配置')
+    return match.group(1)=='1'
+
+
 def connect():
     source=(ROOT/'tools/start_dual_camera_calibration.ps1').read_text(encoding='utf-8-sig')
     match=re.search(r"ConvertTo-SecureString\s+['\"]([^'\"]+)['\"]",source,re.I)
@@ -31,9 +39,35 @@ def command(client,password,text,admin=False):
 
 
 def deploy(log, force_update=False):
+    if raw_pick_mode():
+        from start_raw_pick_worker import start
+        from start_station_batch_worker import main as start_station
+        start_station()
+        client,password=connect()
+        try:
+            active=command(client,password,'systemctl is-active swust-raw-pick-trial || true').strip()
+            same_config=False
+            if active=='active':
+                release=command(client,password,'cat /home/rylantu/vision/raw-pick-trial-current').strip()
+                with client.open_sftp() as ftp:
+                    with ftp.file(release+'/dynamic_pick_calibration.trial.json') as remote:
+                        same_config=json.loads(remote.read())==json.loads((ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_text(encoding='utf8'))
+        finally:client.close()
+        if active=='active' and same_config and not force_update:
+            start()
+            log('试抓识别已连接：扫码＋三停位抓取；不重启正在执行的任务。')
+            return
+        log('正在部署扫码、三圆与三停位试抓服务')
+        proc=subprocess.run([sys.executable,str(ROOT/'tools/deploy_raw_pick_trial.py')],
+            cwd=ROOT,capture_output=True,text=True,encoding='utf8',errors='replace',
+            env={**os.environ,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8'},
+            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if proc.returncode:raise RuntimeError(proc.stdout+proc.stderr)
+        log(proc.stdout);return
     for script,args in [('prepare_motion_station_trial.py',[]),('configure_qr_connection.py',['--local-only']),('start_station_batch_worker.py',[])]:
         log('正在准备 '+script)
-        proc=subprocess.run([sys.executable,str(ROOT/'tools'/script)]+args,cwd=ROOT,capture_output=True,text=True,encoding='utf8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        proc=subprocess.run([sys.executable,str(ROOT/'tools'/script)]+args,cwd=ROOT,capture_output=True,text=True,encoding='utf8',errors='replace',
+            env={**os.environ,'PYTHONUTF8':'1','PYTHONIOENCODING':'utf-8'},creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if proc.returncode: raise RuntimeError(proc.stdout+proc.stderr)
     client,password=connect()
     try:
@@ -82,13 +116,27 @@ def deploy(log, force_update=False):
 def read_status():
     client,password=connect()
     try:
-        active=command(client,password,'systemctl is-active '+SERVICE+' || true').strip()
-        release=command(client,password,'cat '+shlex.quote(REMOTE+'-current')+' 2>/dev/null || true').strip()
-        result={'service':active}
-        if release.startswith(REMOTE+'-') and re.fullmatch(r'[A-Za-z0-9_./-]+',release):
+        raw_mode=raw_pick_mode()
+        service='swust-raw-pick-trial' if raw_mode else SERVICE
+        remote='/home/rylantu/vision/raw-pick-trial' if raw_mode else REMOTE
+        active=command(client,password,'systemctl is-active '+service+' || true').strip()
+        release=command(client,password,'cat '+shlex.quote(remote+'-current')+' 2>/dev/null || true').strip()
+        result={'service':active,'raw_pick_mode':raw_mode}
+        if release.startswith(remote+'-') and re.fullmatch(r'[A-Za-z0-9_./-]+',release):
             raw=command(client,password,'cat '+shlex.quote(release+'/trial-status.json')+' 2>/dev/null || true')
             if raw: result.update(json.loads(raw))
-        result['log']=command(client,password,'journalctl -u '+SERVICE+' -n 12 --no-pager -o cat')
+            if raw_mode and result.get('visual_phase','').startswith('raw_pick'):
+                folder=release+'/raw-pick-frames/'
+                try:
+                    with client.open_sftp() as ftp:
+                        with ftp.file(folder+'latest.json','rb') as source:
+                            capture=json.loads(source.read())
+                        if re.fullmatch(r'\d{1,20}',capture.get('frame','')):
+                            with ftp.file(folder+capture['frame']+'.jpg','rb') as source:
+                                result['grasp_frame']=(capture,source.read())
+                except (OSError,ValueError):
+                    pass  # 第一帧尚未保存时，状态和日志照常显示。
+        result['log']=command(client,password,'journalctl -u '+service+' -n 12 --no-pager -o cat')
         return result
     finally: client.close()
 

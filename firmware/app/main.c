@@ -44,7 +44,7 @@ static uint8_t nav_park_extended=0;
 #define YAW_RAW_POSITION2_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG + 17.0f)
 #define YAW_RAW_POSITION3_ANGLE_DEG (YAW_RAW_CENTER_ANGLE_DEG - 17.0f)
 #define YAW_PROCESS_CENTER_ANGLE_DEG ARM_FORWARD_YAW_DEG
-#define GRIP_CLOSE_COMMAND_ANGLE 0.0f
+#define GRIP_CLOSE_COMMAND_ANGLE GRIP_CLOSE_COMMAND_ANGLE_DEG
 #define PLACE_STAGE_ROUGH 0
 #define PLACE_STAGE_TEMP_FLAT 1
 #define PLACE_STAGE_TEMP_STACK 2
@@ -121,6 +121,7 @@ extern NavMission nav_mission;
 void robot_run(void);
 void start_projection_prepare(void);
 void start_projection_restore(void);
+void grip_open_start(void);
 void robot_init_2026(void);
 void hmi_set_text(const char *component, const char *text);
 void hmi_show_route_config(const RouteConfig *config);
@@ -525,6 +526,11 @@ static void nav_distance_test_run(void)
 void robot_run(void)
 {
     robot_init_2026();
+#if STATIC_RAW_PICK_DEBUG_MODE
+    /* 独立原地入口优先于发车、扫码和全部运动测试。 */
+    placement_calibration_run();
+    for(;;) delay_ms1(20);
+#endif
 #if FLOW_RAW_CAPTURE_MODE && !FLOW_RAW_STRAIGHT_TEST && !MOTION_CALIBRATION_MODE
     hmi_show_vision_state("FLOW RAW 1MBAUD");
     while(1) { optical_flow_raw_poll(); }
@@ -555,6 +561,12 @@ void robot_run(void)
 #if BASIC_MOTION_ONLY
     /* Use the validated screen mission for either start zone and obstacle mask. */
     mypid.integral = 0;
+#if NAV_RAW_PICK_TEST
+    /* 先验收本次入口，不能扫码失败后沿用上次颜色，也不能进入后续比赛路线。 */
+    if (route_config.start_zone != 2) safe_stop(&match_stats, "RAW TEST START 2");
+    if (!vision_online) safe_stop(&match_stats, "VISION OFFLINE");
+    if (!placement_tray.confirmed) safe_stop(&match_stats, "TRAY POSE UNSET");
+#endif
 #if NAV_DYNAMIC_QR_TEST
     /* 复用实际出库/连续扫码路线，BASIC_MOTION_ONLY继续屏蔽机械臂和抓放。
      * 不用wait_serial_message('1')：旧接口对扫码无限重试，会把停车后的静态扫码
@@ -613,6 +625,13 @@ void robot_run(void)
         Serial_SendByte('c'); /* 结束本轮扫码，释放采集队列；不影响三圆相机。 */
     }
 #endif
+#if NAV_RAW_PICK_TEST
+    if (!task_plan_ready) safe_stop(&match_stats, "QR TEST NO CODE");
+    hmi_show_vision_state("RAW PICK TEST");
+    if (!collect_batch(0, &task_plan, &match_stats))
+        safe_stop(&match_stats, "RAW B1 ERR");
+    safe_stop(&match_stats, "RAW PICK DONE");
+#else
     navigate_raw_to_rough(&route_config);
     navigate_rough_to_temp(&route_config);
     navigate_temp_to_raw(&route_config);
@@ -620,6 +639,7 @@ void robot_run(void)
     navigate_rough_to_temp(&route_config);
     navigate_temp_to_start(&route_config);
     safe_stop(&match_stats, "ROUTE TEST DONE");
+#endif /* NAV_RAW_PICK_TEST: 首批结束，不进入粗加工或自动回库。 */
 #endif /* NAV_DYNAMIC_QR_TEST */
 #else
     if (!vision_online)
@@ -1253,7 +1273,7 @@ uint8_t wait_route_config(RouteConfig *config, uint8_t allow_physical_start)
 #endif
     memset(&state,0,sizeof(state));
     memset(&calibration,0,sizeof(calibration));
-    state.current.start_zone=1;state.valid=1;
+    state.current.start_zone=NAV_RAW_PICK_TEST ? 2 : 1;state.valid=1;
 #if NAV_TASK_SCAN_ENABLED
 	Serial_ClearRxPacket();
 	Serial_SendByte('h');
@@ -1399,7 +1419,7 @@ static int nav_arm_poll_retracted(void)
 static void nav_arm_queue_retracted_yaw(float yaw, uint8_t departure_overlap)
 {
     nav_arm_pending_yaw=yaw;nav_arm_yaw_pending=1;
-    /* 仅出库允许与底盘转向重叠；仍先确认前推收回。 */
+    /* 出库直接并行，其他道路仍检查直线窗口；先收滑台再转臂的顺序保留。 */
     nav_arm_departure_overlap=departure_overlap;
     PID_set_prepare_poll(nav_arm_poll_retracted);
     nav_arm_poll_retracted();
@@ -1419,6 +1439,8 @@ void start_projection_prepare(void)
 void start_projection_restore(void)
 {
     if (!start_projection_pending) return;
+    /* 底盘启动后异步张开，不在上电等待期间提前开爪。 */
+    grip_open_start();
 #if NAV_ARM_PREPARATION_ACTIVE
     /* 此回调由底盘启动后调用：收回和行驶并行，收完再旋转。 */
     move_all1(ARM_RETRACT_PUSH_MM,ARM_PUSH_SPEED_RPM,200,0,
@@ -2122,7 +2144,7 @@ static void nav_wait_station_stable(void)
 
 static float nav_arm_ready_yaw(int target)
 { return target==ST_START ? ARM_HOME_YAW_DEG:
-         (target==ST_RAW ? ARM_FORWARD_YAW_DEG:ARM_TRAY_YAW_DEG); }
+         (target==ST_RAW ? (DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_YAW_DEG:ARM_FORWARD_YAW_DEG):ARM_TRAY_YAW_DEG); }
 
 /* 回调只发起回转，不等待、不伸滑台；末段直线不足时由到站入口补做。 */
 static void nav_arm_begin_arrival(int target)
@@ -2195,7 +2217,7 @@ static void nav_arm_station_prepare(int target)
         nav_tray_center_stowed=0;
     }
     yaw=nav_arm_ready_yaw(target);
-    push=target==ST_RAW ? (float)RAW_DEBUG_READY_PUSH_MM:STATION_DETECT_PUSH_MM;
+    push=target==ST_RAW ? (DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_PUSH_MM:(float)RAW_DEBUG_READY_PUSH_MM):STATION_DETECT_PUSH_MM;
     /* 预热不返回坐标；此时的图像不能参与到站定位。 */
     nav_arm_begin_arrival(target);
     nav_arm_wait_yaw();
@@ -2971,6 +2993,7 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
     /* 当前起点2无障碍路线把原出库斜线和后续道路放进同一次运动，
      * 仍经过原道路入口节点，只取消节点处的停车重启。 */
     PID_set_overlap_work(start_projection_restore);
+    PID_set_departure_parallel();
 #if NAV_POINT_CALIBRATION_MODE
     nav_start_diagonal(nav_points[nav_current_node].x-nav_start_points[config->start_zone-1].x,
                        nav_points[nav_current_node].y-nav_start_points[config->start_zone-1].y);
@@ -3009,11 +3032,11 @@ uint8_t navigate_start_to_qr(const RouteConfig *config)
 }
 void raw_prefetch_first(uint8_t batch)
 {
-    /* 导航已独立启动40mm准备动作，后续只等待剩余动作，不重发两轴目标。 */
+    /* 导航已独立启动观察位准备动作，后续只等待剩余动作，不重发两轴目标。 */
     /* 首次到原料区解析任务码后请求颜色；后续到站可提前请求。 */
     if (raw_prefetched_batch != batch) safe_stop(&match_stats, "RAW PREFETCH");
-    move_all(40.0f, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
-             YAW_RAW_CENTER_ANGLE_DEG, 13);
+    move_all(DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_PUSH_MM:40.0f, ARM_PUSH_SPEED_RPM, 200, 0, ARM_LIFT_SPEED_RPM, 200,
+             DYNAMIC_GRASP_ENABLED ? RAW_PICK_OBSERVE_YAW_DEG:YAW_RAW_CENTER_ANGLE_DEG, 13);
 }
 uint8_t raw_take_prefetched_first(uint8_t batch)
 {
@@ -3649,7 +3672,7 @@ static uint8_t raw_height_collect(uint8_t batch, const TaskPlan *plan, MatchStat
     uint8_t slot,i,expected; float u,v,push,yaw,lift;
     if(!RAW_HEIGHT_CALIBRATED) { hmi_show_vision_state("RAW NEED CAL");return 0; }
     if (!placement_tray.confirmed || placement_tray.push_mm < 1.0f ||
-        placement_tray.push_mm > 190.0f ||
+        placement_tray.push_mm > 200.0f ||
         TRAY_DROPOFF_LIFT_MM < 0 || TRAY_DROPOFF_LIFT_MM > 135)
     { hmi_show_vision_state("TRAY POSE UNSET"); return 0; }
 #if RAW_COLOR_FIRST_ENABLED
@@ -3990,7 +4013,7 @@ static const PlacementPose *placement_slots(uint8_t stage)
 static uint8_t placement_pose_ready(const PlacementPose *pose)
 {
 	return pose && pose->confirmed == 1 &&
-	       pose->push_mm >= 1.0f && pose->push_mm <= 190.0f &&
+	       pose->push_mm >= 1.0f && pose->push_mm <= 200.0f &&
 	       pose->lift_mm >= 0 && pose->lift_mm <= 135 &&
 	       pose->yaw_command_deg >= 0.0f && pose->yaw_command_deg <= 360.0f &&
 	       pose->push_mm == pose->push_mm &&
@@ -4240,7 +4263,7 @@ static void calibration_push_to_tenths_profile(int *offset_tenths, int target_te
                                                uint16_t speed,uint8_t accel,uint16_t settle)
 {
     int absolute_tenths=RAW_DEBUG_READY_PUSH_MM*10+target_tenths;
-    if (absolute_tenths<0 || absolute_tenths>1900)
+    if (absolute_tenths<0 || absolute_tenths>2000)
     { hmi_show_vision_state("PUSH RANGE");
     while(1){} }
     float old_pulses=(float)(*offset_tenths)*RAW_DEBUG_PUSH_PULSES_PER_MM/10.0f;
@@ -4269,6 +4292,10 @@ static const char *dual_calibration_chassis(char op,int value)
 {
     uint32_t sequence,stamp;float yaw;
     static char text[14];
+#if STATIC_RAW_PICK_DEBUG_MODE
+    /* 原地试抓只允许查询IMU，拒绝所有底盘点动。 */
+    if(op!='I') return "CHASSIS LOCK";
+#endif
     if(!(((op=='X'||op=='Y') && value!=0 && value>=-20 && value<=20) ||
          (op=='W' && value!=0 && value>=-50 && value<=50) || (op=='I' && value==0))) return "RANGE";
     imu_scan(fAcc,fGyro,fAngle);imu_yaw_sample(&yaw,&sequence,&stamp);
@@ -4295,6 +4322,7 @@ void placement_calibration_run(void)
     int value, push_offset_tenths=0;
 #if DUAL_CAMERA_CALIBRATION_MODE
     int baseline_lift_mm=-1;
+    uint8_t lift_only_ready=0;
 #endif
     int push_limit_mm=25;
     int lift_mm=0;
@@ -4307,7 +4335,7 @@ void placement_calibration_run(void)
      * 此处不自动移动升降/前推；显式P指令才执行准备位动作。 */
     push_limit_mm=RAW_DEBUG_PUSH_LIMIT_MM;
 #if DUAL_CAMERA_CALIBRATION_MODE
-    hmi_show_vision_state("DUAL CAMERA CAL");
+    hmi_show_vision_state(STATIC_RAW_PICK_DEBUG_MODE ? "STATIC PICK" : "DUAL CAMERA CAL");
 #else
     hmi_show_vision_state("RAW GRAB MANUAL");
 #endif
@@ -4329,7 +4357,8 @@ void placement_calibration_run(void)
             continue;
         }
         status="RANGE";
-        if (op=='Q' && value==0)
+        if (op=='s' && value==0) status=STATIC_RAW_PICK_DEBUG_MODE?"STATIC PICK V1":"ROUTE MODE";
+        else if (op=='Q' && value==0)
         {
 #if DUAL_CAMERA_CALIBRATION_MODE
             status="DUAL CAM V1";
@@ -4341,19 +4370,109 @@ void placement_calibration_run(void)
         /* 三圆采样必须保持相机回转外参。明确拒绝改角/动态试抓，
          * 不静默改写目标后假报DONE；查询、基准及升降/前推仍可使用。
          * B会设置前方角且重新建立推杆基准，因此也禁止。 */
-        else if(op=='j'||op=='r'||op=='R'||op=='Z'||op=='d'||op=='B')
+        else if(op=='j'||op=='w'||op=='r'||op=='R'||op=='Z'||op=='d'||op=='B')
             status="YAW LOCKED";
 #endif
 #if DUAL_CAMERA_CALIBRATION_MODE
         /* 重装回转舵机后的独立点动：不调用准备位，不移动其它轴。
          * q只读PWM；j以0.1度为单位，每次最多5度。PWM不是实测机械角。
          * 实物空间由操作者确认；点动后废弃旧准备位，禁止沿用其几何关系。 */
+        /* e0查询独立升降；e1采用人工确认的最高位，不输出电机指令。
+         * l仅在该基准已确认后点动，保持前推、回转和整臂准备状态独立。 */
+        /* 独立前推：u读取，k采用实测坐标(整毫米)，g相对点动(0.1mm)。
+         * 不调用准备位、不改变升降；未知前推必须先人工建立基准。 */
+        else if(op=='u' && value==0)
+        {
+            static char push_text[8];
+            if(push_baseline) {
+                snprintf(push_text,sizeof(push_text),"P%04d",(int)roundf(arm_push_command_position()*10));
+                status=push_text;
+            } else status="PUSH UNSET";
+        }
+        else if(op=='k' && value>=0 && value<=(STATIC_RAW_PICK_DEBUG_MODE?200:999) &&
+                arm_axes_motion_done() && yuantai_motion_done() && zhuashou_motion_done())
+        {
+            arm_adopt_push_position((float)value);
+            push_offset_tenths=value*10-RAW_DEBUG_READY_PUSH_MM*10;
+            push_baseline=1;prepared=0;baseline_lift_mm=-1;status="DONE";
+        }
+        /* 限位探索每次20mm以内，不套用正式抓取的190mm行程限制。 */
+        else if(op=='g' && value!=0 && value>=-200 && value<=200 && push_baseline &&
+                arm_axes_motion_done() && yuantai_motion_done() && zhuashou_motion_done())
+        {
+            int target=(int)roundf(arm_push_command_position()*10)+value;
+            if(target>=0 && target<=(STATIC_RAW_PICK_DEBUG_MODE?2000:9999)) {
+                double wait_ms=arm_push_limit_step(target/10.0f);
+                if(wait_ms<0.0) {status="RANGE";}
+                else {
+                prepared=0;
+                delay_ms1((int)wait_ms);
+                delay_ms1(300);
+                push_offset_tenths=target-RAW_DEBUG_READY_PUSH_MM*10;status="DONE";
+                }
+            }
+        }
+        /* 夹爪c查询CCR2，v小步调角，单位0.1度。270度是PWM换算范围，
+         * 不是机构可用范围；仅允许人工逐步试角，不执行整段自动开合。 */
+        else if(op=='c' && value==0)
+        {
+            static char grip_text[14];
+            unsigned int pwm=(unsigned int)TIM2->CCR2;
+            if(pwm>=500 && pwm<=2500) {
+                snprintf(grip_text,sizeof(grip_text),"W%04uA%04d",pwm,
+                         (int)roundf((pwm-500)*2700.0f/2000.0f));
+                status=grip_text;
+            }
+        }
+        else if(op=='v' && value!=0 && value>=-50 && value<=50 &&
+                arm_axes_motion_done() && yuantai_motion_done() && zhuashou_motion_done())
+        {
+            int pwm=(int)TIM2->CCR2;
+            float target=(pwm-500)*270.0f/2000.0f+value/10.0f;
+            if(pwm>=500 && pwm<=2500 && target>=0 && target<=270) {
+                unsigned int waited=0;
+                prepared=0;
+                zhuashou_start_angle(target,600);
+                while(!zhuashou_motion_done() && waited<2000) {delay_ms1(10);waited+=10;}
+                if(!zhuashou_motion_done()) {zhuashou_hold_current();status="GRIP TIMEOUT";}
+                else status="DONE";
+            }
+        }
+        else if(op=='e' && value==0)
+        {
+            static char lift_text[8];
+            if(lift_only_ready) {snprintf(lift_text,sizeof(lift_text),"L%03d",lift_mm);status=lift_text;}
+            else status="LIFT UNSET";
+        }
+        else if(op=='e' && value==1 && yuantai_motion_done() && arm_axes_motion_done())
+        {
+            lift_mm=0;arm_adopt_lift_position(0);
+            lift_only_ready=1;prepared=0;baseline_lift_mm=-1;status="DONE";
+        }
+        else if(op=='l' && lift_only_ready && value>=0 && value<=RAW_DEBUG_LIFT_MAX_MM &&
+                value-lift_mm>=-10 && value-lift_mm<=10 && yuantai_motion_done() && arm_axes_motion_done())
+        {
+            delay_ms1((int)shengjiang_control(value,300,100));
+            delay_ms1(300);lift_mm=value;status="DONE";
+        }
         else if(op=='q' && value==0)
         {
             static char yaw_text[14];
             snprintf(yaw_text,sizeof(yaw_text),"W%04uA%04d",(unsigned int)TIM2->CCR4,
                      calibration_arm_yaw_tenths_from_pwm());
             status=yaw_text;
+        }
+        /* 常用回转位直接引用现有标定参数；只转臂，不自动收臂/升降。
+         * 人工确认整条扫掠路径后使用；90度/秒平滑转动，避免大角度猛转。 */
+        else if(op=='w' && value>=1 && value<=3 &&
+                yuantai_motion_done() && arm_axes_motion_done() && zhuashou_motion_done())
+        {
+            float target=value==1?ARM_HOME_YAW_DEG:(value==2?ARM_TRAY_YAW_DEG:ARM_FORWARD_YAW_DEG);
+            unsigned int waited=0;
+            prepared=0;
+            set_yuantai_rate(target,90.0f);
+            while(!yuantai_motion_done() && waited<8000) {delay_ms1(10);waited+=10;}
+            status=yuantai_motion_done()?"DONE":"YAW TIMEOUT";
         }
         else if(op=='j' && value!=0 && value>=-50 && value<=50)
         {
@@ -4374,7 +4493,7 @@ void placement_calibration_run(void)
          * h先暂存升降基准，E+b提交前推基准，防止只改一个轴便进入试验。 */
         else if(op=='h' && value>=0 && value<=135 && yuantai_motion_done())
         { baseline_lift_mm=value;prepared=0;status="DONE"; }
-        else if(op=='b' && value>=0 && value<=190 && value*10+bulk_tenth<=1900 &&
+        else if(op=='b' && value>=0 && value<=200 && value*10+bulk_tenth<=2000 &&
                 baseline_lift_mm>=0 && yuantai_motion_done())
         {
             lift_mm=baseline_lift_mm;baseline_lift_mm=-1;
@@ -4389,7 +4508,7 @@ void placement_calibration_run(void)
         {
             float p,z,a;
             if(!prepared || !push_baseline || !yuantai_motion_done() ||
-               arm_push_command_position()<(RAW_INDEXED_STOP_PICK?1:25) || arm_push_command_position()>190 ||
+               arm_push_command_position()<(RAW_INDEXED_STOP_PICK?1:25) || arm_push_command_position()>200 ||
                arm_yaw_estimated_deg()<ARM_FORWARD_YAW_DEG-50.0f ||
                arm_yaw_estimated_deg()>ARM_FORWARD_YAW_DEG+50.0f)
                 status="NOT READY";
@@ -4419,8 +4538,8 @@ void placement_calibration_run(void)
         else if(op=='E'&&value>=0&&value<=9)
         { bulk_tenth=(uint8_t)value;
         status="DONE"; }
-        else if(op=='N'&&prepared&&push_baseline&&value>=1&&value<=190&&
-                value*10+bulk_tenth<=1900&&
+        else if(op=='N'&&prepared&&push_baseline&&value>=1&&value<=200&&
+                value*10+bulk_tenth<=2000&&
                 value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10>=-push_limit_mm*10&&
                 value*10+bulk_tenth-RAW_DEBUG_READY_PUSH_MM*10<=push_limit_mm*10)
         {
@@ -4469,7 +4588,7 @@ void placement_calibration_run(void)
                 status=aligned?"ALIGN OK":"ALIGN FAILED";
             }
         }
-        else if (op=='U' && prepared && value>=0 && value<=190 &&
+        else if (op=='U' && prepared && value>=0 && value<=200 &&
                  value-RAW_DEBUG_READY_PUSH_MM>=-push_limit_mm &&
                  value-RAW_DEBUG_READY_PUSH_MM<=push_limit_mm)
         {
@@ -4512,7 +4631,7 @@ void placement_calibration_run(void)
             }
             status="DONE";
         }
-        else if (op=='L' && prepared && push_baseline && value>=0 && value<=190 &&
+        else if (op=='L' && prepared && push_baseline && value>=0 && value<=200 &&
                  push_offset_tenths>=-value*10 && push_offset_tenths<=value*10)
         {
             /* 操作者确认实际剩余行程后设置；不移动，不重置累计偏移。 */
@@ -4521,7 +4640,7 @@ void placement_calibration_run(void)
         }
         else if (op=='F' && push_baseline && value>=-5 && value<=5 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10>=0 &&
-                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10<=1900 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value*10<=2000 &&
                  push_offset_tenths+value*10>=-push_limit_mm*10 &&
                  push_offset_tenths+value*10<=push_limit_mm*10)
         {
@@ -4531,7 +4650,7 @@ void placement_calibration_run(void)
         }
         else if (op=='f' && push_baseline && value>=-50 && value<=50 && value!=0 &&
                  RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value>=0 &&
-                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value<=1900 &&
+                 RAW_DEBUG_READY_PUSH_MM*10+push_offset_tenths+value<=2000 &&
                  push_offset_tenths+value>=-push_limit_mm*10 &&
                  push_offset_tenths+value<=push_limit_mm*10)
         {

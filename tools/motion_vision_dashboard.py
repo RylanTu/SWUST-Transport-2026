@@ -1,5 +1,6 @@
 """全屏视觉联调面板。识别图来自电脑留档；网络与图片加载不阻塞界面。"""
 import os
+import io
 import queue
 import sys
 import threading
@@ -7,7 +8,7 @@ import time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 from station_result_view import ROOT, ARCHIVE, list_batches, load_result
 from vision_display_state import select_task, visual_stage, station_numbers
 
@@ -54,7 +55,7 @@ def run_dashboard(preview=False, snapshot=None):
     if snapshot:root.geometry('1440x900+0+0')
     else:root.attributes('-fullscreen',True)
     events=queue.Queue();closed=threading.Event();busy=False;batch=None;index=0;follow=True;overlay=True
-    picture=None;photo=None;generation=0;last_request=None;last_status=None;task_view="station";qr_stamp=0;last_log=[]
+    picture=None;photo=None;generation=0;last_request=None;last_status=None;task_view="station";qr_stamp=0;last_log=[];grasp_frame_id=None
     def label(parent,text='',size=12,color=TEXT,**kwargs):
         return tk.Label(parent,text=text,font=('Microsoft YaHei UI',size),bg=parent['bg'],fg=color,**kwargs)
     def button(parent,text,command):
@@ -145,11 +146,15 @@ def run_dashboard(preview=False, snapshot=None):
     button(secondary,'退出',lambda:close()).pack(side='left',fill='x',expand=True,padx=(4,0))
     if preview:start_button.config(state='disabled')
     def poll():
+        interval=3
         while not closed.is_set():
             if not busy:
-                try:events.put(('status',backend.read_status()))
+                try:
+                    current=backend.read_status()
+                    events.put(('status',current))
+                    interval=1 if current.get('visual_phase')=='raw_pick' else 3
                 except Exception as exc:events.put(('error','Jetson离线：'+str(exc)))
-            closed.wait(3)
+            closed.wait(interval)
     def draw(event=None):
         nonlocal photo
         if picture is None:return
@@ -157,7 +162,7 @@ def run_dashboard(preview=False, snapshot=None):
         photo=ImageTk.PhotoImage(fit);canvas.delete('all');canvas.create_image(canvas.winfo_width()/2,canvas.winfo_height()/2,image=photo)
     canvas.bind('<Configure>',draw)
     def pump():
-        nonlocal busy,picture,batch,last_status,last_request,task_view,qr_stamp,generation,last_log
+        nonlocal busy,picture,batch,last_status,last_request,task_view,qr_stamp,generation,last_log,grasp_frame_id
         while not events.empty():
             kind,value=events.get()
             if kind=='idle':busy=False;start_button.config(state='normal')
@@ -174,22 +179,47 @@ def run_dashboard(preview=False, snapshot=None):
                 strip.config(bg=stage_color,highlightbackground='#a34b58' if phase=='error' else LINE);stage_title.config(bg=stage_color);stage_detail.config(bg=stage_color)
                 for panel in (qr_card,result_card,timing_card):panel.pack_forget()
                 if phase=='qr':qr_card.pack(fill='x',pady=(0,14))
-                elif phase=='station':
+                elif phase in ('station','grasp'):
                     result_card.pack(fill='x',pady=(0,14));timing_card.pack(fill='x',pady=(0,14))
-                if phase not in ('qr','station'):
+                if phase not in ('qr','station','grasp'):
                     generation+=1;last_request=None;picture=None;canvas.delete('all')
                     image_title.config(text='采集图像');image_note.config(text='—')
                     canvas.create_text(canvas.winfo_width()/2,canvas.winfo_height()/2,text=title,fill=MUTED,font=('Microsoft YaHei UI',24))
                 desired=select_task(task_view,value)
                 if desired!=task_view:
-                    task_view=desired;generation+=1;last_request=None;picture=None;canvas.delete('all');qr_stamp=0
+                    task_view=desired;generation+=1;last_request=None;picture=None;canvas.delete('all');qr_stamp=0;grasp_frame_id=None
                     image_title.config(text='采集图像')
                     image_note.config(text='等待当前任务画面')
-                    for control in controls.winfo_children():control.config(state='disabled' if task_view=='qr' else 'normal')
+                    for control in controls.winfo_children():control.config(state='normal' if task_view=='station' else 'disabled')
                     accept.config(text='等待当前任务结果');correction.config(text='—');metrics.config(text='—');timing.config(text='上传 — ms\n识别 — ms')
                     if task_view=='station':load(force=True)
-                status.set(('● 已连接' if value['service']=='active' else '○ 服务未启动')+'    ·    '+('动态扫码' if task_view=='qr' else '三圆定位'))
+                status.set(('● 已连接' if value['service']=='active' else '○ 服务未启动')+'    ·    '+{'qr':'动态扫码','station':'三圆定位','grasp':'三停位抓取'}.get(task_view,'等待任务'))
                 qr.config(text=str(value.get('qr_result') or '—').replace('+', '  +  \n'))
+                if task_view=='grasp':
+                    grasp=value.get('grasp') or {}
+                    accept.config(text=title)
+                    pose=grasp.get('pose')
+                    correction.config(text=('前推 %.1f mm\n下降 %.1f mm\n回转 %.1f°'%tuple(pose)) if pose else '等待三轴反馈')
+                    metrics.config(text='目标颜色编号  %s\n会话  %s'%(grasp.get('color','—'),grasp.get('session','—')))
+                    capture=value.get('grasp_frame')
+                    if capture:
+                        data,jpeg=capture
+                        if data['frame']!=grasp_frame_id:
+                            picture=Image.open(io.BytesIO(jpeg)).convert('RGB')
+                            marks=ImageDraw.Draw(picture)
+                            for point in data['candidates_uv']:
+                                if point is not None:
+                                    u,v=point
+                                    marks.ellipse((u-9,v-9,u+9,v+9),outline='#ffbd6d',width=3)
+                            if data.get('selected_uv') is not None:
+                                u,v=data['selected_uv']
+                                marks.line((u-16,v,u+16,v),fill='#48e6a5',width=3)
+                                marks.line((u,v-16,u,v+16),fill='#48e6a5',width=3)
+                            grasp_frame_id=data['frame'];draw()
+                        image_title.config(text='夹爪采集图像')
+                        image_note.config(text=f"帧 {data['sequence']}  ·  黄圈为候选  ·  绿十字为跟踪目标")
+                        metrics.config(text=f"颜色编号  {data['color']}\n候选  {len(data['candidates_uv'])}  ·  停位  {data['stop']+1}")
+                        timing.config(text=f"图像时龄  {data['age_ms']:.0f} ms")
                 incoming=value.get('log','').splitlines()
                 overlap=0
                 for count in range(min(len(last_log),len(incoming)),0,-1):
@@ -219,7 +249,7 @@ def run_dashboard(preview=False, snapshot=None):
         if task_view=='qr':
             # 单文件原子快照保证图片与识别结果来自同一帧。
             try:
-                import json,base64,io
+                import json,base64
                 value=json.loads((ROOT/'output/qr-preview/latest.json').read_text(encoding='utf8'))
                 if last_status and last_status.get('qr_result') and not last_status.get('qr_running'):
                     success_path=ROOT/'output/qr-preview/success.json'

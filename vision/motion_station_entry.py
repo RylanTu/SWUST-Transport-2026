@@ -1,4 +1,4 @@
-"""当前正式运行入口：纯运动、动态扫码与三圆联调，不允许抓放。
+"""统一联调入口：扫码、三圆；显式试抓环境下接受V5抓取请求。
 
 正式入口指日常使用入口，不改变标定的人工接受状态，也不自动启用抓取。"""
 import argparse
@@ -28,6 +28,12 @@ def make_service(port):
                        last_reply=getattr(self,'last_ui_reply',''),
                        station_correction_mm=getattr(self,'last_station_mm',None),
                        station_profile_loaded=self.held_station is not None)
+            if getattr(self,'dynamic',None) is not None:
+                indexed=getattr(self.dynamic,'indexed',None)
+                pose=getattr(self.dynamic,'indexed_pose',None)
+                state['grasp']=dict(phase=getattr(indexed,'phase','waiting'),
+                    color=getattr(self.dynamic,'color',None),session=self.dynamic.session,
+                    pose=pose.tolist() if pose is not None else None)
             temp=status_path.with_suffix('.tmp')
             temp.write_text(json.dumps(state,ensure_ascii=False),encoding='utf8')
             temp.replace(status_path)
@@ -38,6 +44,41 @@ def make_service(port):
 
         def handle_command(self, command):
             command = command.strip()
+            if command in ('p', 'w'):
+                # 活跃会话内的重复/迟到预热不可取消抓取或打开第二路采集。
+                dynamic = getattr(self, 'dynamic', None)
+                if dynamic is not None and dynamic.session is not None:
+                    print('CAMERA_PREWARM skipped: raw session active', flush=True)
+                    return
+                try:
+                    if command == 'p':
+                        self.cameras.prepare_material()
+                    else:
+                        self.cameras.close_material()
+                        from station_remote import enabled, prepare
+                        if enabled():
+                            prepare(self.cameras)
+                        else:
+                            self.cameras.ring((1920, 1080))
+                    print('CAMERA_PREWARM ready: '+command, flush=True)
+                except (OSError, ValueError, RuntimeError, cv2.error) as exc:
+                    print('CAMERA_PREWARM retry on request: %s' % exc, flush=True)
+                return
+            if command in ('7', '9'):
+                # 即使漏发w，也先终止抓取读帧，再将采集资源交给三圆。
+                if getattr(self, 'dynamic', None) is not None:
+                    self.dynamic.cancel()
+                self.cameras.close_material()
+            if os.getenv('SWUST_RAW_PICK_TRIAL')=='1' and command.startswith(('#D,','#A,','#X,')):
+                # 原纯运动入口仍禁止抓取；显式试抓交给共用V5限位和验收处理。
+                self.last_ui_command=command
+                self.visual_phase='raw_pick'
+                super().handle_command(command)
+                if command.startswith('#X,'):
+                    self.visual_phase='raw_pick_end'
+                    self.last_publish=0
+                self.publish()  # 沿用1秒节流，不按20ms遥测频率写文件。
+                return
             # 主控诊断是单向日志，不得回错误帧覆盖扫码结果或握手。
             if command.startswith('~'):
                 self.last_command_time=time.monotonic()
@@ -62,19 +103,6 @@ def make_service(port):
                 self.scanner.close()
                 self.last_publish=0; self.publish()
                 return
-            if command == 'w':
-                # 转臂期间只预热专用三圆相机，不计算或回传坐标。
-                # 正式7/9请求的batch仍只取请求之后的新鲜帧。
-                from station_remote import enabled, prepare
-                try:
-                    if enabled():
-                        prepare(self.cameras)
-                    else:
-                        self.cameras.ring((1920, 1080))
-                except (OSError, ValueError, RuntimeError, cv2.error) as exc:
-                    # 预热失败留日志，由正式定位请求重试；不发错误帧覆盖扫码结果。
-                    print('STATION_PREWARM retry on request: %s' % exc, flush=True)
-                return
             if command in ('h','q','1','p'):
                 return super().handle_command(command)
             # 只接受当前纯运动固件的显式握手，避免其它固件误用试用矩阵。
@@ -84,13 +112,8 @@ def make_service(port):
                 return super().handle_command(command)
             self.serial.send("MOTION ONLY", MSG_ERROR)
     service=MotionStationService(port)
-    # 启动时预热专用相机，避免到站后才付出打开和曝光收敛的等待。
-    from station_remote import enabled, prepare
-    if enabled():
-        try:
-            prepare(service.cameras)
-        except (OSError, ValueError, ImportError) as exc:
-            print('STATION_PREWARM fallback: %s' % exc, flush=True)
+    # 定位相机按固件p/w提前切换，不在启动时常驻三圆采集。
+    # 扫码仍由run()独立预热，正式定位仍只取请求后的新鲜帧。
     original_send=service.serial.send
     def send(payload, kind):
         result=original_send(payload,kind)

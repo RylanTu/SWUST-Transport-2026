@@ -45,6 +45,7 @@ int main(void) {
         }
     }
     puts("PASS: 8 actual route legs, both motor signs, four turn classes: endpoints <0.02mm; tangent joins and feed valid");
-    puts("Both RAW arrivals target user coordinates (1200,2045) mm from their nominal start nodes.");
+    assert(nodes[1].x==1190 && nodes[1].y==260);
+    puts("RAW target (1190,260) mm; center column aligned");
     return 0;
 }

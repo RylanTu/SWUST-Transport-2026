@@ -12,11 +12,73 @@ class Cameras:
         self.material_capture = None
         self.ring_capture = None
         self.task_capture = None
+        self.material_warm_reader = None
+        self.material_exposure_us = None
+
+    def close_station(self):
+        """只释放三圆采集，不影响独立的扫码线程。"""
+        from station_remote import close
+        close(self)
+        if self.ring_capture is not None and self.ring_capture is not self.material_capture:
+            self.ring_capture.release()
+        self.ring_capture = None
+
+    def stop_material_warm_reader(self):
+        # 必须先退出读帧线程再释放/交接设备，超时则保留所有权供重试。
+        if self.material_warm_reader is not None:
+            self.material_warm_reader.close()
+            self.material_warm_reader = None
+
+    def prepare_material(self):
+        """行驶期间排空缓存、收敛曝光，不识别、不发送运动坐标。"""
+        self.close_station()
+        if self.material_warm_reader is None:
+            from dynamic_pick_service import LatestFrame
+            capture = self.material()
+            self.set_material_exposure(overview=True)
+            self.material_warm_reader = LatestFrame(capture, 0)
+
+    def set_material_exposure(self, overview, color=None):
+        """总览自动曝光，精定位手动短曝光；只在阶段变化时写相机。"""
+        if os.getenv('SWUST_GRIPPER_PHASE_EXPOSURE') != '1':
+            return False
+        from qr_capture import configure_positioning_controls
+        if overview:
+            exposure_us = 0
+        elif str(color) == '3':
+            exposure_us = int(os.getenv('SWUST_GRIPPER_BLUE_EXPOSURE_US','1500'))
+        else:
+            exposure_us = int(os.getenv('SWUST_GRIPPER_EXPOSURE_US','1500'))
+        if self.material_exposure_us == exposure_us:
+            return False
+        device = os.getenv('SWUST_COLOR_CAMERA_MATERIAL',GRIPPER_CAMERA)
+        if device.isdigit():
+            device = '/dev/video'+device
+        try:
+            configure_positioning_controls(device,exposure_us=exposure_us)
+        except (OSError,ValueError) as exc:
+            self.material_exposure_us = None
+            print('GRIPPER_EXPOSURE phase=%s failed: %s' % ('overview' if overview else 'precise',exc),flush=True)
+            return True  # 控制可能已写入一部分，仍排除切换前的旧帧。
+        self.material_exposure_us = exposure_us
+        print('GRIPPER_EXPOSURE phase=%s exposure_us=%s' %
+              ('overview' if overview else 'precise',exposure_us or 'auto'),flush=True)
+        return True
+
+    def close_material(self):
+        self.stop_material_warm_reader()
+        if self.material_capture is not None:
+            if self.ring_capture is self.material_capture:
+                self.ring_capture = None
+            self.material_capture.release()
+            self.material_capture = None
 
     def material(self):
+        self.close_station()
         capture = self.material_capture
         if capture is None or not capture.isOpened():
             capture = open_camera(GRIPPER_CAMERA, cv2.CAP_V4L2, group="material")
+            self.material_exposure_us = None
             self.material_capture = capture
             try:
                 if not capture.isOpened():
@@ -42,8 +104,7 @@ class Cameras:
                 self.ring_capture.release()
             self.ring_capture = self.material()
         else:
-            if self.material_capture is not None:
-                self.material_capture.release()
+            self.close_material()
             if self.ring_capture is None or not self.ring_capture.isOpened():
                 self.ring_capture = open_camera(
                     STATION_CAMERA, cv2.CAP_V4L2, group="ring", size=size
@@ -96,6 +157,7 @@ class Cameras:
         return capture
 
     def close_positioning(self):
+        self.stop_material_warm_reader()
         from station_remote import close as close_station_native
         close_station_native(self)
         if (

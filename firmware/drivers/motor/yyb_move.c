@@ -20,6 +20,17 @@ void arm_adopt_feedback_position(float push,float lift)
     current_pos=push;
     current_pos1=lift;
 }
+/* 人工确认升降基准时，只登记升降；绝不猜测或改写前推坐标。 */
+void arm_adopt_lift_position(float lift)
+{
+    current_pos1=lift;
+}
+
+/* 人工实测前推基准，不移动机构，也不修改升降累计坐标。 */
+void arm_adopt_push_position(float push)
+{
+    current_pos=push;
+}
 double car_move_delay(float distance,uint16_t a_of_car,uint16_t speed_of_car,uint8_t direct);
 double shengjiang_move_delay(float quanshu,uint16_t a,uint16_t speed);
 void change_A(int a_in);
@@ -211,12 +222,9 @@ double shengjiang_control(int target_pos, uint16_t speed, uint8_t accel)
 	以最高处为基准
 	滑道最长
 */
-double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
+/* 共用脉冲发送，由调用入口分别验证正式行程或限位探索步长。 */
+static double push_position_execute(float target_pos, uint16_t speed, uint8_t accel)
 {
-    if (target_pos != target_pos || target_pos > 190.0f || target_pos < 0.0f){
-        OLED_ShowString(1, 1, "error:OUT");
-        while(1){}
-    }
 	if (fabsf(target_pos - current_pos) < 0.01f) return 0.0;
 	delay_ms1(10);//放置堵塞can通信
 	   // 计算需要移动的距离和方向
@@ -235,6 +243,23 @@ double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
     // 更新当前位置
     current_pos = target_pos;
 	return shengjiang_move_delay(1.0f*pulses, accel, speed);
+}
+
+double pingtui_control(float target_pos, uint16_t speed, uint8_t accel)
+{
+    if (target_pos != target_pos || target_pos > 200.0f || target_pos < 0.0f){
+        OLED_ShowString(1, 1, "error:OUT");
+        while(1){}
+    }
+    return push_position_execute(target_pos,speed,accel);
+}
+
+/* 限位探索：999.9是Pxxxx报文上限，不是机械范围；不自动触边。 */
+double arm_push_limit_step(float target_pos)
+{
+    if (!isfinite(target_pos) || !isfinite(current_pos) || target_pos<0.0f || target_pos>999.9f ||
+        fabsf(target_pos-current_pos)>20.001f) return -1.0;
+    return push_position_execute(target_pos,100,100);
 }
 
 

@@ -26,7 +26,7 @@ $files = @(
     'vision_qr.py',
     'vision_targets.py',
     'dynamic_pick_service.py', 'dynamic_grasp.py', 'dynamic_capture_lane.py', 'arm_pose_history.py',
-    'dynamic_inference.py', 'held_station_profile.py',
+    'dynamic_inference.py', 'held_station_profile.py', 'dot_grasp_mapping.py', 'gripper_local_calibration.py',
     'vision_color_maintenance.py',
     'test_vision_service.py',
     'qr_capture.py',

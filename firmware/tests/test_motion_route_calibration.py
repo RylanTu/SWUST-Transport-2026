@@ -18,20 +18,20 @@ source=source.replace('int main(void){','int main(void){ prepare_expected();',1)
 expected=r'''
 typedef struct {unsigned case_id,repeat;int curve;unsigned direction;float forward,lateral;int drive,turn;} ExpectedCase;
 #if MOTION_CALIBRATION_ITEM == 0
-static ExpectedCase expected_cases[128];
+static ExpectedCase expected_cases[120];
 #elif MOTION_CALIBRATION_ITEM == 1
 static ExpectedCase expected_cases[48];
 #else
-static ExpectedCase expected_cases[80];
+static ExpectedCase expected_cases[72];
 #endif
 static void prepare_expected(void) {
     unsigned n=0;
     float extent=route_smooth_extent(150);
-    float lines[]={940-extent,945-extent,1340-extent,930-extent,850-extent,910-extent,1855-extent,940,850,1790};
-    float spans[6][2]={{940,945},{1340,945},{930,850},{940,910},{850,1855},{940,1855}};
+    float lines[]={950-extent,930-extent,1350-extent,905-extent,850-extent,1835-extent,950,850,1800};
+    float spans[6][2]={{950,930},{1350,930},{905,850},{950,905},{850,1835},{950,1835}};
     for(unsigned rep=1;rep<=2;rep++) {
         unsigned id=0;
-        if(MOTION_CALIBRATION_ITEM!=1)for(unsigned g=0;g<10;g++)for(unsigned d=0;d<4;d++) {
+        if(MOTION_CALIBRATION_ITEM!=1)for(unsigned g=0;g<sizeof(lines)/sizeof(lines[0]);g++)for(unsigned d=0;d<4;d++) {
             ExpectedCase *e=&expected_cases[n++];
             e->case_id=++id;e->repeat=rep;e->direction=d+1;e->drive=1;
             e->forward=d<2?(d==0?1:-1)*lines[g]:0;
@@ -79,8 +79,8 @@ int main(void) {
     RoutePathPoint points[3];
     float forward, right;
     assert(motion_calibration_curve(&step, 0, points, &forward, &right));
-    assert(fabsf(forward - (MOTION_ROUTE_TURN_CASE == 2 ? 940 : -940)) < .01f);
-    assert(fabsf(right - (MOTION_ROUTE_TURN_CASE == 2 ? -945 : 1855)) < .01f);
+    assert(fabsf(forward - (MOTION_ROUTE_TURN_CASE == 2 ? 950 : -950)) < .01f);
+    assert(fabsf(right - (MOTION_ROUTE_TURN_CASE == 2 ? -930 : 1835)) < .01f);
     assert(!motion_calibration_step(1, &step));
 }
 ''',encoding='utf8')
@@ -90,4 +90,4 @@ int main(void) {
             '-Ifirmware/app','-Ifirmware/drivers/board',*flags,str(c),'-lm','-o',str(exe)],cwd=ROOT,check=True)
         subprocess.run([str(exe)],check=True)
 print('PASS single turn firmware: one step, stable case number, expected endpoint')
-print('PASS route catalogue: unequal legs, all four turn directions, 10 line lengths, repeat ordering, manual starts and five fault cases')
+print('PASS route catalogue: unequal legs, all four turn directions, line lengths, repeat ordering, manual starts and five fault cases')

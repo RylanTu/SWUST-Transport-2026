@@ -129,7 +129,9 @@ class VisionService:
             elif command.startswith("#"):
                 if self.dynamic is None:
                     from dynamic_pick_service import DynamicPickService
-                    self.dynamic = DynamicPickService(self.cameras, self.serial.port)
+                    # 独立试抓许可，不把未完成的捕获/高度验收写成正式通过。
+                    self.dynamic = DynamicPickService(self.cameras, self.serial.port,
+                        calibration_trial=os.getenv('SWUST_RAW_PICK_TRIAL') == '1')
                 self.dynamic.handle(command)
             elif command.startswith("~"):
                 if command != self.last_calibration_request:

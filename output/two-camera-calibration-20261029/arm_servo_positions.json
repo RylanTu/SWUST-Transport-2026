@@ -1,0 +1,23 @@
+{
+  "applied_to_firmware": false,
+  "records": [
+    {
+      "name": "上电位置",
+      "yaw_deg": 73.1,
+      "pwm_us": 906,
+      "source": "PWM输出，机械位置须人工核实"
+    },
+    {
+      "name": "物料盘位置",
+      "yaw_deg": 155.2,
+      "pwm_us": 1362,
+      "source": "PWM输出，机械位置须人工核实"
+    },
+    {
+      "name": "放置位置",
+      "yaw_deg": 283.5,
+      "pwm_us": 2075,
+      "source": "PWM输出，机械位置须人工核实"
+    }
+  ]
+}

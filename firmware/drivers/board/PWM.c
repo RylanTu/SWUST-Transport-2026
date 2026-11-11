@@ -24,8 +24,9 @@ static volatile uint32_t yaw_last_motion_ms = 0;
 
 static volatile uint8_t dynamic_yaw_active;
 static volatile float dynamic_yaw_target;
+static float dynamic_yaw_speed;
 Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
-Servo_t zhuashou = {2.7f, 2.7f, 2.7f, 0, 0, 0, Servo_SetAngle2_zhuashou};
+Servo_t zhuashou = {GRIP_BOOT_ANGLE_DEG, GRIP_BOOT_ANGLE_DEG, GRIP_BOOT_ANGLE_DEG, 0, 0, 0, Servo_SetAngle2_zhuashou};
 /* 软件记录与上电PWM姿态一致。 */
 Servo_t wukuaipingtai = {0, 0, 0, 0, 0, 0,Servo_SetAngle3_wukuaipingtai};
 
@@ -86,7 +87,7 @@ void PWM_Init(void)
 	
 	/* TIM使能 */
 	TIM_Cmd(TIM2, ENABLE);			// 使能TIM2，定时器开始运行
-	TIM_SetCompare2(TIM2, 500);		// 抓手
+	TIM_SetCompare2(TIM2, (uint16_t)(GRIP_BOOT_ANGLE_DEG / 270.0f * 2000.0f + 500.0f));		// 抓手
 	TIM_SetCompare3(TIM2, (uint16_t)(TRAY_BOOT_ANGLE_DEG / 270.0f * 2000.0f + 500.0f));		// 物块平台
 	TIM_SetCompare4(TIM2, (uint16_t)(ARM_BOOT_PWM_YAW_DEG / 360.0f * 2000.0f + 500.0f));		// 云台
 	TIM_ITConfig(TIM2, TIM_IT_Update, ENABLE);
@@ -152,11 +153,12 @@ void servo_update(Servo_t *servo) {
 //278度为抓物块的位置
 //???度为放置到物块平台的位置
 //77.4度为初始位置
-void set_yuantai_Angle(float target, float time){
+static void set_yuantai_profile(float target, float rate){
+    float time;
     dynamic_yaw_active=0;
     yuantai.start_angle=yuantai.current_angle;
     yuantai.t=0;
-    time=servo_profile_duration(fabsf(target-yuantai.current_angle),ARM_SERVO_RATE_DEG_S,100.0f);
+    time=servo_profile_duration(fabsf(target-yuantai.current_angle),rate,100.0f);
     Servo_t *servo = &yuantai;
 	if(target<0.0f){
 		target = 0.0f;
@@ -168,6 +170,35 @@ void set_yuantai_Angle(float target, float time){
 
 
 }
+
+void set_yuantai_Angle(float target, float time)
+{
+    (void)time;
+    set_yuantai_profile(target,ARM_SERVO_RATE_DEG_S);
+}
+
+/* Shared carry path already contains its acceleration profile. Atomic PWM sample. */
+void arm_yaw_path_sample(float angle)
+{
+    uint32_t mask;
+    if(!isfinite(angle) || angle<0.0f || angle>360.0f) return;
+    mask=__get_PRIMASK();
+    __disable_irq();
+    dynamic_yaw_active=0;
+    dynamic_yaw_speed=0;
+    yuantai.start_angle=yuantai.target_angle=yuantai.current_angle=angle;
+    yuantai.moving_flag=0;
+    yuantai.t=0;
+    yuantai.SetServoAngle(angle);
+    yaw_last_motion_ms=pwm_elapsed_ms;
+    __set_PRIMASK(mask);
+}
+
+void arm_yaw_loaded_target(float target)
+{
+    set_yuantai_profile(target,RAW_LOADED_YAW_RATE_DEG_S);
+}
+
 
 //2.7度为初始位置
 //10度为抓物块的位置
@@ -289,7 +320,7 @@ void set_zhuashou_Angle(float target, float time){
 
 void set_zhuashou_he(void)
 {
-	set_zhuashou_Angle(5.0f,GRIP_CLOSE_TIME_MS);
+	set_zhuashou_Angle(GRIP_CLOSE_COMMAND_ANGLE_DEG,GRIP_CLOSE_TIME_MS);
 }	
 
 void set_zhuashou_kai(void)
@@ -347,10 +378,8 @@ void TIM2_IRQHandler(void) {
         if(yuantai.moving_flag || dynamic_yaw_active) yaw_last_motion_ms=pwm_elapsed_ms;
         if(dynamic_yaw_active) {
             float delta=dynamic_yaw_target-yuantai.current_angle;
-            float step=ARM_SERVO_RATE_DEG_S*0.020f;
-            if(delta>step) delta=step;
-            if(delta< -step) delta= -step;
-            yuantai.current_angle+=delta;
+            float rate=fminf(ARM_SERVO_RATE_DEG_S,180.0f);
+            yuantai.current_angle+=servo_tracking_step(delta,&dynamic_yaw_speed,rate,900.0f,0.020f);
             yuantai.target_angle=dynamic_yaw_target;
             yuantai.moving_flag=fabsf(yuantai.target_angle-yuantai.current_angle)>0.01f;
             yuantai.SetServoAngle(yuantai.current_angle);
@@ -468,6 +497,7 @@ void arm_yaw_track_target(float angle)
 {
     uint32_t mask=__get_PRIMASK();
     __disable_irq();
+    if(!dynamic_yaw_active) dynamic_yaw_speed=0.0f;
     dynamic_yaw_target=angle;
     dynamic_yaw_active=1;
     __set_PRIMASK(mask);

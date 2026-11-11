@@ -41,6 +41,7 @@ void set_wukuaipingtai_after_arm_yaw(int pos,float physical_angle);
 
 int arm_axes_motion_done(void);
 uint32_t arm_yaw_last_motion_ms(void);
+void arm_yaw_path_sample(float angle);
 void arm_wait_push(void);
 void arm_wait_lift(void);
 

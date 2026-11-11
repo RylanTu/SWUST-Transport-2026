@@ -8,6 +8,7 @@ cd "$stage"
 
 files=(
   dynamic_pick_service.py dynamic_grasp.py arm_pose_history.py dynamic_inference.py held_station_profile.py
+  dot_grasp_mapping.py gripper_local_calibration.py
   SWUST2026.py vision_capture.py vision_protocol.py vision_qr.py vision_targets.py vision_color_maintenance.py recognition.py qr_capture.py material_circle_fast.py raw_color_first.py station_ring.py station_failure_writer.py station_trace.py qr_diagnostics.py
   material_center_calibration.py height_grasp.py mechanical_calibration_client.py
   calibration_web.py calibration_camera.py calibration_motion.py saved_mapping.py

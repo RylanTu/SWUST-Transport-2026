@@ -1,0 +1,48 @@
+{
+  "validated": false,
+  "rule_layout": {
+    "center_xy_mm": [
+      242.62275120270732,
+      0
+    ],
+    "near_direction_deg": 180
+  },
+  "centers_xy_mm": [
+    [
+      142.62275120270732,
+      1.2246467991473532e-14
+    ],
+    [
+      292.6227512027073,
+      -86.60254037844386
+    ],
+    [
+      292.62275120270726,
+      86.60254037844388
+    ]
+  ],
+  "safe_lift_mm": 0,
+  "search_radius_mm": 20,
+  "observe_seconds": 0.2,
+  "stop_seconds": 0.16,
+  "stop_spread_mm": 1.5,
+  "stop_speed_mm_s": 6,
+  "restart_mm": 2.5,
+  "move_seconds": 4,
+  "dwell_seconds": 4,
+  "next_stop_wait_seconds": 8,
+  "overview_enabled": true,
+  "source": "四川省2026规则第4页图2；盘直径300mm、物块圆周直径200mm、间隔120度",
+  "assumptions": [
+    "车身前后300mm，用户确认车边距盘边40mm",
+    "回转中心朝盘偏置97.3772487973mm",
+    "回转中心与盘心横向对齐",
+    "靠车一块、远侧两块；初始名义位置，仅用于视觉搜索"
+  ],
+  "installation_geometry": {
+    "body_half_length_mm": 150,
+    "body_disk_edge_gap_mm": 40,
+    "disk_radius_mm": 150,
+    "pivot_forward_offset_mm": 97.37724879729268
+  }
+}

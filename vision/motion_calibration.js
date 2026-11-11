@@ -122,6 +122,7 @@ async function poll() {
     $('progress').textContent = s.progress || '';
     if (s.error) $('error').textContent = s.error;
     $('pose').textContent = s.pose ? JSON.stringify(s.pose, null, 2) : '尚未读取姿态';
+    $('installReadout').textContent = s.pose ? JSON.stringify(s.pose, null, 2) : '尚未读取';
     $('result').textContent = s.result ? JSON.stringify(s.result, null, 2) : '尚未执行操作';
     if (!busy && s.pose?.servo_installation && !s.error) {
       servoPose = s.pose;
@@ -360,4 +361,50 @@ document.querySelectorAll('[data-local]').forEach(b=>b.onclick=()=>{
   if(action==='point')payload.xy_mm=[number('localX'),number('localY')];
   send('advanced_local_'+action,payload);
  }catch(e){$('error').textContent=e.message;}
+});
+
+// 前推/开合独立入口，不复用回转舵机通道；每次只发送一个操作。
+let installRecords=[];
+try { const rows=JSON.parse(localStorage.getItem('swust-push-grip-install')||'[]');
+  if(Array.isArray(rows))installRecords=rows;
+} catch (_) { /* 损坏的浏览器记录不作为基准。 */ }
+function showInstallRecords(){ $('installRecords').textContent=JSON.stringify(installRecords,null,2); }
+showInstallRecords();
+document.querySelectorAll('[data-install-query]').forEach(b=>b.onclick=()=>{
+  if(!busy)send('motion',{motion:b.dataset.installQuery});
+});
+workflowClick('installRun',()=>{
+  if(busy)return;
+  send('motion',{motion:$('installAction').value,value:number('installValue'),confirmed:confirmed('installConfirm')});
+});
+// 只复用独立前推通道；不受上次选中的夹爪/基准操作影响，也不连发。
+document.querySelectorAll('[data-push-step]').forEach((button,index)=>{
+  button.id=`pushQuick${index}`;
+  workflowClick(button.id,()=>{
+    if(busy)return;
+    const value=Number(button.dataset.pushStep);
+    $('installAction').value='push_jog';$('installValue').value=value;
+    send('motion',{motion:'push_jog',value,confirmed:confirmed('installConfirm')});
+  });
+});
+workflowClick('installRecord',()=>{
+  const name=$('installName').value.trim(),p=lastState?.pose;
+  if(busy || lastState?.error || !name || !p || p.uncertain)throw Error('先读取有效状态并填写用途');
+  const grip=Number.isFinite(p.grip_deg),push=p.push_ready && Number.isFinite(p.push_mm);
+  if(!grip && !push)throw Error('请先读取前推坐标或夹爪开合角');
+  installRecords.push({name,channel:grip?'gripper':'push',value:grip?p.grip_deg:p.push_mm,
+    unit:grip?'degree':'mm',pwm_us:grip?p.pwm_us:null,recorded_at:new Date().toISOString(),source:p.pose_source});
+  localStorage.setItem('swust-push-grip-install',JSON.stringify(installRecords));showInstallRecords();
+});
+$('installExport').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify({kind:'push-grip-installation',applied_to_firmware:false,records:installRecords},null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='前推与夹爪开合标定记录.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+
+// 常用位置用编号发给固件，避免网页另存一套目标角度。
+document.querySelectorAll('[data-servo-preset]').forEach(b=>b.onclick=()=>{
+  if(busy)return;
+  if(!$('servoConfirm').checked){$('error').textContent='请先确认整条回转路径无干涉';return;}
+  $('servoConfirm').checked=false;servoPose=null;
+  send('motion',{motion:'servo_preset',value:Number(b.dataset.servoPreset),confirmed:true});
 });

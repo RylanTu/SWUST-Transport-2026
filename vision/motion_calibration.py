@@ -312,7 +312,8 @@ class MotionCalibration:
         ):
             raise ValueError("训练点须覆盖前、后、左、右两个轴的正负方向")
         y = finite([r["center"] for r in train]) - ref["center"]
-        j = np.linalg.lstsq(x, y, rcond=None)[0].T
+        # Jetson 旧版 NumPy 需要数值阈值；与新版默认规则一致。
+        j = np.linalg.lstsq(x, y, rcond=np.finfo(float).eps * max(x.shape))[0].T
         if np.linalg.cond(j) > 100:
             raise ValueError("位移映射退化，请核对单位和相机方向")
         mapping = -np.linalg.inv(j)  # 像素变化对应离开基准的动作，修正动作取反。

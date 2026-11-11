@@ -27,12 +27,14 @@ def health_status(runtime, dynamic):
                 dynamic_calibration_sha256=calibration_digest(dynamic.settings) if dynamic else None)
 
 
-def serve(host, port, token, calibration=None, dynamic_calibration=None, run=True):
+def serve(host, port, token, calibration=None, dynamic_calibration=None, run=True, raw_pick_trial=False):
     runtime = RuntimeCalibration(calibration, "station") if calibration else None
     dynamic = None
     if dynamic_calibration:
         from dynamic_pick_service import DynamicPickService
-        dynamic = DynamicPickService(None, None, json.loads(Path(dynamic_calibration).read_text(encoding='utf-8')))
+        dynamic = DynamicPickService(None, None,
+            json.loads(Path(dynamic_calibration).read_text(encoding='utf-8')),
+            calibration_trial=raw_pick_trial)
         dynamic.load()
     # 最多同时处理两张图，满载立即返回 503，避免请求排队后输出陈旧坐标。
     capacity = threading.BoundedSemaphore(2)
@@ -145,11 +147,19 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
                         previous = np.asarray(previous, float)
                         if previous.shape != (2,) or not np.isfinite(previous).all():
                             raise ValueError('DYNAMIC PREVIOUS')
+                    window_header = self.headers.get('X-Stop-Window')
+                    stop_window = None
+                    if window_header is not None:
+                        values = np.asarray(json.loads(window_header), float)
+                        if (material is None or dynamic.geometry.c.get('plane_rectified') or
+                            values.shape != (3,) or not np.isfinite(values).all() or values[2] <= 0):
+                            raise ValueError('DYNAMIC STOP WINDOW')
+                        stop_window = values[:2], values[2]
                     if color=='*':
                         groups=detect_all(frame,dynamic.geometry,pose,dynamic.settings['materials'])
                         payload=dict(colors={c:[p.tolist() for p in rows] for c,rows in groups.items()})
                     else:
-                        points=detect(frame,dynamic.geometry,pose,material,previous)
+                        points=detect(frame,dynamic.geometry,pose,material,previous,stop_window=stop_window)
                         payload=dict(points=[p.tolist() for p in points])
                     payload['calibration_sha256']=digest
                     data=json.dumps(payload).encode()
@@ -249,5 +259,7 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=18978)
     p.add_argument("--token-file", type=Path, required=True)
     p.add_argument("--dynamic-calibration", type=Path)
+    p.add_argument("--raw-pick-trial", action="store_true", help="允许明确标记的实车试抓配置，不改变正式验收")
     a = p.parse_args()
-    serve(a.host, a.port, a.token_file.read_text().strip(), a.calibration, a.dynamic_calibration)
+    serve(a.host, a.port, a.token_file.read_text().strip(), a.calibration, a.dynamic_calibration,
+          raw_pick_trial=a.raw_pick_trial)

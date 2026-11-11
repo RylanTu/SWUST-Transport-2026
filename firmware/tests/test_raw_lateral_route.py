@@ -62,6 +62,8 @@ static void check_center_turns(void) {
  puts("N5: all right-angle approaches shortened by configured distance, straight/U-turn/next edge unchanged");
 }
 int main(void) {
+ assert(nav_points[1].x==1195 && nav_points[1].y==250);
+ assert(nav_points[4].x==1195 && nav_points[7].x==1195);
  assert(nav_raw_lateral_extra(1,ST_QR,ST_RAW,0)==0);
  assert(nav_raw_lateral_extra(2,ST_QR,ST_RAW,0)==0);
  assert(nav_raw_lateral_extra(2,ST_TEMP,ST_RAW,1)==0);
@@ -74,16 +76,16 @@ int main(void) {
   nav_travel_delta(&to_rough,i,shorten,nav_raw_longitudinal_extra(ST_RAW,ST_ROUGH),0,0,&dx,&dy);
   total_x+=dx;total+=dy;
  }
- assert(total_x==20); /* 新原料点到原中心道路，20mm融入行驶，不单独退回。 */
- assert(fabsf(total-(1790-NAV_PRETURN_SHORT_STOP_MM))<.001f);
- nav_road_delta(&to_temp,1,0,0,&dx,&dy);assert(dx==-930 && dy==0);
+ assert(total_x==0); /* N2、N5、N8整列共线，不附加横向动作。 */
+ assert(fabsf(total-(1800-NAV_PRETURN_SHORT_STOP_MM))<.001f);
+ nav_road_delta(&to_temp,1,0,0,&dx,&dy);assert(dx==-905 && dy==0);
  nav_road_delta(&to_temp,2,0,0,&dx,&dy);assert(dx==0 && dy==-850);
  assert(nav_points[6].y==2050 && nav_points[8].y==2050);
  check_center_turns();
  NavLeg usual={3,{5,4,1}}, vertical={2,{4,1}}, detour={7,{5,8,7,6,3,0,1}};
  check(&usual,ST_QR,-40);check(&vertical,ST_QR,-40);check(&detour,ST_QR,-40);
  check(&usual,ST_TEMP,30);check(&vertical,ST_TEMP,30);check(&detour,ST_TEMP,30);
- assert(nav_raw_lateral_leg(&usual,-40)==2);
+ assert(nav_raw_lateral_leg(&usual,-40)==1);
  assert(nav_raw_lateral_leg(&vertical,-40)==1);
  assert(nav_raw_lateral_leg(&detour,-40)==6);
  puts("lateral route: exactly once, straight approach or final two-axis move, detours covered");

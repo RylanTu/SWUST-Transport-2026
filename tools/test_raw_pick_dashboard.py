@@ -1,0 +1,77 @@
+"""统一桌面入口的模式路由测试，不连接设备。"""
+import sys
+import json
+import tempfile
+from types import SimpleNamespace
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,MagicMock,patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'vision'))
+import motion_vision_ui as ui
+from vision_display_state import visual_stage,select_task
+
+
+class DashboardTests(unittest.TestCase):
+    def test_active_trial_connect_does_not_deploy_or_restart(self):
+        c=MagicMock()
+        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.return_value=(ui.ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_bytes()
+        with patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
+             patch.object(ui,'command',return_value='active'),patch('start_raw_pick_worker.start'), \
+             patch('start_station_batch_worker.main'), \
+             patch.object(ui.subprocess,'run') as run:
+            ui.deploy(Mock())
+            run.assert_not_called()
+        c.close.assert_called_once()
+
+    def test_active_trial_different_config_deploys(self):
+        c=MagicMock()
+        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.return_value=b'{}'
+        with patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
+             patch.object(ui,'command',return_value='active'),patch('start_raw_pick_worker.start') as start, \
+             patch('start_station_batch_worker.main'),patch.object(ui.subprocess,'run',return_value=Mock(returncode=0,stdout='ok')) as run:
+            ui.deploy(Mock())
+            start.assert_not_called()
+            run.assert_called_once()
+
+    def test_grasp_stage_and_task(self):
+        state=dict(service='active',visual_phase='raw_pick',grasp=dict(phase='align_descend',color=2))
+        self.assertEqual(select_task('qr',state),'grasp')
+        self.assertEqual(visual_stage(state)[1],'对中并下降')
+        state['visual_phase']='raw_pick_end'
+        self.assertEqual(visual_stage(state)[1],'本次抓取会话结束')
+
+    def test_entry_forwards_only_in_explicit_trial(self):
+        from motion_station_entry import make_service
+        with patch('station_remote.enabled',return_value=False):
+            svc=make_service(Mock(in_waiting=0))
+        svc.publish=Mock();svc.serial.send=Mock()
+        with patch('SWUST2026.VisionService.handle_command') as parent:
+            with patch.dict('os.environ',{'SWUST_RAW_PICK_TRIAL':'0'}):
+                svc.handle_command('#D,1,1,1,0,100,0,283.5,0,0,5')
+                parent.assert_not_called()
+            with patch.dict('os.environ',{'SWUST_RAW_PICK_TRIAL':'1'}):
+                for command in ('#D,1,1,1,0,100,0,283.5,0,0,5','#A,1,1','#X,1,1'):
+                    svc.handle_command(command)
+                self.assertEqual(parent.call_count,3)
+                self.assertEqual(svc.visual_phase,'raw_pick_end')
+
+    def test_publish_grasp_with_qr_string_and_after_session_end(self):
+        from motion_station_entry import make_service
+        import numpy as np
+        with tempfile.TemporaryDirectory() as folder,patch.dict('os.environ',{'SWUST_TRIAL_STATUS':folder+'/status.json'}),patch('station_remote.enabled',return_value=False):
+            svc=make_service(Mock(in_waiting=0))
+            svc.scanner=Mock()
+            svc.scanner.snapshot.return_value=('123+123+213+321',None)
+            svc.scanner.running.return_value=False
+            svc.dynamic=SimpleNamespace(indexed=SimpleNamespace(phase='scan'),
+                indexed_pose=np.array([40.,0.,283.5]),color=1,session=1)
+            for session in (1,None):
+                svc.dynamic.session=session;svc.last_publish=0
+                svc.publish()
+                state=json.loads(Path(folder,'status.json').read_text(encoding='utf8'))
+                self.assertEqual(state['qr_result'],'123+123+213+321')
+                self.assertEqual(state['grasp']['pose'],[40.,0.,283.5])
+                self.assertEqual(state['grasp']['session'],session)
+
+
+if __name__=='__main__':unittest.main()

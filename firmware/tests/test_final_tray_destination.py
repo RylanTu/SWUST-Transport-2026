@@ -45,7 +45,10 @@ static int move_all(float push,uint16_t ps,uint8_t pa,float lift,
     }
     if (push < current_push && current_push > ARM_PARALLEL_PUSH_WAYPOINT_MM) {
         assert(current_lift <= ARM_YAW_START_LIFT_MM);
-        assert(ps == ARM_FINAL_RETRACT_SPEED_RPM && ls == ARM_LIFT_SPEED_RPM);
+        /* 55mm料盘位也高于旧的收臂路点：松爪后的空载收回用普通轴速度。 */
+        assert(ps == (releases ? ARM_PUSH_SPEED_RPM : ARM_FINAL_RETRACT_SPEED_RPM));
+        assert(ls == ARM_LIFT_SPEED_RPM);
+        if (releases) assert(current_lift == 0 && lift == 0);
         ++slide_retracts;
     }
     current_push=push; current_lift=(int)lift; current_yaw=yaw;

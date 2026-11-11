@@ -59,7 +59,9 @@ def polar_center(frame, circle):
     offsets = [(a, b) for a in (-.25, 0., .25) for b in (-.25, 0., .25)]
     samples = scores([(x + a, y + b) for a, b in offsets])
     design = np.asarray([[a*a, a*b, b*b, a, b, 1.] for a, b in offsets])
-    a, b, c, d, e, _ = np.linalg.lstsq(design, samples, rcond=None)[0]
+    # 显式数值阈值兼容 Jetson NumPy 1.13，保持新版 rcond=None 的计算含义。
+    cutoff = np.finfo(float).eps * max(design.shape)
+    a, b, c, d, e, _ = np.linalg.lstsq(design, samples, rcond=cutoff)[0]
     hessian = np.array([[2*a, b], [b, 2*c]])
     if np.linalg.eigvalsh(hessian).max() < -1e-6:
         offset = np.linalg.solve(hessian, -np.array([d, e]))

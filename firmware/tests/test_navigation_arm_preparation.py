@@ -42,6 +42,7 @@ static int move_all1(float p,int ps,int pa,float l,int ls,int la,float y,int ys)
  ++async_commands;return move_all(p,ps,pa,l,ls,la,y,ys);
 }
 static void set_wukuaipingtai_Angle(float y,float t){assert(y==NAV_TRAY_READY_ANGLE_DEG);}
+static void grip_open_start(void){}
 static int wukuaipingtai_motion_done(void){return 1;}
 '''
 body=r'''
@@ -60,7 +61,7 @@ int main(void){
    nav_arm_prepared=0;nav_arm_begin_arrival(st);nav_arm_wait_yaw();
    assert(push==ARM_RETRACT_PUSH_MM);
    nav_arm_station_prepare(st);
-   assert(push==(st==ST_RAW?RAW_DEBUG_READY_PUSH_MM:ARM_RETRACT_PUSH_MM));
+   assert(push==(st==ST_RAW?(DYNAMIC_GRASP_ENABLED?RAW_PICK_OBSERVE_PUSH_MM:RAW_DEBUG_READY_PUSH_MM):ARM_RETRACT_PUSH_MM));
    unsigned before=elapsed;nav_arm_travel_prepare();
    assert(push==ARM_RETRACT_PUSH_MM && elapsed==before);
  }
@@ -92,6 +93,7 @@ print('PASS arm station/travel ordering, both rounds, boot angles, preparation b
 
 start=c_function(s,"navigate_start_to_qr")
 assert "PID_set_overlap_work(start_projection_restore)" in start
+assert "PID_set_departure_parallel();" in start
 assert "set_yuantai_rate(ARM_TRAY_YAW_DEG" not in start
 
 # 中心横穿：离站60度命令之后收0度，与横移并行，不等待料盘。

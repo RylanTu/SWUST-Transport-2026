@@ -54,10 +54,14 @@ def configure_qr_exposure(camera):
         os.close(fd)
 
 
-def configure_positioning_controls(device, white_balance=None):
+def configure_positioning_controls(device, white_balance=None, exposure_us=0):
     """定位相机通过V4L2设置并回读；GStreamer的capture.set不代理UVC控制。"""
     import fcntl
-    controls = [(EXPOSURE_AUTO, 3)]  # UVC光圈优先自动曝光，与V4L2的0.75对应。
+    if exposure_us < 0 or exposure_us % 100:
+        raise ValueError('UVC EXPOSURE requires 100us units')
+    controls = [(EXPOSURE_AUTO, 1 if exposure_us else 3)]
+    if exposure_us:
+        controls.append((EXPOSURE_ABSOLUTE, exposure_us // 100))
     if white_balance is not None:
         controls.extend([(0x0098090C, 0), (0x0098091A, int(white_balance))])
     fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
@@ -69,5 +73,6 @@ def configure_positioning_controls(device, white_balance=None):
             actual = struct.unpack("Ii", value)[1]
             if actual != expected:
                 raise ValueError("UVC CONTROL %x expected=%d actual=%d" % (control, expected, actual))
+        return exposure_us or None
     finally:
         os.close(fd)

@@ -7,6 +7,63 @@ _map_key = None
 _maps = None
 
 
+def red_outer_rims(frame, expected_radius, max_radius_ratio=1.38):
+    """从红色连通域拟合完整外缘，排除内部反光、残缺轮廓和大小不符的侧壁。"""
+    blue, green, red = cv2.split(frame)
+    dominance = cv2.subtract(red, cv2.max(blue, green))
+    mask = cv2.inRange(dominance, 21, 255) & cv2.inRange(red, 66, 255)
+    return complete_color_rims(mask, expected_radius, max_radius_ratio)
+
+
+def complete_color_rims(mask, expected_radius, max_radius_ratio):
+    """颜色区域只提供完整外缘。拒绝碰到图像边界、明显椭圆或边缘残缺的候选。"""
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5,5),np.uint8))
+    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[-2]
+    rows = []
+    height,width = mask.shape
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if len(contour) < 20 or area < np.pi*(.68*expected_radius)**2:
+            continue
+        x,y,w,h = cv2.boundingRect(contour)
+        if x <= 0 or y <= 0 or x+w >= width or y+h >= height:
+            continue
+        (u,v),(a,b),angle = cv2.fitEllipse(contour)
+        radius = (a+b)/4
+        # 实拍完整外缘半径约为当前高度模型预测值的1.25–1.33倍。
+        if not .80*expected_radius <= radius <= max_radius_ratio*expected_radius or min(a,b) < .82*max(a,b):
+            continue
+        ellipse_area = np.pi*a*b/4
+        if not .88 <= area/ellipse_area <= 1.08:
+            continue
+        angle = np.radians(angle)
+        dx,dy = (contour[:,0]-[u,v]).T
+        radial = np.hypot(2*(dx*np.cos(angle)+dy*np.sin(angle))/a,
+                          2*(dy*np.cos(angle)-dx*np.sin(angle))/b)
+        if np.percentile(np.abs(radial-1),90) <= .09:
+            rows.append(dict(u=u,v=v))
+    return rows
+
+
+def dark_blue_top_rims(frame, expected_radius):
+    """高位深蓝顶面比侧壁有更强的蓝通道优势，按本帧强度分开两者。"""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    blue, green, red = cv2.split(frame)
+    dominance = cv2.subtract(blue, cv2.max(green, red))
+    blue_pixels = ((hsv[:, :, 0] >= 109) & (hsv[:, :, 0] <= 135)
+                   & (hsv[:, :, 1] >= 80) & (dominance >= 15))
+    values = dominance[blue_pixels]
+    if values.size < 20:
+        return []
+    threshold, _ = cv2.threshold(values, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    for level in (threshold, threshold-4, threshold+4):
+        mask = np.uint8(blue_pixels & (dominance > level))*255
+        rims = complete_color_rims(mask, expected_radius, max_radius_ratio=1.90)
+        if len(rims) == 1:
+            return rims
+    return []
+
+
 def contour_edge_candidates(frame, expected_radius):
     """完整边缘轮廓拟合代替Hough投票，只产生候选，仍走原顶面验收。
 
@@ -25,7 +82,10 @@ def contour_edge_candidates(frame, expected_radius):
         radius=(a+b)/4
         if abs(radius-expected_radius)>expected_radius*.15:continue
         xy=contour[:,0,:].astype(float)-[u,v]
-        fit=np.linalg.lstsq(np.column_stack((2*xy,np.ones(len(xy)))),(xy*xy).sum(axis=1),rcond=None)[0]
+        design = np.column_stack((2*xy, np.ones(len(xy))))
+        # Jetson NumPy 1.13 不接受 rcond=None；显式复现新版默认的相对奇异值阈值。
+        cutoff = np.finfo(float).eps * max(design.shape)
+        fit = np.linalg.lstsq(design, (xy*xy).sum(axis=1), rcond=cutoff)[0]
         r2=fit[2]+fit[0]**2+fit[1]**2
         if r2<=0:continue
         r=np.sqrt(r2);delta=xy-fit[:2]
@@ -42,7 +102,28 @@ def contour_first_top(frame, expected_radius, **kwargs):
     """快速完整顶面成功即返回；否则使用原Hough/遮挡恢复，不放宽验收。"""
     from recognition import material_top_circles
     rows=material_top_circles(frame,expected_radius,candidate_mode='contour',**kwargs)
-    return rows or material_top_circles(frame,expected_radius,**kwargs)
+    if rows:
+        return rows
+    # 已知顶面尺寸先只搜索灰度强外缘；弱边缘/黑色仍回退原多通道算法。
+    # 此路径不放宽最终颜色、半径或圆缘验收，不以颜色质心替代圆心。
+    if expected_radius and str(kwargs.get('target_color')) != '5':
+        options = dict(kwargs, fast_search=True)
+        rows = material_top_circles(frame, expected_radius, candidate_mode='gray', **options)
+        strong = [r for r in rows if r['support'] >= .9 and r['rim_contrast'] >= .2]
+        if strong:
+            # 只有全部候选都是强外缘或其内部反光时才提前结束；独立目标保留歧义。
+            if all(r in strong or any(_inside_strong_rim(r, top) for top in strong) for r in rows):
+                return strong
+    return material_top_circles(frame,expected_radius,**kwargs)
+
+
+def _inside_strong_rim(inner, outer):
+    """同色强外缘附近较小的纹理/侧壁候选；独立物块保留。"""
+    return (inner['color'] == outer['color'] and inner['r'] < outer['r'] and
+            np.hypot(inner['u']-outer['u'], inner['v']-outer['v']) <= .75*outer['r'] and
+            outer['support'] >= .9 and outer['rim_contrast'] >= .2 and
+            inner['quality']+inner['rim_contrast'] < outer['quality']+outer['rim_contrast']-.2)
+
 
 
 def material_color_mask(hsv, code, bands):
@@ -58,6 +139,8 @@ def material_color_mask(hsv, code, bands):
             # 灰黑像素色相无意义，不能被色相下限排除；保留用户饱和度和亮度限制。
 
             lower[0], upper[0] = 0, 180
+            # 深色物料仍有明显饱和度，不能仅因亮度低就归入黑色。
+            upper[1] = min(upper[1], 80)
         # 只修正旧的默认黄色阈值，自定义范围与色相不变。
 
         if (
@@ -70,13 +153,13 @@ def material_color_mask(hsv, code, bands):
     return mask
 
 
-def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
+def material_edge_candidates(frame, hsv, threshold, expected_radius=None, grayscale_only=False):
     """同时从灰度和HSV亮度搜索，蓝色弱灰度边缘用亮度补充；种子仍须通过颜色、半径、周边及顶面验证。"""
     gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (9, 9), 2)
-    value = cv2.GaussianBlur(hsv[:, :, 2], (9, 9), 2)
+    value = None if grayscale_only else cv2.GaussianBlur(hsv[:, :, 2], (9, 9), 2)
     # 粗平滑抑制纹理，但会把窄外缘与侧壁融合。保留一个较细灰度尺度，
     # 防止曝光改变后只剩反光小圆候选；三个通道仍共用完整顶面验收。
-    fine_gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 1)
+    fine_gray = None if grayscale_only else cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 1)
     # 快速候选与最终验证共用半径范围，弱边缘仍保留原全幅搜索兜底。
 
     minimum, maximum = 18, 65
@@ -85,7 +168,8 @@ def material_edge_candidates(frame, hsv, threshold, expected_radius=None):
         maximum = min(65, int(np.floor(expected_radius * 1.2)))
     seeds = []
     distances = []
-    for source, channel in enumerate((gray, value, fine_gray)):
+    channels = (gray,) if grayscale_only else (gray, value, fine_gray)
+    for source, channel in enumerate(channels):
         found = cv2.HoughCircles(
             channel,
             cv2.HOUGH_GRADIENT,
@@ -646,7 +730,7 @@ def black_top_is_valid(hsv, u, v, radius, support):
     if (
         len(pixels) < 40
         or np.mean(
-            (pixels[:, 2] <= 65) | ((pixels[:, 1] <= 80) & (pixels[:, 2] <= 130))
+            (pixels[:, 1] <= 80) & (pixels[:, 2] <= 130)
         )
         < 0.85
     ):

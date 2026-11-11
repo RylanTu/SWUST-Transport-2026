@@ -21,6 +21,23 @@ class ControlsTests(unittest.TestCase):
             self.assertEqual(values[q.EXPOSURE_AUTO],3)
             self.assertEqual(values[0x0098091A],4500)
             close.assert_called_once_with(42)
+    def test_gripper_manual_exposure_uses_uvc_readback(self):
+        values={}
+        def ioctl(fd,op,data,*args):
+            key,value=struct.unpack('Ii',data)
+            if op==q.SET_CONTROL:values[key]=value
+            else:data[:]=struct.pack('Ii',key,values[key])
+        with patch.dict(sys.modules,{'fcntl':Mock(ioctl=ioctl)}), \
+             patch.dict(q.os.environ,{'SWUST_GRIPPER_EXPOSURE_US':'1200'}), \
+             patch.object(q.os,'O_NONBLOCK',2048,create=True), \
+             patch.object(q.os,'open',return_value=42),patch.object(q.os,'close'):
+            r.apply_camera_controls(Mock(),'material',device='/dev/video0')
+            self.assertEqual(values[q.EXPOSURE_AUTO],1)
+            self.assertEqual(values[q.EXPOSURE_ABSOLUTE],12)
+            values.clear()
+            r.apply_camera_controls(Mock(),'ring',device='/dev/video2')
+            self.assertEqual(values[q.EXPOSURE_AUTO],3)
+            self.assertNotIn(q.EXPOSURE_ABSOLUTE,values)
     def test_mismatched_readback_is_not_silently_accepted(self):
         with patch.dict(sys.modules,{'fcntl':Mock()}),patch.object(q.os,'O_NONBLOCK',2048,create=True),patch.object(q.os,'open',return_value=42),patch.object(q.os,'close') as close:
             with self.assertRaisesRegex(ValueError,'UVC CONTROL'):
@@ -38,6 +55,16 @@ class ControlsTests(unittest.TestCase):
             cameras=Cameras();self.assertIs(cameras.ring((1920,1080)),cap)
             self.assertEqual(cap.read.call_count,4)
             cameras.ring((1920,1080));self.assertEqual(cap.read.call_count,4)
+    def test_gripper_switches_auto_to_short_exposure_once(self):
+        from vision_capture import Cameras
+        cameras=Cameras()
+        with patch.dict(q.os.environ,{'SWUST_GRIPPER_PHASE_EXPOSURE':'1','SWUST_GRIPPER_EXPOSURE_US':'1200'}), \
+             patch('qr_capture.configure_positioning_controls') as control:
+            self.assertTrue(cameras.set_material_exposure(overview=True))
+            self.assertFalse(cameras.set_material_exposure(overview=True))
+            self.assertTrue(cameras.set_material_exposure(overview=False))
+            self.assertTrue(cameras.set_material_exposure(overview=False,color=3))
+        self.assertEqual([call[1]['exposure_us'] for call in control.call_args_list],[0,1200,1800])
     def test_bad_warmup_releases_for_next_request(self):
         from vision_capture import Cameras
         cap=Mock();cap.read.return_value=(False,None)

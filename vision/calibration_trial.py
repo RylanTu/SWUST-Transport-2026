@@ -13,7 +13,7 @@ def baseline(agent, push, lift, confirmed):
     """采用独立实测的当前软件坐标，不进行回零搜索，不输出移动命令。"""
     if confirmed is not True or any(isinstance(v,bool) or not isinstance(v,(float,int)) or not math.isfinite(v) for v in (push,lift)):
         raise ValueError('先独立测量当前前推/升降坐标并确认停稳')
-    if not 0<=push<=190 or not 0<=lift<=135 or lift!=int(lift) or abs(push*10-round(push*10))>1e-6:
+    if not 0<=push<=200 or not 0<=lift<=135 or lift!=int(lift) or abs(push*10-round(push*10))>1e-6:
         raise ValueError('机械基准范围或分辨率错误')
     if not agent.serial_lock.acquire(False): raise ValueError('已有动作执行中')
     try:
@@ -38,7 +38,7 @@ def move_pose(agent, target, confirmed):
     p, z, a = target
     if any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in target):
         raise ValueError("姿态须为有限数字")
-    if not 1 <= p <= 190 or not 0 <= z <= 135 or z != int(z) or not 0 <= a <= 360:
+    if not 1 <= p <= 200 or not 0 <= z <= 135 or z != int(z) or not 0 <= a <= 360:
         raise ValueError("姿态超出机械范围")
     if any(abs(v*10-round(v*10)) > 1e-6 for v in (p,a)):
         raise ValueError("推杆/回转分辨率为0.1")
@@ -120,7 +120,8 @@ def run_trial(agent, config, color, confirmed):
             raise ValueError('需要新版标定固件及有效准备位')
         if config.get('pick_strategy') == 'indexed_stop_v5':
             from indexed_stop_pick import IndexedStopPick
-            IndexedStopPick(config.get('indexed_search'), service.geometry, service.limits)
+            IndexedStopPick(config.get('indexed_search'), service.geometry, service.limits,
+                            calibration_trial=True)
             if agent.exchange('j',0,4) != 'INDEXED V5':
                 raise ValueError('请编译烧录支持三停位V5的标定源码，旧固件不能试抓')
         current = [pose[k] for k in ('push_mm','lift_mm','yaw_deg')]

@@ -15,7 +15,7 @@ def calibration_digest(config):
     from recognition import COLOR_CALIBRATION
     if COLOR_CALIBRATION.load_error or COLOR_CALIBRATION.active:
         raise ValueError('DYNAMIC COLOR CALIBRATION')
-    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v10-overview')
+    content = dict(geometry=config, color=COLOR_CALIBRATION.saved['groups']['material'], algorithm='dynamic-v20-low-light-color')
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -28,35 +28,48 @@ class InferenceBackend:
     def detect_all(self, frame, geometry, pose):
         return self.detect(frame,geometry,pose,None,None)
 
-    def detect(self, frame, geometry, pose, material, previous):
+    def detect(self, frame, geometry, pose, material, previous, *, stop_window=None):
         endpoint = self.config.get('worker_url')
         if not endpoint or time.monotonic() < self.retry_at:
             if material is None:
                 from dynamic_pick_service import detect_all
                 return detect_all(frame,geometry,pose,self.config['materials'])
+            if stop_window is not None:
+                return self.local(frame, geometry, pose, material, previous, stop_window=stop_window)
             return self.local(frame, geometry, pose, material, previous)
         import os
         token = os.environ.get('SWUST_WORKER_TOKEN')
         if not token:
             raise ValueError('DYNAMIC WORKER TOKEN')
-        ok, encoded = cv2.imencode('.png', frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        jpeg = self.config.get('worker_image_codec') == 'jpeg'
+        extension, encoding = (('.jpg', [cv2.IMWRITE_JPEG_QUALITY, 95]) if jpeg else
+                               ('.png', [cv2.IMWRITE_PNG_COMPRESSION, 1]))
+        ok, encoded = cv2.imencode(extension, frame, encoding)
         if not ok:
             raise ValueError('DYNAMIC ENCODE')
         request_id = uuid.uuid4().hex
-        request = Request(endpoint.rstrip('/')+'/dynamic', data=encoded.tobytes(), headers={
+        headers = {
             'Authorization': 'Bearer '+token, 'X-Request-ID': request_id,
             'X-Calibration': self.digest, 'X-Pose': json.dumps(list(map(float, pose))),
             'X-Color': '*' if material is None else str(material['color']),
             'X-Previous': json.dumps(None if previous is None else list(map(float, previous))),
-            'Content-Type': 'image/png'})
+            'Content-Type': 'image/jpeg' if jpeg else 'image/png',
+        }
+        if stop_window is not None:
+            center, radius = stop_window
+            headers['X-Stop-Window'] = json.dumps([*map(float, center), float(radius)])
+        request = Request(endpoint.rstrip('/')+'/dynamic', data=encoded.tobytes(), headers=headers)
+        started = time.monotonic()
         try:
-            with urlopen(request, timeout=.08) as response:
+            with urlopen(request, timeout=.5) as response:
                 if response.headers.get('X-Request-ID') != request_id:
                     raise ValueError('DYNAMIC REQUEST MISMATCH')
                 raw = response.read(8193)
                 if len(raw) > 8192:
                     raise ValueError('DYNAMIC RESPONSE LENGTH')
                 body = json.loads(raw)
+            if time.monotonic()-started > .5:
+                raise TimeoutError('DYNAMIC PC TOTAL TIMEOUT')
             if body.get('calibration_sha256') != self.digest:
                 raise ValueError('DYNAMIC CALIBRATION MISMATCH')
             if material is None:
@@ -74,6 +87,10 @@ class InferenceBackend:
         except HTTPError as exc:
             if exc.code not in (408, 429, 502, 503, 504):
                 raise ValueError('DYNAMIC WORKER CONFIG %s' % exc.code)
+            # HTTP错误说明连接仍可响应；不因80ms级忙碌/服务错误切本机。
+            # 本帧作废，下张仍请求电脑。连接异常或真正超时才进入下方回退。
+            print('DYNAMIC worker HTTP %s; retry PC on next frame' % exc.code, flush=True)
+            return {} if material is None else []
         except (URLError, TimeoutError, ConnectionError, OSError):
             pass
         self.retry_at = time.monotonic()+5
