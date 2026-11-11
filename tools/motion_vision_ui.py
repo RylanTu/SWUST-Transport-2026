@@ -11,11 +11,21 @@ REMOTE='/home/rylantu/vision/motion-station-trial'
 
 
 def raw_pick_mode():
-    """沿用当前源码模式，不让桌面入口另存一个可能失配的模式开关。"""
-    text=(ROOT/'firmware/app/robot_config.h').read_text(encoding='utf8')
-    match=re.search(r'^\s*#define\s+NAV_RAW_PICK_TEST\s+([01])\b',text,re.M)
-    if not match:raise RuntimeError('无法确定NAV_RAW_PICK_TEST，请检查当前固件配置')
-    return match.group(1)=='1'
+    """试抓和完整比赛都需要支持 V5 抓取的视觉服务。"""
+    config = (ROOT / 'firmware/app/robot_config.h').read_text(encoding='utf8')
+
+    def enabled(name):
+        match = re.search(r'^\s*#define\s+' + name + r'\s+([01])\b', config, re.M)
+        if not match:
+            raise RuntimeError(f'无法确定 {name}，请检查当前固件配置')
+        return match.group(1) == '1'
+
+    if enabled('NAV_RAW_PICK_TEST'):
+        return True
+    # 默认 DYNAMIC_GRASP_ENABLED 为 !BASIC_MOTION_ONLY。
+    override = re.search(r'^#ifndef DYNAMIC_GRASP_ENABLED\s*\n'
+                         r'#define DYNAMIC_GRASP_ENABLED ([01])\b', config, re.M)
+    return override.group(1) == '1' if override else not enabled('BASIC_MOTION_ONLY')
 
 
 def connect():

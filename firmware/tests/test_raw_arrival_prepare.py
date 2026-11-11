@@ -1,4 +1,4 @@
-"""Exercise the production station preparation before any QR/task response."""
+"""Exercise the legacy arrival path with the shared preparation disabled."""
 from source_for_tests import read_main,c_function
 from pathlib import Path
 import subprocess
@@ -15,6 +15,10 @@ HARNESS = r'''
 #include "robot_config.h"
 #undef BASIC_MOTION_ONLY
 #define BASIC_MOTION_ONLY 0
+#undef NAV_ARM_PREPARATION_ENABLED
+#define NAV_ARM_PREPARATION_ENABLED 0
+#undef NAV_MOTION_STATION_VISION
+#define NAV_MOTION_STATION_VISION 0
 #define NAV_POINT_CALIBRATION_MODE 0
 #define YAW_RAW_CENTER_ANGLE_DEG 187.9f
 #define YAW_PROCESS_CENTER_ANGLE_DEG 189.9f

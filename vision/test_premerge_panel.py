@@ -45,11 +45,15 @@ class PanelTests(unittest.TestCase):
     def test_pages_and_current_measured_defaults(self):
         for path in ('/','/placement','/threshold','/api/state'):
             self.assertEqual(self.call(path)[0],200)
-        config=defaults();self.assertEqual(config['tray']['pickup_lift_mm'],35)
-        self.assertEqual(config['rough_flat'][0]['push_mm'],111.5)
-        self.assertEqual(config['rough_flat'][0]['lift_mm'],128)
-        self.assertEqual(config['temp_stack'][0]['lift_mm'],68)
-        self.assertIn('227.8',header(config))
+        config = defaults()
+        self.assertEqual(config["tray"]["pickup_lift_mm"], 35)
+        self.assertEqual(config["tray"]["dropoff_lift_mm"], 30)
+        self.assertEqual(config["tray"]["push_mm"], 55.0)
+        self.assertEqual(config["tray"]["yaw_actual_deg"], 155.2)
+        self.assertEqual(config["rough_flat"][0]["push_mm"], 86.5)
+        self.assertEqual(config["rough_flat"][0]["lift_mm"], 128)
+        self.assertEqual(config["temp_stack"][0]["lift_mm"], 68)
+        self.assertIn("331.3", header(config))
 
     def test_save_uses_actual_reported_pose_and_roundtrips(self):
         self.panel.state.update(push_mm=83.2,lift_mm=125,yaw_deg=182.4,pose_ready=True,

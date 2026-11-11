@@ -69,6 +69,6 @@ baud=serial.split('USART_InitStructure.USART_BaudRate = ',1)[1].split(';',1)[0]
 suite=suite.replace(' assert(BASIC_MOTION_ONLY',f' assert(({baud})==115200U);\n assert(BASIC_MOTION_ONLY')
 with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as folder:
     p=Path(folder);c=p/'test.c';exe=p/'test.exe';c.write_text(prefix+body+suite,encoding='utf8')
-    flags=profile_flags(p,NAV_DYNAMIC_QR_TEST=1,BASIC_MOTION_ONLY=1,MOTION_CALIBRATION_ACTION=0)
+    flags=profile_flags(p,NAV_DYNAMIC_QR_TEST=1,BASIC_MOTION_ONLY=1,NAV_MOTION_STATION_VISION=0,MOTION_CALIBRATION_ACTION=0)
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Ifirmware/app',*flags,str(c),'-lm','-o',str(exe)],cwd=ROOT,check=True)
     subprocess.run([str(exe)],check=True)

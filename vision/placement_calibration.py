@@ -8,11 +8,12 @@ from height_grasp import PUSH_MAX_MM
 
 GROUPS = ("rough_flat", "rough_pickup", "temp_flat", "temp_stack")
 BLOCK_STACK_HEIGHT_MM = 60  # 实测物块高度；升降软件坐标向下增大。
+# 与固件的地面槽位一致，角度已换算到当前舵机基准，前推已扣除25mm。
 _CURRENT = {
-    "rough_flat": ((111.5, 128, 227.8), (46.2, 128, 180.0), (114.0, 128, 133.8)),
-    "rough_pickup": ((111.5, 128, 227.5), (46.5, 128, 180.0), (114.0, 128, 134.0)),
-    "temp_flat": ((111.0, 128, 227.8), (46.5, 128, 180.0), (114.0, 128, 134.0)),
-    "temp_stack": ((111.0, 68, 227.8), (46.5, 68, 180.0), (114.0, 68, 134.0)),
+    "rough_flat": ((86.5, 128, 331.3), (21.2, 128, 283.5), (89.0, 128, 237.3)),
+    "rough_pickup": ((86.5, 128, 331.0), (21.5, 128, 283.5), (89.0, 128, 237.5)),
+    "temp_flat": ((86.0, 128, 331.3), (21.5, 128, 283.5), (89.0, 128, 237.5)),
+    "temp_stack": ((86.0, 68, 331.3), (21.5, 68, 283.5), (89.0, 68, 237.5)),
 }
 
 
@@ -20,10 +21,10 @@ def defaults():
     result = {
         "version": 1,
         "tray": {
-            "push_mm": 1.0,
-            "yaw_actual_deg": 52.9,
+            "push_mm": 55.0,
+            "yaw_actual_deg": 155.2,
             "pickup_lift_mm": 35,
-            "dropoff_lift_mm": 25,
+            "dropoff_lift_mm": 30,
             "confirmed": True,
         },
     }

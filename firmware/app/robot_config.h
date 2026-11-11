@@ -1,9 +1,8 @@
 #ifndef ROBOT_CONFIG_H
 #define ROBOT_CONFIG_H
 #include <stdint.h>
-/* 二号出发首批抓取调试：到原料区按任务码抓三件入车载料盘，随后结束。
- * 已测最大前推200mm，开启首批试抓，不进入后续工位。 */
-#define NAV_RAW_PICK_TEST 1
+/* 仅首批试抓入口。关闭时进入下方配置选择的完整流程。 */
+#define NAV_RAW_PICK_TEST 0
 /* 原料区原地调试：优先进入G协议，底盘不跑路线；由上位机逐次发机械臂动作。
  * 关闭后恢复原二号出发试抓入口；路线、倍率和转弯补偿不变。 */
 #define STATIC_RAW_PICK_DEBUG_MODE 0
@@ -31,12 +30,11 @@
 #define ARM_HOME_YAW_DEG 73.1f
 #define ARM_TRAY_YAW_DEG 155.2f
 #define ARM_FORWARD_YAW_DEG 283.5f
-/* 完整运动联调加入工位准备姿态；仍不执行夹取、放置或料盘槽位轮换。
- * 独立标定入口不建立这些姿态。 */
+/* 正式流程和完整运动联调共用到站准备；独立标定入口不执行。 */
 #ifndef NAV_ARM_PREPARATION_ENABLED
 #define NAV_ARM_PREPARATION_ENABLED 1
 #endif
-#define NAV_ARM_PREPARATION_ACTIVE (NAV_ARM_PREPARATION_ENABLED && BASIC_MOTION_ONLY && !NAV_DYNAMIC_QR_TEST && !MOTION_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE && !NAV_POINT_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !DUAL_CAMERA_CALIBRATION_MODE && !IMU_CALIBRATION_MODE && !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && !WHEEL_CALIBRATION_MODE)
+#define NAV_ARM_PREPARATION_ACTIVE (NAV_ARM_PREPARATION_ENABLED && !NAV_DYNAMIC_QR_TEST && !MOTION_CALIBRATION_MODE && !NAV_DISTANCE_TEST_MODE && !NAV_POINT_CALIBRATION_MODE && !PLACEMENT_CALIBRATION_MODE && !DUAL_CAMERA_CALIBRATION_MODE && !IMU_CALIBRATION_MODE && !VISION_MECHANICAL_CALIBRATION_MODE && !RAW_GRAB_DEBUG_MODE && !WHEEL_CALIBRATION_MODE)
 /* 中途保持当前回转角；仅最终回库恢复ARM_HOME_YAW_DEG。 */
 #define ARM_TRAVEL_RATE_DEG_S 300.0f
 /* 空载准备提前进行，以较低角速度减小惯性；抓放动作速度不变。 */
@@ -141,7 +139,7 @@
 #endif
 /* 0正常比赛；1纯跑图（仅起点2无障碍），跳过扫码任务解析和抓放。 */
 #ifndef BASIC_MOTION_ONLY
-#define BASIC_MOTION_ONLY 1
+#define BASIC_MOTION_ONLY 0
 #define NAV_ROUTE_STEP_TEST 0
 /* Continuous-run comparison: preserve the step-mode stop points automatically. */
 #define NAV_ROUTE_AUTO_SETTLE_MS 0U
@@ -264,23 +262,23 @@
 /* 完整路线使用24项动作实测修正；独立标定保持无修正，避免重复标定补偿值。
  * 与旧经验补偿互斥；出库连接保持原样。 */
 #define NAV_MEASURED_ACTION_COMP_ENABLED 1
-/* Motion-only: align fixed station camera at ROUGH/TEMP; no grasp or task scan. */
+/* 粗加工及暂存共用当前三圆定位；纯运动入口仅执行定位。 */
 #ifndef NAV_MOTION_STATION_VISION
 #define NAV_MOTION_STATION_VISION 1
 #endif
 #define NAV_MOTION_STATION_TOTAL_MM 240.0f
 #define NAV_MOTION_STATION_TOLERANCE_PX 1.0f
-/* 实测矩阵已输出毫米；纯运动对位只平移，航向保持IMU目标。 */
+/* 实测矩阵已输出毫米；三圆对位只平移，航向保持IMU目标。 */
 #define NAV_MOTION_STATION_TOLERANCE_MM 2.0f
 #define NAV_MOTION_STATION_TOLERANCE_DEG 0.5f
 #define NAV_CURVE_YAW_FF_RPM_PER_DEG_S 0.6766067f
 /* 独立三圆相机只随回转轴运动：先取首块料，在识别角持料定位，随后直接放置。
  * 启用前必须在持料准备姿态重新完成三圆与槽位标定；不影响纯运动测试。 */
-#define STATION_HELD_ALIGNMENT_ENABLED 0
+#define STATION_HELD_ALIGNMENT_ENABLED NAV_MOTION_STATION_VISION
 /* 动态抓取独立开关。开启后两端串口均须115200；原始光流测试仍优先。
  * 相机运动学、曝光延迟、夹爪闭合时间和安全工作域必须先实测标定。 */
 #ifndef DYNAMIC_GRASP_ENABLED
-#define DYNAMIC_GRASP_ENABLED 0
+#define DYNAMIC_GRASP_ENABLED (!BASIC_MOTION_ONLY)
 #endif
 #if NAV_RAW_PICK_TEST
 #undef DYNAMIC_GRASP_ENABLED
@@ -477,10 +475,10 @@ extern const float NAV_DISTANCE_TEST_DISTANCE_MM;
 /* 粗加工道路行向场内移动75mm，作业中心为y=2050。 */
 #define NAV_ROUGH_ROAD_INSET_MM 75
 #define NAV_GRID_Y2 (2125 - NAV_ROUGH_ROAD_INSET_MM)
-/* 无视觉提前停车试验：只缩短原料->粗加工末段50mm。
- * 道路节点及后续距离保持原值；不补回，无视觉时实际位置偏差保留。 */
+/* 保留原料→粗加工提前停车的50mm，给到站转向让出空间。
+ * 道路节点保持原值；三圆在转向后修正到同一标定基准。 */
 #define NAV_PRETURN_SHORT_STOP_TEST 1
-#if NAV_PRETURN_SHORT_STOP_TEST && BASIC_MOTION_ONLY && !MOTION_CALIBRATION_MODE
+#if NAV_PRETURN_SHORT_STOP_TEST && (BASIC_MOTION_ONLY || STATION_HELD_ALIGNMENT_ENABLED) && !MOTION_CALIBRATION_MODE
 #define NAV_PRETURN_SHORT_STOP_MM 50
 #else
 #define NAV_PRETURN_SHORT_STOP_MM 0
@@ -1019,25 +1017,27 @@ const int TRAY_PICKUP_LIFT_MM = 35;
 const int TRAY_DROPOFF_LIFT_MM = 30; /* 用户实调：放料下降30mm，取料仍下降35mm。 */
 const int PLACEMENT_BLOCK_STACK_HEIGHT_MM = 60;
 const PlacementPose placement_tray = {55.0f, 35, ARM_TRAY_YAW_DEG, 1}; /* 已确认取料姿态；放料高度单独使用TRAY_DROPOFF_LIFT_MM。 */
+/* 地面槽位沿用原标定角 +103.5°（180° → 283.5°）；滑台前移25mm后，
+ * 地面槽位指令减25mm。独立实测的车载料盘姿态不套用这项换算。 */
 const PlacementPose placement_rough_flat[3] = {
-    {111.5f, 128, 331.3f, 1},
-    {46.2f, 128, 283.5f, 1},
-    {114.0f, 128, 237.3f, 1}
+    {86.5f, 128, 331.3f, 1},
+    {21.2f, 128, 283.5f, 1},
+    {89.0f, 128, 237.3f, 1}
 };
 const PlacementPose placement_rough_pickup[3] = {
-    {111.5f, 128, 331.0f, 1},
-    {46.5f, 128, 283.5f, 1},
-    {114.0f, 128, 237.5f, 1}
+    {86.5f, 128, 331.0f, 1},
+    {21.5f, 128, 283.5f, 1},
+    {89.0f, 128, 237.5f, 1}
 };
 const PlacementPose placement_temp_flat[3] = {
-    {111.0f, 128, 331.3f, 1},
-    {46.5f, 128, 283.5f, 1},
-    {114.0f, 128, 237.5f, 1}
+    {86.0f, 128, 331.3f, 1},
+    {21.5f, 128, 283.5f, 1},
+    {89.0f, 128, 237.5f, 1}
 };
 const PlacementPose placement_temp_stack[3] = {
-    {111.0f, 68, 331.3f, 1},
-    {46.5f, 68, 283.5f, 1},
-    {114.0f, 68, 237.5f, 1}
+    {86.0f, 68, 331.3f, 1},
+    {21.5f, 68, 283.5f, 1},
+    {89.0f, 68, 237.5f, 1}
 };
 /* END_PLACEMENT_POSES */
 
