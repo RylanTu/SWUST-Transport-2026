@@ -23,6 +23,10 @@ from dynamic_grasp import Limits, Tracker, CircularTracker, pixel_to_base
 from dynamic_capture_lane import CaptureLane, closure_path_clear, rolling_closure_path_clear
 
 
+# 与固件 DYNAMIC_GRASP_COMMAND_MS 同步；按收包计时，不按推理结束续期。
+COMMAND_GAP_SECONDS = 0.6
+
+
 def packet(session, sequence, action, pose=(0, 0, 0), age_ms=0, close_ms=0):
     """与C端15字节载荷一致，位置0.1mm、角度0.1°；超界拒绝，不能截断溢出。"""
     values = [int(round(float(v)*10)) for v in pose]
@@ -169,6 +173,40 @@ class LatestFrame:
             raise RuntimeError('DYNAMIC CAMERA READ BLOCKED')
 
 
+def reflective_black_centers(image):
+    """在半径归一化为 36 px 的搜索区内验证反光黑块的完整暗边缘。"""
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    saturation = hsv[:, :, 1]
+    value = hsv[:, :, 2]
+    circles = cv2.HoughCircles(
+        cv2.GaussianBlur(value, (5, 5), 0), cv2.HOUGH_GRADIENT, 1, 20,
+        param1=65, param2=21, minRadius=27, maxRadius=47,
+    )
+    if circles is None:
+        return []
+
+    angles = np.arange(72) * (2 * np.pi / 72)
+    unit_circle = np.array([np.cos(angles), np.sin(angles)], dtype=np.float32)
+    sample_radii = np.array([.72, .94, 1.18], dtype=np.float32)
+    offsets = unit_circle[:, None, :] * sample_radii[None, :, None]
+    centers = []
+    for u, v, radius in circles[0]:
+        center = np.array([u, v], dtype=np.float32)
+        x, y = center[:, None, None] + radius * offsets
+        if (x.min() < 0 or y.min() < 0
+                or x.max() >= image.shape[1] - 1 or y.max() >= image.shape[0] - 1):
+            continue
+        inner, rim, outside = cv2.remap(value, x, y, cv2.INTER_LINEAR).astype(float)
+        inner_saturation = cv2.remap(saturation, x[:1], y[:1], cv2.INTER_LINEAR)
+        # 空盘印刷圆的轮廓虽暗，内部与外部的亮度接近。
+        if (np.median(inner_saturation) <= 105
+                and np.median(inner) <= 110
+                and np.mean(outside - inner >= 18) >= .75
+                and np.mean(outside - rim >= 20) >= .85):
+            centers.append(center)
+    return centers
+
+
 def detect(frame, geometry, pose, material, predicted=None, prepared=None, stop_window=None):
     """按实际投影尺寸归一化至36px再调用现有圆检测；恢复全幅坐标后再投影。
     大尺寸近景不会被旧算法的65px半径上限丢掉。完整圆验证失败则保持，不猜中心。
@@ -272,6 +310,14 @@ def detect(frame, geometry, pose, material, predicted=None, prepared=None, stop_
         point = geometry.plane_point(pixel, pose, material['top_z_mm'])[:2]
         if stop_window is None or np.linalg.norm(point-stop_window[0]) <= stop_window[1]:
             points.append(point)
+    if not points and stop_window is not None and str(material['color']) == '5':
+        for center in reflective_black_centers(image):
+            pixel = (center + origin + .5) / scale - .5
+            point = geometry.plane_point(pixel, pose, material['top_z_mm'])[:2]
+            if np.linalg.norm(point - stop_window[0]) <= stop_window[1]:
+                points.append(point)
+        if len(points) != 1:
+            points = []
     if not points and stop_window is not None and str(material['color']) == '3' and pose[1] < 12.:
         # 仅高位蓝色漏检时补亮度。圆面颜色仍用原图验收，不能把浅蓝或黑色提亮成深蓝。
         lookup = np.minimum(np.arange(256)*1.5, 255).astype(np.uint8)
@@ -333,16 +379,26 @@ def detect_all(frame, geometry, pose, materials):
             for color,material in materials.items()}
 
 
+def overview_color_mask(hsv, color):
+    from recognition import color_mask
+
+    mask = color_mask(hsv, str(color))
+    if str(color) == '6':
+        # 自动曝光的总览帧中，盘边阴影也会落入浅蓝色相范围。
+        # 追踪采用短曝光，浅蓝顶面的反光区域需要保留较低饱和度。
+        mask[hsv[:, :, 1] < 125] = 0
+    return mask
+
+
 def coarse_color_stops(frame, geometry, pose, materials, centers):
     """颜色块仅选择搜索停位，允许截边；输出名义停位，绝非抓取坐标。"""
-    from recognition import color_mask
     h,w=frame.shape[:2]
     if [w,h]!=geometry.c['image_size']: raise ValueError('DYNAMIC IMAGE SIZE')
     small=cv2.resize(frame,(320,240),interpolation=cv2.INTER_AREA)
     hsv=cv2.cvtColor(small,cv2.COLOR_BGR2HSV)
     result={}
     for color,material in materials.items():
-        mask=color_mask(hsv,str(color))
+        mask=overview_color_mask(hsv,color)
         count,labels,stats,centroids=cv2.connectedComponentsWithStats(mask)
         choices=[]
         for j in range(1,count):
@@ -372,13 +428,13 @@ def coarse_color_stops(frame, geometry, pose, materials, centers):
 
 def center_color_hint(frame, geometry, pose, material, disk_center):
     """颜色块给出盘面方向。截边质心只用于高位靠近。"""
-    from recognition import color_mask
     h, w = frame.shape[:2]
     small = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA)
-    mask = color_mask(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), str(material['color']))
+    mask = overview_color_mask(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), material['color'])
     count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
     regions = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= 100]
-    if len(regions) != 1:
+    regions.sort(key=lambda i:stats[i,cv2.CC_STAT_AREA],reverse=True)
+    if not regions or (len(regions)>1 and stats[regions[1],cv2.CC_STAT_AREA] >= .35*stats[regions[0],cv2.CC_STAT_AREA]):
         return None
     uv = centroids[regions[0]] * [w/320, h/240]
     uv = cv2.undistortPoints(uv.reshape(1,1,2), geometry.k, geometry.distortion, P=geometry.k)[0,0]
@@ -390,6 +446,22 @@ def center_color_hint(frame, geometry, pose, material, disk_center):
     return disk_center + direction * (100 / distance)
 
 
+def overview_observation(frame, geometry, pose, material, materials, planner, detector):
+    """总览颜色优先；方向/剩余停位假设不进入精定位候选列表。"""
+    hint=center_color_hint(frame,geometry,pose,material,planner.disk_center)
+    if hint is not None:
+        return [],hint,'color_region'
+    if str(material['color'])=='5':
+        # 只用两种不同非黑颜色分别落在唯一不同停位的证据。
+        # 剩余停位只是搜索假设，仍须连续帧确认并在近处重新识别黑顶面。
+        other={c:m for c,m in materials.items() if str(c)!='5'}
+        groups=coarse_color_stops(frame,geometry,pose,other,planner.centers)
+        if len(groups.get('5',[]))==1:
+            return [],groups['5'][0],'remaining_stop_hypothesis'
+    points=detector(frame,geometry,pose,material,None,stop_window=planner.disk_window)
+    return points,None,'circle_fallback'
+
+
 class DynamicPickService:
     def __init__(self, cameras, port, config=None, calibration_trial=False):
         self.cameras, self.port, self.config = cameras, port, config
@@ -397,6 +469,7 @@ class DynamicPickService:
         self.session = None
         self.reader = None
         self.frame_archive = None
+        self.overview_hint_source = None
         self.last_command = time.monotonic()
 
     def load(self):
@@ -426,7 +499,7 @@ class DynamicPickService:
                 raise ValueError('DYNAMIC NEED CAL: '+name)
         self.geometry = Geometry(config)
         self.limits = Limits(**config['limits'])
-        if self.limits.max_frame_age > .30 or not .04 <= self.limits.close_seconds <= .4:
+        if self.limits.max_frame_age > .50 or not .04 <= self.limits.close_seconds <= .4:
             raise ValueError('DYNAMIC TIME BUDGET')
         for name in ('camera_latency_seconds', 'feedback_latency_seconds', 'command_latency_seconds', 'encoder_latency_seconds'):
             if not math.isfinite(config[name]) or not 0 <= config[name] <= .1:
@@ -469,20 +542,24 @@ class DynamicPickService:
         now = time.monotonic()
         if self.reader is None:
             return
-        # 同步处理期间前台无法读串口，不能刚算完就把计算时间算成通信空闲。
-        # 图像/反馈仍按原始时间验新鲜度；不刷新它们，也不延长任务总时限。
-        idle_since = max(self.last_command, getattr(self, 'last_dispatch_finished', self.last_command))
+        # 两端分别监督接收方向；计算完成不是收到新遥测，不能为断流续期。
+        # 同步推理期间无法执行poll，恢复前台后才检查；MCU仍独立监督命令断流。
+        idle_since = self.last_command
         if self.closing:
             if getattr(self,'close_confirmation',False):
-                if now-idle_since > .5 or now-self.started_at > self.limits.timeout_seconds:
+                if now-idle_since > COMMAND_GAP_SECONDS or (not self.timeout_skip_enabled() and now-self.started_at > self.limits.timeout_seconds):
                     self.cancel()
                 return
             # 给闭合及MCU收尾留出结果时限；V3闭合期间仍处理遥测与短程跟随。
             if now-self.close_sent_at > self.limits.close_seconds + .8:
                 print('DYNAMIC close result timeout', flush=True)
                 self.cancel()
-        elif now-idle_since > .5 or now-self.started_at > self.limits.timeout_seconds:
+        elif now-idle_since > COMMAND_GAP_SECONDS or (not self.timeout_skip_enabled() and now-self.started_at > self.limits.timeout_seconds):
             self.cancel()
+
+    def timeout_skip_enabled(self):
+        return (getattr(self, 'indexed', None) is not None
+                and self.settings.get('indexed_search', {}).get('timeout_skip_enabled', False))
 
     def cancel(self):
         if self.session is not None and self.last_sequence is not None:
@@ -491,6 +568,12 @@ class DynamicPickService:
 
     def handle(self, command):
         fields = command.split(',')
+        if fields[0] == '#T':
+            if (len(fields) == 3 and self.session is not None
+                    and int(fields[1]) == self.session and self.timeout_skip_enabled()
+                    and int(fields[2]) == int(self.limits.timeout_seconds)):
+                self.timeout_budget_accepted = True
+            return
         if fields[0] == '#A':
             if (len(fields) == 4 and self.session is not None and self.closing
                     and int(fields[1]) == self.session and int(fields[2]) == self.close_sequence
@@ -504,6 +587,10 @@ class DynamicPickService:
                 print('DYNAMIC completed:', command, flush=True)
                 self.close()
             return
+        batch=None
+        if fields[0]=='#D' and len(fields)==12:
+            if fields[-1] not in ('0','1'):return
+            batch=int(fields[-1]);fields=fields[:-1]
         if fields[0] != '#D' or len(fields) != 11 or fields[-1] not in ('2', '3', '4', '5', '6', '7'):
             return
         self.last_decision = None  # 搜索/返回不沿用上一次跟随判断，避免日志伪装成新验收。
@@ -519,6 +606,13 @@ class DynamicPickService:
                 self.load()
                 if self.unverified_indexed_trial:
                     print('DYNAMIC TRIAL: timing/clearance UNVERIFIED; latency values are estimates', flush=True)
+            if color == 5 and self.settings.get('indexed_search', {}).get('skip_black_pick', False):
+                # 专用跳过指令；固件检查颜色、会话和时效，不伪造闭爪成功。
+                self.session = session
+                self.color = color
+                self.last_sequence = seq
+                self.port.write(packet(session, seq, 9))
+                return
             if self.unverified_indexed_trial and fields[-1] not in ('5', '6', '7'):
                 raise ValueError('UNVERIFIED TRIAL REQUIRES V5')
             if self.session != session:
@@ -527,6 +621,7 @@ class DynamicPickService:
                 self.indexed = IndexedStopPick(self.settings.get('indexed_search'),self.geometry,self.limits,
                                               calibration_trial=self.calibration_trial) if fields[-1] in ('5', '6', '7') else None
                 if self.indexed is not None:
+                    self.indexed.set_pick_batch(batch)
                     self.indexed.full_descent = fields[-1] in ('6', '7')
                     self.indexed.full_travel = fields[-1] == '7'
                 if self.continuous and fields[-1] not in ('3', '4', '5', '6', '7'):
@@ -547,6 +642,7 @@ class DynamicPickService:
                 self.closing = False
                 self.close_accepted = False
                 self.started_at = now
+                self.timeout_budget_accepted = False
                 self.last_report = 0
                 self.history = ArmPoseHistory(.12)
                 orbit=self.settings.get('target_orbit')
@@ -554,6 +650,12 @@ class DynamicPickService:
                 from dynamic_inference import InferenceBackend
                 self.backend = InferenceBackend(self.settings, detect)
                 self.material = dict(self.settings['materials'][str(color)], color=str(color))
+                if self.timeout_skip_enabled():
+                    budget = self.limits.timeout_seconds
+                    if not 1 <= budget <= 300 or not float(budget).is_integer():
+                        raise ValueError('DYNAMIC PICK TIMEOUT RANGE')
+                    # action 10 末字段为整秒；主控从本槽开始计时，重试不续期。
+                    self.port.write(packet(session, seq, 10, close_ms=budget))
                 try:
                     # 预热线程退出后才启动带曝光时延的正式读帧线程。
                     # 不复用预热图，仍由新鲜图像与遥测共同建立姿态配对。
@@ -572,14 +674,21 @@ class DynamicPickService:
                     self.session = None
                     raise
                 self.last_sequence = seq
-                self.hold(session, seq)
+                if not self.timeout_skip_enabled():
+                    self.hold(session, seq)
                 return  # 相机打开可能耗时；下一条新鲜遥测才建立时钟锚点。
             if color != self.color or not np.isfinite(pose).all() or np.any(ages < 0) or np.any(ages > .12):
                 raise ValueError('DYNAMIC SESSION')
             if self.last_sequence is not None and not 0 < ((seq-self.last_sequence)&65535) < 32768:
                 return
             self.last_sequence = seq
+            if self.timeout_skip_enabled() and not self.timeout_budget_accepted:
+                self.port.write(packet(session, seq, 10, close_ms=self.limits.timeout_seconds))
+                return  # 等主控确认预算；重发配置不会延长主控的单块截止时间。
             if now-self.started_at > self.limits.timeout_seconds:
+                if self.timeout_skip_enabled():
+                    self.port.write(packet(session, seq, 11))
+                    return  # 主控先恢复空爪高位，再进入下一槽；等待结束回执。
                 raise ValueError('DYNAMIC TASK TIMEOUT')
             feedback_time, clock_state, clock_lag = self.telemetry_clock.update(stamp_ms, now)
             self.last_mcu_ms = stamp_ms
@@ -604,6 +713,10 @@ class DynamicPickService:
                     # 串口和识别共用前台。等确认时先消费串口，避免一轮推理挡住已到的ACK。
                     self.check_close_receipt(now)
                     return
+                if self.black_descent_committed():
+                    if not self.direct_close_from_feedback(session, seq, pose, now):
+                        self.advance_indexed_descent(session, seq, now)
+                    return  # 黑色下降后只用轴反馈完成既定行程，不再消费视觉结果。
                 if self.indexed.direct_descent_active and self.direct_close_from_feedback(session, seq, pose, now):
                     return
                 bounded_pose = self.indexed.execution_pose(pose)
@@ -661,6 +774,7 @@ class DynamicPickService:
             if self.indexed is None and self.tracker.count >= 3 and stamp >= self.tracker.stamp:
                 previous = self.tracker.predict(stamp)
             self.overview_points = None
+            self.overview_hint_source = None
             overview_hint = None
             self.compute_source = None
             self.backend.last_source = None
@@ -672,11 +786,10 @@ class DynamicPickService:
                 arrived=all(np.max(np.abs(np.asarray(q)-goal)/[2.,1.,.8])<=1
                             for q in (capture_pose,pose))
                 if arrived and self.indexed.center_only:
-                    candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, None,
-                                                     stop_window=self.indexed.disk_window)
-                    if not candidates:
-                        overview_hint = center_color_hint(frame, self.geometry, capture_pose,
-                                                          self.material, self.indexed.disk_center)
+                    candidates,overview_hint,self.overview_hint_source = overview_observation(
+                        frame,self.geometry,capture_pose,self.material,self.settings['materials'],
+                        self.indexed,self.backend.detect)
+                    self.compute_source = self.backend.last_source or 'jetson'
                 elif arrived:
                     self.overview_points = coarse_color_stops(frame,self.geometry,capture_pose,
                                                                self.settings['materials'],self.indexed.centers)
@@ -686,8 +799,11 @@ class DynamicPickService:
                     candidates = []
             elif self.indexed is not None and not self.geometry.c.get('plane_rectified'):
                 # 停位只决定相机去哪观察，当前视野中的整个转盘都可精定位。
-                previous_center = (self.indexed.predicted_tracking_point(stamp) if self.indexed.direct_descent_active
-                                   and capture_pose[1] >= 24. else None)
+                # 高位对中也使用近期目标提示；失效时仍由检测器回退全盘搜索。
+                previous_center = (self.indexed.predicted_tracking_point(stamp)
+                                   if self.indexed.tracking_stamp is not None
+                                   and 0 <= stamp-self.indexed.tracking_stamp <= self.limits.max_frame_age
+                                   else None)
                 candidates = self.backend.detect(frame, self.geometry, capture_pose, self.material, previous_center,
                                                  stop_window=self.indexed.disk_window)
             else:
@@ -745,8 +861,6 @@ class DynamicPickService:
             traceback.print_exc()
             self.port.write(packet(session, seq, 3))
             self.close()
-        finally:
-            self.last_dispatch_finished = time.monotonic()
 
     def switch_indexed_exposure(self, overview):
         if os.getenv('SWUST_GRIPPER_PHASE_EXPOSURE') == '1' and self.cameras.set_material_exposure(overview,self.color):
@@ -783,7 +897,11 @@ class DynamicPickService:
             self.indexed_handoff_goal = goal.copy()
         else:
             self.indexed_handoff_goal = None
-        command=packet(session,seq,action,goal,(now-stamp)*1000,self.limits.close_seconds*1000)
+        close_value=self.limits.close_seconds*1000
+        if action==6 and self.indexed.cadence.enabled and not self.black_descent_committed():
+            action=8  # 节拍下降：末字段为剩余停留窗口，固件首次锁定，重复包不续期。
+            close_value=self.indexed.cadence.wire_window(now)
+        command=packet(session,seq,action,goal,(now-stamp)*1000,close_value)
         self.port.write(command)
         self.last_goal=goal.copy()
         # 仅新鲜图的高位移动允许跨过短暂读帧空隙；等待不得刷新这个期限。
@@ -791,6 +909,7 @@ class DynamicPickService:
         self.last_decision=dict(phase=self.indexed.phase,search_index=int(self.indexed.index),
                                 visited=sorted(self.indexed.visited),close_requested=action==2,
                                 overview_reason=self.indexed.overview_reason,
+                                overview_hint_source=self.overview_hint_source,
                                 overview_colors=self.indexed.overview_colors)
         if now-self.last_report >= .5 or action in (2,4):
             if self.indexed.requested_push_mm is not None:
@@ -803,6 +922,11 @@ class DynamicPickService:
                    'direct' if self.indexed.direct_grasp else 'stop',len(self.indexed.samples),
                    not self.indexed.direct_grasp and self.indexed.anchor is not None,
                    self.indexed.aligned_joints is not None,pose[1],goal[1],pose[0],goal[0]),flush=True)
+            cadence = self.indexed.cadence
+            if cadence.enabled:
+                print('DYNAMIC CADENCE state=%s samples=%d remaining_ms=%.0f budget_ms=%.0f wait_stop=%s' %
+                      (cadence.status(now),len(cadence.samples),cadence.remaining(now)*1000,
+                       cadence.budget*1000,self.indexed.cadence_wait_index),flush=True)
             self.last_report=now
         if action==5:
             self.closing=False; self.close_accepted=False
@@ -832,16 +956,24 @@ class DynamicPickService:
         self.close_grasp_z = (self.indexed.direct_grasp_z if self.indexed.direct_descent_active
                               else self.material['grasp_z_mm'])
 
+    def black_descent_committed(self):
+        return (str(getattr(self, 'color', '')) == '5'
+                and self.indexed is not None and self.indexed.direct_descent_active)
+
     def direct_close_from_feedback(self, session, seq, pose, now):
-        # 下降许可已锁定目标。闭爪由新鲜编码器到位触发，近距看不清也不再等待图像。
+        # 快速模式按高度闭爪；停稳模式还要通过新鲜观测和水平对中验收。
         if self.closing:
             if self.close_accepted and now-self.close_sent_at >= self.limits.close_seconds:
                 # 主控仍需同时验收自己的闭合计时和PWM到位，才允许抬升。
                 self.port.write(packet(session, seq, 4))
                 return True
             return False
-        # 中心跟踪同样使用已锁定下降高度；不等待下一帧重新对中。
-        goal = self.indexed.direct_height_goal(pose)
+        if not self.black_descent_committed() and self.indexed.cadence.enabled and self.indexed.direct_descent_active and self.indexed.cadence.remaining(now)<=0:
+            action,goal=self.indexed.retreat(pose)
+            self.port.write(packet(session,seq,action,goal))
+            return True
+        # 两种模式共用已锁定高度，停稳模式的视觉条件由控制器检查。
+        goal = self.indexed.direct_height_goal(pose, now, committed=self.black_descent_committed())
         if goal is None:
             return False
         command = packet(session, seq, 2, goal, close_ms=self.limits.close_seconds*1000)
@@ -868,6 +1000,7 @@ class DynamicPickService:
             return pixel.tolist() if np.isfinite(pixel).all() else None
         selected = self.indexed.tracking_point if action is not None and self.indexed.samples else None
         self.frame_archive.submit(frame,dict(
+            requested_exposure_us=getattr(self.cameras, 'material_exposure_us', None),
             session=self.session,sequence=seq,color=self.color,phase=self.indexed.phase,
             stop=int(self.indexed.index),action=action,age_ms=round(age*1000,1),
             capture_pose=list(capture_pose),pose=pose.tolist(),goal=None if goal is None else goal.tolist(),
@@ -948,7 +1081,16 @@ class DynamicPickService:
         self.last_goal=goal.copy()
 
     def advance_indexed_descent(self, session, sequence, now):
-        if not self.closing and self.indexed.direct_tracking_lost(now):
+        if self.indexed.fixed_near_pick and not self.closing and not self.black_descent_committed():
+            # 两帧之间先保持当前位置；观测过期则取消下降并抬回高位。
+            if self.indexed.tracking_stamp is not None and 0 <= now-self.indexed.tracking_stamp <= self.limits.max_frame_age:
+                action,goal=1,self.indexed.execution_pose(self.indexed_pose)
+            else:
+                action,goal=self.indexed.retreat(self.indexed_pose)
+            self.port.write(packet(session,sequence,action,goal))
+            self.last_goal=goal.copy()
+            return
+        if not self.closing and not self.black_descent_committed() and self.indexed.direct_tracking_lost(now):
             action, goal = self.indexed.retreat(self.indexed_pose)
             self.port.write(packet(session,sequence,action,goal))
             self.last_goal = goal.copy()
@@ -968,15 +1110,31 @@ class DynamicPickService:
             return  # 让已有目标继续执行，不因一次丢帧重复发送或回拉。
         # 这是锁定高度的续行，未消费图像，不更新图像时间或对中证据。
         action = 6 if self.indexed.full_descent else 1
-        self.port.write(packet(session, sequence, action, goal))
+        if action==6 and self.indexed.cadence.enabled and not self.black_descent_committed():
+            self.port.write(packet(session, sequence, 8, goal,close_ms=self.indexed.cadence.wire_window(now)))
+        else:
+            self.port.write(packet(session, sequence, action, goal))
         self.last_goal = goal.copy()
         if now-self.last_report >= .5:
             print('DYNAMIC DESCENT CONTINUE seq=%d lift_mm=%.2f goal_mm=%.2f' %
                   (sequence,self.indexed_pose[1],goal[1]),flush=True)
             self.last_report=now
 
+    def expire_indexed_probe(self, now, pose):
+        if self.indexed is None or not self.indexed.expire_probe_without_frame(now,pose,self.closing):
+            return False
+        # 丢弃旧探查目标，不能由hold的handoff分支重新发出。
+        self.indexed_handoff_goal = None
+        self.indexed_handoff_deadline = None
+        self.last_goal = None
+        self.indexed_goal_stamp = None
+        self.switch_indexed_exposure(True)
+        print('DYNAMIC PROBE EXPIRED: returning to overview after stale inference',flush=True)
+        return True
+
     def hold(self, session, sequence):
         if getattr(self,'indexed',None) is not None and getattr(self,'indexed_pose',None) is not None:
+            self.expire_indexed_probe(time.monotonic(), self.indexed_pose)
             if self.keep_indexed_handoff(session,sequence,time.monotonic()):
                 return
             if self.indexed.direct_descent_active:

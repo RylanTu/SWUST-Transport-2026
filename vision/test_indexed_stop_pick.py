@@ -10,6 +10,7 @@ from test_dynamic_pick_service import calibration
 def controller(overview=False, frame_age=.12):
     c=calibration()
     c['limits']['max_frame_age']=frame_age
+    c['limits']['max_prediction']=max(c['limits']['max_prediction'],frame_age+c['limits']['close_seconds'])
     c['validated_joint_box']=[[1,190],[0,135],[130,230]]
     g=Geometry(c)
     points=[[150,0],[220,60],[220,-60]]
@@ -17,6 +18,123 @@ def controller(overview=False, frame_age=.12):
 
 
 class IndexedTests(unittest.TestCase):
+    def test_local_loss_does_not_issue_predicted_movement(self):
+        x=controller(overview=True)
+        x.center_only=x.direct_grasp=True
+        x.loss_return_overview=False
+        x.overview_pending=False
+        x.locked=0
+        q=x.overview_pose.copy()
+        x.tracking_point=x.centers[0].copy()
+        x.tracking_stamp=1.
+        x.tracking_omega=-1.
+        result=x.step(q,1.05,[],1.05,dict(grasp_z_mm=100))
+        self.assertIsNone(result)
+        self.assertFalse(x.overview_pending)
+
+    def test_motion_prediction_requires_consistent_rotation(self):
+        x=controller()
+        def point(angle):
+            a=np.radians(angle)
+            return x.disk_center+100*np.array([np.cos(a),np.sin(a)])
+        x.samples.extend([(1.,point(0)),(1.1,point(-.6))])
+        self.assertEqual(x.confirmed_tracking_omega(1.2,point(-1.2)),0.)
+        x.samples.clear()
+        x.samples.extend([(1.,point(0)),(1.1,point(-2))])
+        self.assertEqual(x.confirmed_tracking_omega(1.2,point(-8)),0.)
+        self.assertLess(x.confirmed_tracking_omega(1.2,point(-4)),0.)
+
+    def test_four_second_rotation_prediction_at_different_frame_rates(self):
+        for dt in (1/120, .025, .03, 1/30, .04, .06, .1, .2, .35):
+            with self.subTest(dt=dt):
+                x=controller(frame_age=.5)
+                def point(t):
+                    a=-np.radians(30.)*t
+                    return x.disk_center+100*np.array([np.cos(a),np.sin(a)])
+                x.samples.extend([(0.,point(0)),(dt,point(dt))])
+                self.assertAlmostEqual(x.confirmed_tracking_omega(2*dt,point(2*dt)),
+                                       -np.radians(30.),places=7)
+
+    def test_four_second_rotation_with_two_or_four_second_stops(self):
+        for dwell in (2.,4.):
+            for dt in (.025, .04, .1, .2):
+                with self.subTest(dwell=dwell,dt=dt):
+                    x=controller(frame_age=.5)
+                    # 保持同一个控制配置；现场停2秒或4秒均不依赖配置倒计时。
+                    cycle=4.+dwell
+                    def point(t):
+                        moving=4*int(t//cycle)+min(t%cycle,4.)
+                        a=-np.radians(30.)*moving
+                        return x.disk_center+100*np.array([np.cos(a),np.sin(a)])
+                    for i in range(round((cycle+4)/dt)+1):
+                        t=round(i*dt,8)
+                        omega=x.confirmed_tracking_omega(t,point(t))
+                        if 2*dt<=t<=4. or cycle+2*dt+1e-7<=t<=cycle+4.:
+                            self.assertAlmostEqual(omega,-np.radians(30.),places=6)
+                        elif 4.+dt+1e-7<=t<=cycle:
+                            self.assertEqual(omega,0.)
+                        x.samples.append((t,point(t)))
+                        while len(x.samples)>4:x.samples.popleft()
+
+    def test_prediction_rejects_reverse_jitter_and_stale_segments(self):
+        for angles,times in [((0,1,2),(0,.03,.06)),
+                             ((0,-1,0),(0,.03,.06)),
+                             ((0,-.1,-.2),(0,.03,.06)),
+                             ((0,-3,-6),(0,.6,.7)),
+                             ((0,-3,-6),(0,0,.1))]:
+            x=controller(frame_age=.5)
+            def point(a):
+                return x.disk_center+100*np.array([np.cos(np.radians(a)),np.sin(np.radians(a))])
+            x.samples.extend([(times[0],point(angles[0])),(times[1],point(angles[1]))])
+            self.assertEqual(x.confirmed_tracking_omega(times[2],point(angles[2])),0.)
+
+    def test_loss_returns_overview_without_predicted_chase(self):
+        x=controller(overview=True)
+        x.center_only=x.direct_grasp=x.loss_return_overview=True
+        x.overview_pending=False
+        x.locked=0
+        q=x.overview_pose.copy()
+        x.tracking_point=x.centers[0].copy();x.tracking_stamp=1.
+        x.tracking_omega=-1.
+        x.step(q,1.05,[],1.05,dict(grasp_z_mm=100))
+        for t in (1.15,1.25,1.35):
+            x.step(q,t,[],t,dict(grasp_z_mm=100))
+        self.assertTrue(x.overview_pending)
+        self.assertIsNone(x.tracking_point)
+        self.assertIsNone(x.locked)
+
+
+    def test_tracking_gain_uses_frame_interval_and_preserves_deadband(self):
+        # 相同0.3秒时间，低帧率不应因为少执行几次P控制而明显落后。
+        errors=[]
+        for dt in (.03,.06,.10,.15):
+            x=controller();q=np.array([80.,0.,180.]);point=x.g.tool(q)[:2,3]+[10.,0.]
+            x.tracking_interval=dt
+            for _ in range(round(.30/dt)):
+                q=x.visual_goal(q,point,150.)
+            errors.append(np.linalg.norm(point-x.g.tool(q)[:2,3]))
+            self.assertGreaterEqual(errors[-1],x.l.capture_error*.5-1e-7)
+        self.assertLess(max(errors)-min(errors),.001)
+
+    def test_tracking_gain_does_not_jump_after_long_gap(self):
+        x=controller();q=np.array([80.,0.,180.]);point=x.g.tool(q)[:2,3]+[25.,0.]
+        x.tracking_interval=.15;a=x.visual_goal(q,point,150.)
+        x.tracking_interval=10.;b=x.visual_goal(q,point,150.)
+        np.testing.assert_allclose(a,b)
+
+    def test_direction_search_projects_only_approach_point(self):
+        x=controller();x.orbit_direction_search=True
+        for angle in np.linspace(-np.pi,np.pi,25):
+            delta=np.array([np.cos(angle),np.sin(angle)])
+            point=x.disk_center+delta*83.
+            before=point.copy()
+            goal=x.direction_search_point(point)
+            np.testing.assert_allclose(goal,x.disk_center+delta*100.)
+            np.testing.assert_array_equal(point,before)
+        np.testing.assert_allclose(x.direction_search_point(x.disk_center),x.disk_center)
+        x.orbit_direction_search=False
+        np.testing.assert_allclose(x.direction_search_point(point),point)
+
     def test_local_reacquire_does_not_pull_back_after_point_gate_expires(self):
         x=controller();q=np.array([80.,0.,180.]);p=np.array([200.,10.])
         _,q=x.step(q,1.,[p],1.,dict(grasp_z_mm=100))
@@ -39,7 +157,7 @@ class IndexedTests(unittest.TestCase):
         # 保持沿误差方向、增强远端追近但不一步跳到目标。
         np.testing.assert_allclose(movement[0]/error[0],movement[1]/error[1])
         self.assertGreater(np.linalg.norm(movement),.35*(np.linalg.norm(error)-x.l.capture_error*.5))
-        self.assertLess(np.linalg.norm(movement),.55*np.linalg.norm(error))
+        self.assertLess(np.linalg.norm(movement),.70*np.linalg.norm(error))
 
     def test_visual_deadband_holds_xy_but_allows_descent(self):
         x=controller();q=np.array([80.,0.,180.]);tool=x.g.tool(q)[:2,3]
@@ -151,6 +269,51 @@ class IndexedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.bounded(np.array([60.,0.,180.]),np.array([70.,-.01,180.]))
 
+    def test_inner_false_target_is_rejected_without_retracting_push(self):
+        for depth in (0.,20.):
+            x=controller();x.direct_grasp=x.center_only=True
+            pose=np.array([60.,depth,180.]);point=np.array([90.,0.])
+            self.assertEqual(x.on_disk([point]),[])
+            action,goal=x.direct_step(pose,pose,point,112.,False,False)
+            self.assertEqual(action,5 if depth else 0)
+            np.testing.assert_allclose(goal[[0,2]],pose[[0,2]])
+            self.assertLessEqual(goal[1],pose[1])
+            self.assertFalse(x.direct_descent_active)
+
+    def test_overview_does_not_select_inner_false_target(self):
+        x=controller(overview=True);x.center_only=x.direct_grasp=True
+        pose=x.overview_pose.copy()
+        action,goal=x.overview_step(pose,1.,[np.array([90.,0.])],None)
+        np.testing.assert_allclose(goal,pose)
+        self.assertTrue(x.overview_pending)
+        self.assertEqual(x.phase,'overview_observe')
+
+    def test_real_inward_motion_still_updates_push(self):
+        x=controller();x.direct_grasp=x.center_only=True
+        pose=np.array([80.,0.,180.]);point=np.array([150.,0.])
+        x.filtered_point=point.copy()
+        action,goal=x.direct_step(pose,pose,point,112.,False,False)
+        self.assertEqual(action,1)
+        self.assertLess(goal[0],pose[0])
+        self.assertGreater(goal[0],x.g.c['validated_joint_box'][0][0])
+
+    def test_moving_prediction_does_not_bypass_coordinate_filter(self):
+        x=controller();x.direct_grasp=x.center_only=True;x.tracking_omega=-.5
+        pose=np.array([50.,0.,180.]);center=np.array([180.,20.])
+        x.filtered_point=center.copy();goals=[]
+        for jitter in (-2.,2.,-2.,2.):
+            point=center+[jitter,0.]
+            _,goal=x.direct_step(pose,pose,point,112.,False,False,point+[2.,0.])
+            goals.append(goal)
+        for goal in goals[1:]:np.testing.assert_allclose(goal,goals[0])
+
+    def test_inner_prediction_uses_valid_measurement_instead(self):
+        x=controller();x.direct_grasp=x.center_only=True;x.tracking_omega=-.5
+        pose=np.array([50.,0.,180.]);point=np.array([150.,0.])
+        x.filtered_point=point.copy()
+        _,goal=x.direct_step(pose,pose,point,112.,False,False,np.array([90.,0.]))
+        np.testing.assert_allclose(goal[[0,2]],pose[[0,2]])
+
     def test_push_limit_feedback_overshoot_keeps_command_in_range(self):
         x=controller();limit=x.g.c['validated_joint_box'][0][1]
         pose=np.array([limit+.11,0.,180.])
@@ -177,6 +340,18 @@ class IndexedTests(unittest.TestCase):
         self.assertEqual(x.requested_push_mm,210.)
         np.testing.assert_allclose(x.anchor,point)
         self.assertNotEqual(x.phase,'scan')
+
+    def test_stationary_direct_grasp_attempts_descent_at_push_limit(self):
+        x=controller()
+        x.direct_grasp=x.center_only=True
+        point=np.array([310.,0.])
+        pose=np.array([190.,0.,180.])
+        for stamp in np.arange(1.,1.81,.04):
+            _,goal=x.step(pose,stamp,[point],stamp,dict(grasp_z_mm=100))
+        self.assertEqual(x.tracking_omega,0.)
+        self.assertTrue(x.direct_descent_active)
+        self.assertGreater(goal[1],0.)
+        self.assertLessEqual(goal[0],190.)
 
     def test_push_saturation_preserves_other_axis_limits(self):
         x=controller();q=np.array([170.,0.,180.])
@@ -368,29 +543,28 @@ class IndexedTests(unittest.TestCase):
         self.assertEqual(a,5);self.assertLess(goal[1],q[1])
         np.testing.assert_allclose(goal[[0,2]],q[[0,2]])
 
-    def test_direct_grasp_descends_without_stop_gate_and_closes_at_4mm(self):
-        x=controller(frame_age=.30);x.direct_grasp=True;x.l.capture_error=4.
-        pose=x.observers[0].copy();material=dict(grasp_z_mm=115.)
+    def test_direct_grasp_requires_stopped_fresh_target_before_closing(self):
+        x=controller(frame_age=.30)
+        x.direct_grasp=True
+        x.require_stopped_grasp=True
+        pose=x.observers[0].copy()
+        material=dict(grasp_z_mm=115.)
         center=x.g.tool(pose)[:2,3]
-        _,goal=x.step(pose,0.,[center],.12,material)
-        self.assertEqual(goal[1],0.)
-        action,goal=x.step(pose,.15,[center+[3.8,0]],.27,material)
-        self.assertEqual(action,1)
-        self.assertEqual(goal[1],10.)
-        self.assertEqual(len(x.samples),2)
-        action,next_goal=x.step(goal,.20,[center+[9.,0]],.32,material)
-        self.assertEqual(action,1)
-        self.assertGreater(next_goal[1],goal[1])  # 偏差变大时继续下降并对中。
-        self.assertIsNone(x.step(goal,.25,[center+[23.,0]],.37,material))
-        self.assertEqual(x.phase,'track_gap_hold')
-        at_depth=pose.copy();at_depth[1]=35.
-        # 模拟到目标高度后识别为空、帧过期，及超过旧的300ms窗口才重新接上。
-        self.assertIsNone(x.step(at_depth,.34,[],.48,material))
-        self.assertIsNone(x.step(at_depth,.40,[center],.75,material))
-        self.assertEqual(x.direct_grasp_z,115.)
-        action,goal=x.step(at_depth,.70,[center+[3.8,0]],.82,material)
-        self.assertEqual(action,2)
-        self.assertEqual(goal[1],35.)
+        for stamp in (0.,.10,.20,.30):
+            _,goal=x.step(pose,stamp,[center+[stamp*30,0]],stamp,material)
+            self.assertEqual(goal[1],0.)
+        x.reset_observation()
+        for stamp in np.arange(1.,1.81,.04):
+            x.step(pose,stamp,[center],stamp,material)
+        self.assertTrue(x.direct_descent_active)
+        at_depth=pose.copy()
+        at_depth[1]=35.
+        at_depth[0]=x.g.inverse(center,115.,pose[2])[0]
+        self.assertIsNotNone(x.direct_height_goal(at_depth,1.81))
+        self.assertIsNone(x.direct_height_goal(at_depth,2.20))
+        x.samples.append((1.84,center+[8.,0]))
+        x.tracking_point=center+[8.,0]
+        self.assertIsNone(x.direct_height_goal(at_depth,1.84))
 
     def test_small_stop_offset_uses_image_not_nominal_center(self):
         x=controller();q=np.array([50.,0.,180.]);p=np.array([154.,3.])

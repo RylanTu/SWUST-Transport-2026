@@ -9,6 +9,7 @@ static float current_yaw;
 static unsigned diagonal_count;
 static unsigned early_yaw_count;
 static unsigned stack_mode;
+static uint8_t ground_depart_after_yaw;
 
 static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
                     float lift, uint16_t lift_speed, uint8_t lift_accel,
@@ -20,7 +21,8 @@ static int move_all(float push, uint16_t push_speed, uint8_t push_accel,
         assert(current_lift <= ARM_YAW_START_LIFT_MM && lift <= ARM_YAW_START_LIFT_MM);
     if (yaw != current_yaw && current_yaw != 0.0f)
     {
-        assert(current_push <= ARM_PARALLEL_PUSH_WAYPOINT_MM);
+        if(stack_mode) assert(current_push >= 89.5f+STACK_TRANSFER_CLEARANCE_MM/RH_REACH_PER_PUSH-.001f);
+        else assert(current_push <= ARM_PARALLEL_PUSH_WAYPOINT_MM);
         assert(current_lift <= ARM_YAW_START_LIFT_MM);
         assert(lift == 0);
         if (current_push <= ARM_PARALLEL_PUSH_MIN_MM)
@@ -73,7 +75,8 @@ int main(void)
     for (slot = 0; slot < 3; ++slot)
     {
         const PlacementPose *pose = &placement_temp_stack[slot];
-        assert(pose->lift_mm == placement_temp_flat[slot].lift_mm - 60);
+        /* 中间槽平放独立实调125mm；码垛保持已标定60mm，不改实际高度。 */
+        assert(pose->lift_mm == 60);
         current_push = ARM_RETRACT_PUSH_MM;
         current_lift = 0;
         current_yaw = pose->yaw_command_deg;

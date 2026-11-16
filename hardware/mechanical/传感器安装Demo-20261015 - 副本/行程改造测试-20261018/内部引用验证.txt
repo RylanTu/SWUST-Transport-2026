@@ -1,0 +1,5 @@
+E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\行程改造测试-20261018\收拢投影测试\收拢投影测试_滑块.SLDPRT
+E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\行程改造测试-20261018\收拢投影测试\收拢投影测试_旋转支撑.SLDPRT
+E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\行程改造测试-20261018\收拢投影测试\收拢投影测试_伸缩总成.SLDPRT
+E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\行程改造测试-20261018\收拢投影测试\收拢投影测试_车体.SLDPRT
+preview=True|0,0

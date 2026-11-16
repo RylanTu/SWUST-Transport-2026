@@ -1,6 +1,7 @@
 """寻找地面中间印刷圆；小图生成候选，原分辨率拟合同心边缘，校正后保持主控粗精定位坐标原点。"""
 
 import json
+import os
 import math
 import uuid
 from itertools import combinations
@@ -20,7 +21,7 @@ _undistort_maps = None
 
 def save_station_failure(frame, details, folder):
     """最多保留12组失败画面与元数据，坐标使用实际检测视图。"""
-    if frame is None:
+    if frame is None or os.getenv("SWUST_AUTO_SAVE_IMAGES", "1") == "0":
         return None
     directory = Path(folder)
     directory.mkdir(parents=True, exist_ok=True)

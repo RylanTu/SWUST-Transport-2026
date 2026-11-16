@@ -1,0 +1,298 @@
+{
+  "parameters": {
+    "clear_length": 300.0,
+    "wall_height": 120.0,
+    "wall_thickness": 6.0,
+    "foot_width": 38.0,
+    "foot_thickness": 8.0,
+    "hole_diameter": 3.2,
+    "nut_across_flats": 6.0,
+    "nut_depth": 2.8,
+    "splice_thickness": 4.0,
+    "locating_clearance_per_side": 0.2,
+    "print_volume": [
+      250,
+      250,
+      250
+    ]
+  },
+  "parts": {
+    "A_X_corner": {
+      "size_mm": [
+        188.0,
+        38.0,
+        120.0
+      ],
+      "quantity": 1,
+      "solid_valid": true,
+      "triangles": 1544,
+      "watertight": true,
+      "volume_mm3": 173965.05119229326,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          188.0,
+          38.0,
+          120.0
+        ]
+      ]
+    },
+    "B_X_end": {
+      "size_mm": [
+        150.0,
+        38.0,
+        120.0
+      ],
+      "quantity": 1,
+      "solid_valid": true,
+      "triangles": 796,
+      "watertight": true,
+      "volume_mm3": 158695.52548096422,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          150.0,
+          38.0,
+          120.0
+        ]
+      ]
+    },
+    "C_Y_corner": {
+      "size_mm": [
+        38.0,
+        150.0,
+        120.0
+      ],
+      "quantity": 1,
+      "solid_valid": true,
+      "triangles": 1540,
+      "watertight": true,
+      "volume_mm3": 158381.05117481248,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          38.0,
+          150.0,
+          120.0
+        ]
+      ]
+    },
+    "D_Y_end": {
+      "size_mm": [
+        38.0,
+        150.0,
+        120.0
+      ],
+      "quantity": 1,
+      "solid_valid": true,
+      "triangles": 796,
+      "watertight": true,
+      "volume_mm3": 158695.525496986,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          38.0,
+          150.0,
+          120.0
+        ]
+      ]
+    },
+    "E_bridge_PRINT_3": {
+      "size_mm": [
+        48.0,
+        24.0,
+        5.8000000000000025
+      ],
+      "quantity": 3,
+      "solid_valid": true,
+      "triangles": 1404,
+      "watertight": true,
+      "volume_mm3": 4565.840337817449,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          48.0,
+          24.0,
+          5.8
+        ]
+      ]
+    }
+  },
+  "assembled_size_mm": [
+    338.0,
+    338.0,
+    120.0
+  ],
+  "interior_clear": true,
+  "parts_interference": [
+    {
+      "parts": [
+        "A_X_corner",
+        "B_X_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "C_Y_corner"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "E_bridge_1"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "E_bridge_2"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "C_Y_corner"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "E_bridge_1"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "E_bridge_2"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "C_Y_corner",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "C_Y_corner",
+        "E_bridge_1"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "C_Y_corner",
+        "E_bridge_2"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "C_Y_corner",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "D_Y_end",
+        "E_bridge_1"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "D_Y_end",
+        "E_bridge_2"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "D_Y_end",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "E_bridge_1",
+        "E_bridge_2"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "E_bridge_1",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "E_bridge_2",
+        "E_bridge_3"
+      ],
+      "overlap_mm3": 0.0
+    }
+  ],
+  "fastener_count": 12,
+  "hardware": "12 x M3x12 screws, 12 x M3 nuts, 12 x 0.5mm washers; check no tip below floor"
+}

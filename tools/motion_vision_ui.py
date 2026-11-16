@@ -5,8 +5,8 @@ import paramiko
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from deploy_dual_camera_calibration import Pinned
-HOST='192.168.137.168'
-PC_HOST='192.168.137.1'
+HOST='192.168.31.13'
+PC_HOST='192.168.31.249'
 SERVICE='swust-motion-station-trial'
 REMOTE='/home/rylantu/vision/motion-station-trial'
 
@@ -50,7 +50,7 @@ def command(client,password,text,admin=False):
 
 
 def pc_worker_ports(raw_mode):
-    return (18983 if raw_mode else 18978, 18982)
+    return (18978, 18982)
 
 
 def check_jetson_worker_connection(client, password, raw_mode):
@@ -68,36 +68,39 @@ def check_jetson_worker_connection(client, password, raw_mode):
 
 def deploy(log, force_update=False):
     if raw_pick_mode():
-        from start_raw_pick_worker import start
-        from start_station_batch_worker import main as start_station
-        start_station()
+        from start_hybrid_workers import start
+        start(log)
         client,password=connect()
         try:
             active=command(client,password,'systemctl is-active swust-raw-pick-trial || true').strip()
             same_config=False
             same_source=False
+            same_routing=False
             if active=='active':
                 release=command(client,password,'cat /home/rylantu/vision/raw-pick-trial-current').strip()
                 with client.open_sftp() as ftp:
                     with ftp.file(release+'/dynamic_pick_calibration.trial.json') as remote:
                         same_config=json.loads(remote.read())==json.loads((ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_text(encoding='utf8'))
-                    import hashlib
-                    source_names = ('motion_station_entry.py', 'dynamic_inference.py',
-                                    'dynamic_pick_service.py', 'vision_targets.py',
-                                    'vision_qr.py', 'qr_remote.py')
+                    with ftp.file(release+'/trial.env') as remote:
+                        routing=dict(line.split('=',1) for line in remote.read().decode('utf8').splitlines() if '=' in line)
+                    same_routing=(routing.get('SWUST_QR_WORKER_URL')=='http://192.168.31.249:18978' and
+                                  routing.get('SWUST_STATION_BATCH_URL')=='http://192.168.31.249:18982' and
+                                  routing.get('SWUST_STATION_LOCAL_BATCH')=='0')
+                    from release_identity import source_manifest
+                    expected_sources = source_manifest(ROOT/'vision')
                     try:
                         with ftp.file(release+'/manifest.json') as remote:
                             manifest = json.loads(remote.read())
-                        same_source = all(manifest.get(name) == hashlib.sha256(
-                            (ROOT/'vision'/name).read_bytes()).hexdigest() for name in source_names)
+                        remote_sources = {name: digest for name,digest in manifest.items() if name.endswith('.py')}
+                        same_source = remote_sources == expected_sources
                     except (OSError, ValueError, AttributeError):
                         pass
-            if active=='active' and same_config and same_source and not force_update:
-                start()
-                check_jetson_worker_connection(client, password, True)
         finally:client.close()
-        if active=='active' and same_config and same_source and not force_update:
-            log('电脑端扫码、抓取和三圆端口已通过 Jetson 连通性检查。')
+        if active=='active' and same_config and same_source and same_routing and not force_update:
+            check_client,check_password=connect()
+            try:check_jetson_worker_connection(check_client,check_password,True)
+            finally:check_client.close()
+            log('混合视觉已就绪：抓取在 Jetson，扫码与三圆在电脑。')
             return
         log('正在部署扫码、三圆与三停位试抓服务')
         proc=subprocess.run([sys.executable,str(ROOT/'tools/deploy_raw_pick_trial.py')],
@@ -127,7 +130,7 @@ def deploy(log, force_update=False):
                 if file.is_file(): ftp.put(str(file),release+'/'+file.name)
             token=(ROOT/'tmp/station-motion-token.txt').read_text().strip()
             with ftp.file(release+'/qr.env','w') as f:
-                f.write('SWUST_QR_WORKER_URL=http://192.168.137.1:18978\nSWUST_WORKER_TOKEN='+token+'\n')
+                f.write('SWUST_QR_WORKER_URL=http://192.168.31.249:18978\nSWUST_WORKER_TOKEN='+token+'\n')
             ftp.chmod(release+'/qr.env',0o600)
             unit=(folder/(SERVICE+'.service')).read_text(encoding='utf8').replace(REMOTE,release)
             unit=unit.replace('[Service]','[Service]\nEnvironmentFile='+release+'/qr.env')
@@ -156,6 +159,23 @@ def deploy(log, force_update=False):
     finally: client.close()
 
 
+def restart_vision(log):
+    """人工停车后重启当前入口，不部署、不切换模式、不发运动指令。"""
+    from start_hybrid_workers import start
+    start(log)
+    client,password=connect()
+    try:
+        service='swust-raw-pick-trial' if raw_pick_mode() else SERVICE
+        log('正在重启 Jetson 视觉服务…')
+        command(client,password,'systemctl restart '+service,True)
+        time.sleep(2)
+        if command(client,password,'systemctl is-active '+service).strip()!='active':
+            raise RuntimeError('视觉服务未就绪，请检查日志')
+        check_jetson_worker_connection(client,password,raw_pick_mode())
+        log('视觉服务已重启，电脑连接正常；等待车上启动。')
+    finally:client.close()
+
+
 def read_status():
     client,password=connect()
     try:
@@ -170,6 +190,8 @@ def read_status():
             if raw: result.update(json.loads(raw))
             if raw_mode and result.get('visual_phase','').startswith('raw_pick'):
                 folder=release+'/raw-pick-frames/'
+                if result.get('archive_root')=='/home/rylantu/vision/runtime-archive/raw-pick-frames':
+                    folder=result['archive_root']+'/'
                 try:
                     with client.open_sftp() as ftp:
                         with ftp.file(folder+'latest.json','rb') as source:
@@ -205,6 +227,11 @@ def main():
     from motion_vision_dashboard import run_dashboard
     # 仅展示本地历史结果，供界面检查；不会启动服务或连接设备。
     preview='--preview' in sys.argv
+    if not preview:
+        pythonw=Path(sys.executable).with_name('pythonw.exe')
+        subprocess.Popen([str(pythonw if pythonw.exists() else sys.executable),
+                          str(ROOT/'tools/vision_standby.py')],cwd=ROOT,
+                         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     snapshot=None
     if '--snapshot' in sys.argv:
         snapshot=sys.argv[sys.argv.index('--snapshot')+1]

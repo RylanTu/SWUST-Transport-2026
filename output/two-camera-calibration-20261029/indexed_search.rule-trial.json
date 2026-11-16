@@ -25,8 +25,8 @@
   "search_radius_mm": 20,
   "observe_seconds": 0.2,
   "stop_seconds": 0.16,
-  "stop_spread_mm": 1.5,
-  "stop_speed_mm_s": 6,
+  "stop_spread_mm": 2.5,
+  "stop_speed_mm_s": 10,
   "restart_mm": 2.5,
   "move_seconds": 4,
   "dwell_seconds": 4,
@@ -44,5 +44,8 @@
     "body_disk_edge_gap_mm": 40,
     "disk_radius_mm": 150,
     "pivot_forward_offset_mm": 97.37724879729268
-  }
+  },
+  "require_stopped_grasp": false,
+  "timeout_skip_enabled": true,
+  "pick_timeout_seconds": 20
 }

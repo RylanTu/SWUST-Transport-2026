@@ -7,6 +7,9 @@ import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from release_identity import source_digest
+# 固定为本进程启动版本；健康检查不能重新读取磁盘冒充已加载版本。
+LOADED_SOURCE_SHA256 = source_digest()
 import cv2
 import numpy as np
 from station_precision import locate
@@ -19,7 +22,7 @@ VERSION = "calibrated-worker-v3"
 def health_status(runtime, dynamic):
     """健康状态同时说明实际加载的功能，避免静态服务被当成动态服务就绪。"""
     from dynamic_inference import calibration_digest
-    return dict(version=VERSION, calibration_sha256=runtime.digest if runtime else None,
+    return dict(version=VERSION, source_sha256=LOADED_SOURCE_SHA256, calibration_sha256=runtime.digest if runtime else None,
                 mode=('combined' if runtime and dynamic else 'dynamic' if dynamic else
                       'station-and-static-gripper' if runtime else 'unconfigured'), serial_owner=False,
                 capabilities=(['station', 'static-gripper'] if runtime else []) +
@@ -39,6 +42,11 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
     # 最多同时处理两张图，满载立即返回 503，避免请求排队后输出陈旧坐标。
     capacity = threading.BoundedSemaphore(2)
     preview_lock = threading.Lock()
+    # 试抓电脑端保留输入压缩原图；按进程批次分目录，不滚动覆盖早先颜色。
+    archive = None
+    if raw_pick_trial:
+        from pc_pick_archive import PcPickArchive
+        archive = PcPickArchive(Path(__file__).resolve().parents[1] / 'output/raw-pick-worker/captures')
     # 启动时加载ZBar，避免任务板经过时首帧承担动态库初始化。
     from recognition import read_moving_task_qr
     read_moving_task_qr(np.zeros((32, 32), dtype=np.uint8))
@@ -59,7 +67,9 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
             ):
                 self.send_error(403)
                 return
-            data = json.dumps(health_status(runtime, dynamic)).encode()
+            state = health_status(runtime, dynamic)
+            state['archive_warning'] = archive.space.reason if archive else None
+            data = json.dumps(state).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -134,7 +144,9 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
                     digest = calibration_digest(dynamic.settings)
                     if self.headers.get('X-Calibration') != digest:
                         raise ValueError('DYNAMIC CALIBRATION MISMATCH')
-                    frame = cv2.imdecode(np.frombuffer(self.rfile.read(length), np.uint8), cv2.IMREAD_COLOR)
+                    started = time.perf_counter()
+                    encoded = self.rfile.read(length)
+                    frame = cv2.imdecode(np.frombuffer(encoded, np.uint8), cv2.IMREAD_COLOR)
                     if frame is None:
                         raise ValueError('DYNAMIC IMAGE')
                     pose = np.asarray(json.loads(self.headers['X-Pose']), float)
@@ -162,6 +174,13 @@ def serve(host, port, token, calibration=None, dynamic_calibration=None, run=Tru
                         points=detect(frame,dynamic.geometry,pose,material,previous,stop_window=stop_window)
                         payload=dict(points=[p.tolist() for p in points])
                     payload['calibration_sha256']=digest
+                    if archive is not None:
+                        archive.submit(encoded, dict(color=color, pose=pose.tolist(),
+                            previous=None if previous is None else previous.tolist(),
+                            stop_window=None if stop_window is None else list(values),
+                            request_id=self.headers.get('X-Request-ID', ''),
+                            compute_source='pc', elapsed_ms=(time.perf_counter()-started)*1000,
+                            result=payload))
                     data=json.dumps(payload).encode()
                     self.send_response(200)
                     self.send_header('X-Request-ID', self.headers.get('X-Request-ID', ''))

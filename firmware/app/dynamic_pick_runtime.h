@@ -54,11 +54,20 @@ static void dyn_absolute(uint8_t addr,float pulse,uint16_t speed,uint8_t accel,b
 
 /* 仅成功抓取时供回车规划使用，计时起点取发出闭爪指令的时刻。 */
 static uint32_t raw_grasp_started_ms;
+static uint8_t raw_pick_retryable;
+static uint8_t raw_pick_skipped;
+static uint8_t raw_pick_batch;
+/* 一槽一次预算：视觉重连/同色重试不能刷新开始时刻。 */
+static uint8_t raw_pick_slot_active,raw_pick_slot_budget_set;
+static uint32_t raw_pick_slot_start,raw_pick_slot_budget;
 static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,float *out_yaw)
 {
     static uint16_t session=0;
     uint16_t seq=0,last_used=0;
     uint32_t sent_at[8]={0},start=pwm_sample_millis(),last_send=start-40,last_command=start;
+    uint32_t task_start=raw_pick_slot_active && raw_pick_slot_budget_set ? raw_pick_slot_start:start;
+    uint32_t task_budget=raw_pick_slot_active && raw_pick_slot_budget_set ? raw_pick_slot_budget:DYNAMIC_GRASP_TIMEOUT_MS;
+    uint8_t timeout_skip=raw_pick_slot_active && raw_pick_slot_budget_set;
     uint32_t last_push=start,last_lift=start,ps=0,ls=0,newseq,received_ms;
     int32_t ep=0,el=0,origin_p=0,origin_l=0;
     float push0=arm_push_command_position(),lift0=arm_lift_command_position();
@@ -68,6 +77,11 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
     unsigned close_ms=0;
     uint8_t closing=0,reopening=0;
     unsigned direct_depth=0,direct_push=0;
+    /* 协议以0.1mm编码，高位和下降/闭爪期间共用同一个目标去重阈值。 */
+    const unsigned push_deadband_q10=(unsigned)(RAW_PICK_PUSH_COMMAND_EPS_MM*10.0f+0.5f);
+    /* 本地单调计时：视觉提供保守剩余窗口，重复下降包不能延长。 */
+    uint32_t cadence_start=0,cadence_window=0;
+    uint8_t cadence_active=0;
     uint8_t travel_valid=0;
     float travel_push=0,travel_yaw=0;
     uint8_t high_push_valid=0;
@@ -76,13 +90,15 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
     uint16_t close_sequence=0;
     uint32_t close_started=0;
     const char *exit_reason="TASK_TIMEOUT";
+    raw_pick_retryable=0;
+    raw_pick_skipped=0;
     ++session;if(!session) ++session;
     ps=arm_position_snapshot(6,&ep);ls=arm_position_snapshot(5,&el);
     while(Serial_TakeDynamic(packet)) {}
     /* 到站动作可能留下旧缓存。立即请求新样本，初始化等待不驱动机构。 */
     Emm_V5_Read_Sys_Params(5,S_CPOS);
     Emm_V5_Read_Sys_Params(6,S_CPOS);
-    while((uint32_t)(pwm_sample_millis()-start)<DYNAMIC_GRASP_TIMEOUT_MS) {
+    while(1) {
         uint32_t now=pwm_sample_millis();
         newseq=arm_position_timed_snapshot(6,&ep,&received_ms);
         if(newseq && newseq!=ps) {ps=newseq;last_push=received_ms;initialized|=1;}
@@ -110,6 +126,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
             dyn_report_can();
             exit_reason=initialized==7 ? "FEEDBACK_STALE":"FEEDBACK_INIT_TIMEOUT";break;
         }
+        if(initialized==7 && (uint32_t)(now-task_start)>=task_budget) break;
         /* PWM插值结束与标定闭合时长共同验收；期间仍经过下面的收包/遥测循环。 */
         /* 闭合结束仍处理跟随，直到新图完成握手；由总任务时限和反馈时效兜底。
          * 不再因60ms闭爪计时到期而把尚未对中的目标判成功。 */
@@ -122,9 +139,9 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                abs((int32_t)(last_push-last_lift))<=20) {
                 ++seq;if(!seq) ++seq;
                 sent_at[seq%8]=now;
-                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,%u\n",session,seq,colour,
+                Serial_Printf("#D,%u,%u,%u,%lu,%.2f,%.2f,%.2f,%lu,%lu,%u,%u\n",session,seq,colour,
                               (unsigned long)now,push,lift,arm_yaw_estimated_deg(),
-                              (unsigned long)(now-last_push),(unsigned long)(now-last_lift),RAW_INDEXED_STOP_PICK ? 7U:4U);
+                              (unsigned long)(now-last_push),(unsigned long)(now-last_lift),RAW_INDEXED_STOP_PICK ? 7U:4U,raw_pick_batch);
             }
         }
         if(Serial_TakeDynamic(packet) && initialized==7) {
@@ -142,7 +159,47 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                now-sent_at[echoed%8]>DYNAMIC_GRASP_REPLY_RTT_MS ||
                dyn_u16(packet+11)>DYNAMIC_GRASP_IMAGE_AGE_MS) continue;
             last_used=echoed;last_command=now;
+            if(action==10) {
+                unsigned seconds=dyn_u16(packet+13);
+                if(seconds>=1 && seconds<=300 && !timeout_skip) {
+                    task_budget=(uint32_t)seconds*1000U;timeout_skip=1;
+                    if(raw_pick_slot_active) {
+                        task_start=raw_pick_slot_start;
+                        raw_pick_slot_budget=task_budget;raw_pick_slot_budget_set=1;
+                    }
+                    Serial_Printf("~RAW_TIMEOUT_MS:%lu\n",(unsigned long)task_budget);
+                }
+                if(timeout_skip) Serial_Printf("#T,%u,%lu\n",session,(unsigned long)(task_budget/1000U));
+                continue; /* 配置包不发运动，也不刷新本槽起点。 */
+            }
+            if(action==11) {
+                if(timeout_skip && (uint32_t)(now-task_start)>=task_budget) {
+                    raw_pick_skipped=1;success=1;exit_reason="SKIP_TIMEOUT";break;
+                }
+                continue;
+            }
+            if(action==9 && colour==5 && !closing && !close_started) {
+                raw_pick_skipped=1;success=1;exit_reason="SKIP_BLACK";break;
+            }
             if(action==3) {exit_reason="VISION_ABORT";break;}
+            if(action==8) {
+                if(!direct_depth) {
+                    unsigned timing=dyn_u16(packet+13);
+                    uint32_t remaining=(timing&255U)*100U;
+                    uint32_t budget=(timing>>8)*100U;
+                    uint32_t transit=now-sent_at[echoed%8];
+                    if(!budget || remaining<=transit+budget) {
+                        Serial_Printf("~CADENCE:WINDOW_SHORT\n");continue;
+                    }
+                    cadence_start=now;cadence_window=remaining-transit;cadence_active=1;
+                    Serial_Printf("~CADENCE:LOCK:MS%lu\n",(unsigned long)cadence_window);
+                }
+                action=6;
+            }
+            if(cadence_active && !closing && action==2 &&
+               (uint32_t)(now-cadence_start)>=cadence_window) {
+                Serial_Printf("~CADENCE:CLOSE_EXPIRED\n");continue;
+            }
             /* 完成包只表示视觉新图对中；必须同时验收本地PWM闭合完成。
              * 不执行包内位置，避免完成消息造成额外位移。未闭合时不能提前锁存。 */
             if(action==4) {
@@ -165,7 +222,7 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 if(reopening && fabsf(z-recovery_lift)<.05f) continue;
                 if(!reopening) {dyn_stop();grip_close_cancel();grip_open_start();reopening=1;}
                 recovery_lift=z;
-                closing=0;direct_depth=0;
+                closing=0;direct_depth=0;cadence_active=0;
                 send_failures=can_motion_failure_count();
                 /* 恢复只抬升，但同步批次仍需完整提交5/6两轴。
                  * 前推目标取本轮实际反馈，保持当前位置，不继续旧追踪目标。 */
@@ -185,8 +242,8 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 }
                 if(!travel_valid || fabsf(p-travel_push)>.05f || fabsf(a-travel_yaw)>.05f) {
                     send_failures=can_motion_failure_count();
-                    dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_PICK_PUSH_SCAN_RPM,230,false);
-                    set_yuantai_rate(a,RAW_SCAN_YAW_RATE_DEG_S);
+                    dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_TARGET_APPROACH_PUSH_RPM,230,false);
+                    set_yuantai_rate(a,RAW_TARGET_APPROACH_YAW_RATE_DEG_S);
                     if(can_motion_failure_count()!=send_failures) {exit_reason="TARGET_CAN";break;}
                     travel_push=p;travel_yaw=a;travel_valid=1;
                     high_push_goal=p;high_push_valid=1;
@@ -216,9 +273,9 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
              * 同一前推目标保持电机原有运动，避免视觉每帧重启加速曲线。 */
             if(RAW_INDEXED_STOP_PICK && action==1 && !closing && !direct_depth &&
                fabsf(lift)<=.5f && fabsf(z)<=.05f) {
-                if(!high_push_valid || fabsf(p-high_push_goal)>.05f) {
+                if(!high_push_valid || fabsf(p-high_push_goal)>=RAW_PICK_PUSH_COMMAND_EPS_MM) {
                     send_failures=can_motion_failure_count();
-                    dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_PICK_PUSH_SCAN_RPM,230,false);
+                    dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_PICK_PUSH_ALIGN_RPM,230,false);
                     if(can_motion_failure_count()!=send_failures) {exit_reason="TARGET_CAN";break;}
                     high_push_goal=p;high_push_valid=1;
                 }
@@ -231,15 +288,18 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 /* 只接受本次锁定的抓取深度。水平跟踪直接更新前推，不刷新升降电机的减速曲线。 */
                 if(closing || depth==0 || depth>450U || z<lift-.5f ||
                    (direct_depth && depth!=direct_depth)) {
+                    Serial_Printf("~DYNDESCENT:DEPTH%u:LOCK%u:Z%.2f:L%.2f:CLOSE%u\n",
+                                  depth,direct_depth,z,lift,closing);
                     exit_reason="DIRECT_DESCENT_RANGE";break;
                 }
                 send_failures=can_motion_failure_count();
                 if(!direct_depth)
                     dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,240,false);
-                if(!direct_depth || push_target!=direct_push)
+                if(!direct_depth || (unsigned)abs((int)push_target-(int)direct_push)>=push_deadband_q10)
                     dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_PICK_PUSH_TRACK_RPM,230,false);
                 if(can_motion_failure_count()!=send_failures) {exit_reason="TARGET_CAN";break;}
-                direct_depth=depth;direct_push=push_target;
+                if(!direct_depth || (unsigned)abs((int)push_target-(int)direct_push)>=push_deadband_q10) direct_push=push_target;
+                direct_depth=depth;
                 arm_yaw_track_target(a);
                 continue;
             }
@@ -247,16 +307,26 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
             if(closing && (fabsf(z-lift)>1.5f || fabsf(p-push)>8 || fabsf(a-yaw)>3)) {exit_reason="CLOSING_STEP";break;}
             if(action==2 && (dyn_u16(packet+13)<40 || dyn_u16(packet+13)>400 ||
                fabsf(z-lift)>1.5f || fabsf(p-push)>8 || fabsf(a-yaw)>3)) {exit_reason="CLOSE_RANGE";break;}
-            {
+            send_failures=can_motion_failure_count();
+            if(RAW_INDEXED_STOP_PICK && direct_depth) {
+                /* 直降已把完整高度交给驱动器。到高度闭爪/闭合跟随不能用
+                 * 每帧略有噪声的反馈位置覆盖原升降目标，也不能重复同步起停。
+                 * 只更新确实变化的前推；低位步幅和闭爪范围仍由上面验收。 */
+                unsigned push_target=dyn_u16(packet+5);
+                if((unsigned)abs((int)push_target-(int)direct_push)>=push_deadband_q10) {
+                    dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,RAW_PICK_PUSH_TRACK_RPM,230,false);
+                    direct_push=push_target;
+                }
+            } else {
                 /* 高位搜索走长行程，低位跟随与闭爪使用原前推速度。 */
                 uint16_t push_speed=(RAW_INDEXED_STOP_PICK && action==1 && !closing &&
                                      fabsf(lift)<=.5f && fabsf(z)<=.5f) ?
                                     RAW_PICK_PUSH_SCAN_RPM : ARM_PUSH_SPEED_RPM;
                 send_failures=can_motion_failure_count();
                 dyn_absolute(6,(float)origin_p*scale+(p-push0)*25.465f,push_speed,200,true);
+                dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,true);
+                Emm_V5_Synchronous_motion(0);
             }
-            dyn_absolute(5,(float)origin_l*scale+(z-lift0)*80.0f,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,true);
-            Emm_V5_Synchronous_motion(0);
             /* 前台同步调用有界等待CAN队列完成；已知发送失败时不能继续闭爪或宣告成功。 */
             if(can_motion_failure_count()!=send_failures) {exit_reason="TARGET_CAN";break;}
             /* 跟踪包连续更新目标，沿用当前角速度，不能每帧重启搜索缓动。
@@ -283,7 +353,10 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
         /* PWM到位本身不退出；V4视觉完成包与新鲜反馈共同结束跟随。 */
         delay_ms1(2);
     }
-    if(closing && !success) grip_close_cancel();
+    if(timeout_skip && !success && !strcmp(exit_reason,"TASK_TIMEOUT") && initialized==7) {
+        raw_pick_skipped=1;success=1;exit_reason="SKIP_TIMEOUT";
+    }
+    if(closing && (!success || raw_pick_skipped)) grip_close_cancel();
     dyn_stop();
     /* 必须重新读取停止后的编码器，不能将最后指令当实际位置交给旧抓放接口。 */
     {
@@ -309,9 +382,17 @@ static uint8_t dynamic_pick_one(uint8_t colour,float *out_push,float *out_lift,f
                 Serial_Printf("~DYNFEEDBACK:RANGE:P%.2f:L%.2f\n",push,lift);
             /* 用实测位置续算旧接口的相对步数，交给后续流程的绝对目标则保持合法。 */
             arm_adopt_feedback_position(push,lift);
+            /* 仅空爪视觉目标异常可撤回；反馈/CAN故障及已闭爪状态不自动运动。 */
+            raw_pick_retryable=!success && !closing && !close_started &&
+                push>=0 && push<=200 && lift>=-.5f && lift<=135 &&
+                (!strcmp(exit_reason,"DIRECT_DESCENT_RANGE") ||
+                 !strcmp(exit_reason,"TARGET_RANGE") ||
+                 !strcmp(exit_reason,"TRAVEL_RANGE") ||
+                 !strcmp(exit_reason,"VISION_ABORT") ||
+                 !strcmp(exit_reason,"TASK_TIMEOUT"));
         }
     }
-    if(success) raw_grasp_started_ms=close_started;
+    if(success && !raw_pick_skipped) raw_grasp_started_ms=close_started;
     *out_push=fminf(200.0f,fmaxf(0.0f,push));
     *out_lift=fminf(135.0f,fmaxf(0.0f,lift));
     *out_yaw=arm_yaw_estimated_deg();
@@ -364,9 +445,9 @@ static uint8_t raw_carry_to_tray(float push,float yaw,uint32_t grasp_ms,uint8_t 
         return 0;
     }
     duration=path.seconds*1000.f;
-    Serial_Printf("~CARRY:FIXED:SLOT%u:MS%.0f:P1=%.1f:Y1=%.1f:LEFT%u:SETUP%lu\n",
+    Serial_Printf("~CARRY:FIXED:SLOT%u:MS%.0f:P1=%.1f:Y1=%.1f:LEFT%u:SETUP%lu:SHORT%u\n",
                  return_slot,duration,path.q[1][0],path.q[1][1],remaining,
-                 (unsigned long)(pwm_sample_millis()-plan_started));
+                 (unsigned long)(pwm_sample_millis()-plan_started),(unsigned)isfinite(path.gap));
     arm_wait_lift();
     /* 起动时等待查询回包，避免计算/日志耗时使起动前样本过期。 */
     old_seq=arm_position_timed_snapshot(6,&position,&received);
@@ -430,7 +511,8 @@ static uint8_t raw_carry_to_tray(float push,float yaw,uint32_t grasp_ms,uint8_t 
 
 static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchStats *stats)
 {
-    uint8_t slot;float push,lift,yaw;uint32_t grasp_ms;
+    uint8_t slot,skipped=0;float push,lift,yaw;uint32_t grasp_ms;
+    raw_pick_batch=batch;
     if(!placement_tray.confirmed) {hmi_show_vision_state("TRAY POSE UNSET");return 0;}
     for(slot=0;slot<3;slot++) {
         /* 从原料观察位开始。下一槽位的料盘转动与视觉追踪并行。 */
@@ -439,11 +521,41 @@ static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchSta
         set_yuantai_rate(RAW_PICK_OBSERVE_YAW_DEG,RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S);
         move_all(RAW_PICK_OBSERVE_PUSH_MM,RAW_OBSERVE_TRANSFER_PUSH_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,RAW_PICK_OBSERVE_YAW_DEG,13);
         set_zhuashou_kai();
-        if(!dynamic_pick_one(plan->color_order[batch][slot],&push,&lift,&yaw)) return 0;
+        raw_pick_slot_active=1;raw_pick_slot_budget_set=0;
+        raw_pick_slot_start=pwm_sample_millis();
+        while(!dynamic_pick_one(plan->color_order[batch][slot],&push,&lift,&yaw)) {
+            uint32_t failures;
+            if(!raw_pick_retryable) return 0;
+            failures=can_motion_failure_count();
+            Serial_Printf("~DYNRECOVER:B%u:SLOT%u:COLOR%u\n",batch,slot,plan->color_order[batch][slot]);
+            /* 先保持水平位置竖直脱离，再高位回观察位；同色新会话，不增加抓取计数。 */
+            move_all(push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+            if(can_motion_failure_count()!=failures) return 0;
+            move_all(RAW_PICK_OBSERVE_PUSH_MM,RAW_OBSERVE_TRANSFER_PUSH_RPM,200,0,
+                     ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,RAW_PICK_OBSERVE_YAW_DEG,13);
+            if(can_motion_failure_count()!=failures) return 0;
+            set_zhuashou_kai();
+        }
+        raw_pick_slot_active=0;
+        if(raw_pick_skipped) {
+            uint32_t failures=can_motion_failure_count();
+            ++skipped;
+            Serial_Printf("~RAW_SKIP:B%u:SLOT%u:COLOR%u\n",batch,slot,plan->color_order[batch][slot]);
+            /* 超时可能发生在下降或闭爪中：原位松爪，再竖直离开，最后才转场。 */
+            set_zhuashou_kai();
+            move_all(push,ARM_PUSH_SPEED_RPM,200,0,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,yaw,13);
+            if(can_motion_failure_count()!=failures) return 0;
+            if(slot==2) {
+                /* 空爪回高位车盘角，再交给原离站收回；不闭爪、不增加抓取计数。 */
+                arm_retract_pose_to_yaw(push,0,yaw,placement_tray.yaw_command_deg,ARM_PUSH_SPEED_RPM,ARM_LIFT_SPEED_RPM);
+                if(can_motion_failure_count()!=failures) return 0;
+            }
+            continue;
+        }
         grasp_ms=raw_grasp_started_ms;
         /* 第三块抓完后盘上才为空；第二块不能凭颜色顺序猜哪侧已取走。
          * 抬升在回车入口启动，与路径计算并行，避免再串行等待计算。 */
-        if(!raw_carry_to_tray(push,yaw,grasp_ms,(uint8_t)(2-slot))) return 0;
+        if(!raw_carry_to_tray(push,yaw,grasp_ms,(uint8_t)(2-slot+skipped))) return 0;
         wait_tray_index();
         move_all(placement_tray.push_mm,RAW_PICK_PUSH_TRAVEL_RPM,220,TRAY_DROPOFF_LIFT_MM,ARM_LIFT_SPEED_RPM,ARM_LIFT_TRANSFER_ACCEL,placement_tray.yaw_command_deg,13);
         (void)arm_lift_release_ready();
@@ -457,3 +569,4 @@ static uint8_t dynamic_collect_batch(uint8_t batch,const TaskPlan *plan,MatchSta
     return 1;
 }
 #endif
+

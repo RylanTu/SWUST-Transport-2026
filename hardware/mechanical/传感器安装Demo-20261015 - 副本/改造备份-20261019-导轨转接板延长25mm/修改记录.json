@@ -1,0 +1,24 @@
+{
+  "target": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015 - 副本\\整车\\DEMO_直线导轨转接板 4mm.SLDPRT",
+  "backup": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015 - 副本\\改造备份-20261019-导轨转接板延长25mm\\DEMO_直线导轨转接板 4mm_修改前.SLDPRT",
+  "sha256_before": "d488438793d95b39c9810d2c83ef67a880004695360a574315e281e7009d0b26",
+  "sha256_after": "827cee9e261c1abd319a3e670174a10127058bcc8a2c82c99b7fdeee560f1d36",
+  "changes": {
+    "length_before_mm": 103,
+    "length_after_mm": 128,
+    "thickness_mm": 4,
+    "slider_centers_before_mm": [
+      10,
+      50
+    ],
+    "slider_centers_after_mm": [
+      35,
+      75
+    ],
+    "slider_center_spacing_mm": 40,
+    "other_holes": "unchanged"
+  },
+  "native_rebuild": true,
+  "solid_count": 1,
+  "independent_geometry_check": true
+}

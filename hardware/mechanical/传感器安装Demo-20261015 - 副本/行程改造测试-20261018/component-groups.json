@@ -1,0 +1,2857 @@
+[
+  {
+    "name": "DEMO_M3螺母-12",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-9",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-11",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-10",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_固定基准板3A 4mm-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_固定基准板3A 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/42_STEPPER_MOTOR.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\42_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-5/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X42_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/42_STEPPER_MOTOR.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\42_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-7/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X42_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机支架-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_42步进电机支架.SLDPRT"
+  },
+  {
+    "name": "DEMO_平面滚针轴承45x65x5-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_平面滚针轴承45x65x5.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/42_STEPPER_MOTOR.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\42_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-6/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X42_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/42_STEPPER_MOTOR.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\42_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-8/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X42_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm联轴器-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm联轴器.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x16铜柱-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x16铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机支架-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_42步进电机支架.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机支架-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_42步进电机支架.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm麦克纳姆轮右-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮右.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm麦克纳姆轮右-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮右.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm麦克纳姆轮左-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮左.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm麦克纳姆轮左-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮左.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm联轴器-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm联轴器.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm联轴器-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm联轴器.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机支架-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_42步进电机支架.SLDPRT"
+  },
+  {
+    "name": "DEMO_100mm联轴器-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_100mm联轴器.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-134",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-135",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x16铜柱-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x16铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-137",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x16铜柱-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x16铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_舵机固定小板3A 4mm-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_舵机固定小板3A 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-136",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x16铜柱-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x16铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-139",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-140",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-14",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-141",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_旋转舵机金属主舵盘-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_旋转舵机金属主舵盘.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-18",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_单轴舵机-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_单轴舵机.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-138",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_单轴舵机-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_单轴舵机.SLDPRT"
+  },
+  {
+    "name": "DEMO_底板3A 4mm-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_底板3A 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_旋转舵机金属主舵盘-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_旋转舵机金属主舵盘.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-12",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-13",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-15",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-17",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-16",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-21",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-148",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-151",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-19",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-142",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-143",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-145",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-146",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-147",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-149",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x60铜柱-20",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-144",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-150",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-157",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-164",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-155",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-165",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-156",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-152",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-159",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-158",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_集成板-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_集成板.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-153",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-154",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-166",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-173",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-167",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x40铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x40铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x40铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x40铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x40铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x40铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x40铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x40铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-168",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-170",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-171",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-169",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-172",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_二维码摄像头固定板C-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015 - 副本\\整车\\DEMO_二维码摄像头固定板C.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-175",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-180",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-174",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-183",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-176",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-14",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-178",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-13",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-179",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-15",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-16",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-177",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-181",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-182",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-189",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_升降台转接板3A-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_升降台转接板3A.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-184",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-188",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-185",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-186",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-187",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_升降台固定板3A-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_升降台固定板3A.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7直线导轨225mm-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨225mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7C标准块-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-190",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7C标准块-3",
+    "group": "滑块",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7C标准块-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7直线导轨225mm-6",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨225mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7C标准块-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT"
+  },
+  {
+    "name": "DEMO_对锁螺丝2x8-3-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT"
+  },
+  {
+    "name": "DEMO_对锁螺丝2x8-3-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7直线导轨225mm-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨225mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_对锁螺丝2x8-3-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT"
+  },
+  {
+    "name": "DEMO_对锁螺丝2x8-3-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT"
+  },
+  {
+    "name": "DEMO_直线导轨转接板 4mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_直线导轨转接板 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_平台垫块 4mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_平台垫块 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7C标准块-4",
+    "group": "滑块",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-7",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10扁平头螺丝-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10扁平头螺丝-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x8x0.5垫片-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10扁平头螺丝-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-191",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10扁平头螺丝-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-192",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_直线导轨转接板侧板 4mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_直线导轨转接板侧板 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_锁紧固定板3A 4mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_锁紧固定板3A 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/42_STEPPER_MOTOR.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\42_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_42步进电机40mm带驱动-9/ZDT_X42_L40Motor.STEP-1/ZDT_X42_V1.2.STEP-1",
+    "group": "车体",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X42_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_平推电机固定板35电机-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_平推电机固定板35电机.SLDPRT"
+  },
+  {
+    "name": "DEMO_2GT同步带中心距220(实际220.1)带长480宽10-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_2GT同步带中心距220(实际220.1)带长480宽10.SLDPRT"
+  },
+  {
+    "name": "DEMO_置物盘2A垫高-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_置物盘2A垫高.SLDPRT"
+  },
+  {
+    "name": "DEMO_2GT-20齿内孔5同步轮惰轮槽11-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_2GT-20齿内孔5同步轮惰轮槽11.SLDPRT"
+  },
+  {
+    "name": "DEMO_从动同步轮固定架3A1-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_从动同步轮固定架3A1.SLDPRT"
+  },
+  {
+    "name": "DEMO_2GT-20齿内孔5同步轮槽11-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_2GT-20齿内孔5同步轮槽11.SLDPRT"
+  },
+  {
+    "name": "DEMO_置物盘3A-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_置物盘3A.SLDPRT"
+  },
+  {
+    "name": "DEMO_锁紧固定板3A 4mm-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_锁紧固定板3A 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_法兰联轴器步进电机5mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_法兰联轴器步进电机5mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x14内六角-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-6",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-193",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-194",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x14内六角-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-6",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-13",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-9",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-11",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-10",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-12",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-9",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-196",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-198",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-10",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-13",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-195",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-11",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-12",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_C100摄像头-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_C100摄像头.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-197",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-19",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-20",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_MGN7直线导轨295mm-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨295mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-18",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-2",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_齿条模数2x20 40齿-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_齿条模数2x20 40齿.SLDPRT"
+  },
+  {
+    "name": "DEMO_圆柱齿轮20×2-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_圆柱齿轮20×2.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-17",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x8内六角-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_英伟达Jetson Nano-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_英伟达Jetson Nano.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-4",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x8内六角-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_ov5647摄像头-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_ov5647摄像头.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_对锁螺丝4x25-5-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝4x25-5.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x8内六角-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_向下摄像头平台ov5647 3A-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_向下摄像头平台ov5647 3A.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-199",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-202",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-201",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_手爪舵机固定架-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_手爪舵机固定架.SLDPRT"
+  },
+  {
+    "name": "DEMO_手爪固定板-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_手爪固定板.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-8",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-203",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-8",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-204",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-200",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_单轴舵机-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_单轴舵机.SLDPRT"
+  },
+  {
+    "name": "DEMO_旋转舵机金属主舵盘-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_旋转舵机金属主舵盘.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-3",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-28",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-17",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-23",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-21",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-24",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-14",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-20",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-23",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-22",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-15",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-26",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-16",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-19",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-18",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-22",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-15",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-27",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-30",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-17",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-14",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-18",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-19",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-28",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-26",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-25",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-16",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-20",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-31",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-23",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-25",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-29",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-27",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_树莓派5V稳压板-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_树莓派5V稳压板.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-21",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-22",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-24",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-26",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-28",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-30",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-207",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-209",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-206",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-210",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_串口屏4.3寸-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_串口屏4.3寸.SLDPRT"
+  },
+  {
+    "name": "DEMO_串口屏固定板-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_串口屏固定板.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2.5x5铜柱-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-205",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-208",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25(1)铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25(1)铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25(1)铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-215",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25(1)铜柱-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-214",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-11",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10铜柱-5",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10铜柱-6",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-213",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x25(1)铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-211",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-9",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-212",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-216",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-10",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_指示面板3A-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_指示面板3A.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-12",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-218",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-15",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-220",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x15铜柱-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x15铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-13",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-16",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-14",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x15铜柱-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x15铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x15铜柱-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x15铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-217",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x15铜柱-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x15铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-219",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-224",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-225",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-227",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-228",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-221",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-222",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-226",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-223",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-229",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_齿轮20x1.25 舵机法兰盘-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 舵机法兰盘.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-231",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x20 D5铝柱-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x20 D5铝柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_齿轮20x1.25 右爪-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 右爪.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x20 D5铝柱-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x20 D5铝柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-11",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-17",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-230",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10铜柱-11",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x0.5垫片-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-5",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-29",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-31",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x0.5垫片-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-10",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x0.5垫片-3",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x0.5垫片-4",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-8",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x7铜柱-5",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-30",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-21",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-32",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_配重盒底板-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_配重盒底板.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-8",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8-H8x22铝合金方条四牙孔-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-18",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-10",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-19",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10x6扁平头螺丝-9",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8x6扁平头螺丝-20",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-9",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-10",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-8",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x12螺丝杯头内六角-7",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_齿轮20x1.25 左爪-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 左爪.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-7",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-34",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-6",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-4",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-5",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-8",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-31",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-32",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12内六角-3",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-33",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-35",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-36",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-38",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-40",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x8x0.5垫片-3",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x8x0.5垫片.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x12扁平头螺丝-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x12扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-37",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-39",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x6螺丝杯头内六角-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-232",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x14内六角-3",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-43",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x6螺丝杯头内六角-3",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-237",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-42",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-41",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x14内六角-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x14内六角-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x6螺丝杯头内六角-2",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x6螺丝杯头内六角-4",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-233",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-234",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-235",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-236",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-243",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-44",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-238",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-46",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x8内六角-6",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x8内六角-7",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-13",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-239",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-241",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-240",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-242",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-45",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10内六角-41",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x8内六角-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x8内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-48",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2螺母-47",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-12",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-34",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-8",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-14",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-245",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-246",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-36",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-35",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_平推转线板3.1-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_平推转线板3.1.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x10螺丝杯头内六角-15",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3螺母-33",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10铜柱-4",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_9000mah锂电池12A-1",
+    "group": "车体",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_9000mah锂电池12A.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10铜柱-6",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-12",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10铜柱-5",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_平台垫块支撑 4mm-1",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_平台垫块支撑 4mm.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x10铜柱-7",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x10铜柱.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-11",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-13",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-10",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-9",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-14",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-13",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-14",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6扁平头螺丝-15",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+  },
+  {
+    "name": "摄像头-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\生成件\\摄像头.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-15",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_原弧保厚夹爪-2",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015 - 副本\\整车\\DEMO_原弧保厚夹爪.SLDPRT"
+  },
+  {
+    "name": "摄像头支架-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\生成件\\摄像头支架.SLDPRT"
+  },
+  {
+    "name": "DEMO_M2x6内六角-16",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/Board.step.STEP-1/Open CASCADE STEP translator 6.8 2.1.1.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/Next.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926832.step.STEP-1/Extruded-0.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded-0.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/J1.step.STEP-1/6308926992.step.STEP-1/Extruded.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\Extruded.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/Enter.step.STEP-1/ts-1145a-b-a_White.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ts-1145a-b-a_White.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/J3.step.STEP-1/XH2.54-8P_H.step.STEP-1/XH2.54-8P_H-1.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\XH2.54-8P_H-1.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2_PCB.step.STEP-1/J6.step.STEP-1/User_Library-XH2_54-4P-AW.step.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/SHIM_3x7x3.STEP-4",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/35_STEPPER_MOTOR.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\35_STEPPER_MOTOR.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/SHIM_3x7x3.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/M3x6mm_Phillips.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/SHIM_3x7x3.STEP-3",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/SHIM_3x7x3.STEP-2",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\SHIM_3x7x3.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/M3x6mm_Phillips.STEP-3",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/ZDT_X35_V1.2.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\ZDT_X35_V1.2.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/M3x6mm_Phillips.STEP-2",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/M3x6mm_Phillips.STEP-4",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\M3x6mm_Phillips.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_35步进电机40mm-1/ZDT_X35_L40Motor.STEP-1/WIRE_2.54.STEP-1",
+    "group": "旋转支撑",
+    "path": "C:\\Users\\Rylan\\AppData\\Local\\Temp\\swx37360\\IC~~\\WIRE_2.54.STEP.SLDPRT"
+  },
+  {
+    "name": "DEMO_M3x8螺丝杯头内六角-247",
+    "group": "旋转支撑",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+  },
+  {
+    "name": "DEMO_原弧保厚夹爪-1",
+    "group": "伸缩总成",
+    "path": "E:\\Research\\SWUST-Transport-2026\\hardware\\mechanical\\传感器安装Demo-20261015 - 副本\\整车\\DEMO_原弧保厚夹爪.SLDPRT"
+  }
+]

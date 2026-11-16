@@ -1,0 +1,26 @@
+[
+  {
+    "source": "hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/参考模型/JetsonNano参考.STEP",
+    "archive": "hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/参考模型/JetsonNano参考.STEP.zip",
+    "sha256": "980b73759bf8640202d7ca6f41857e3df444f820b70a9e1f4bd524f9e62c2dc1",
+    "archive_bytes": 13851645
+  },
+  {
+    "source": "hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/生成件/Nano外壳装配Demo.step",
+    "archive": "hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/生成件/Nano外壳装配Demo.step.zip",
+    "sha256": "dd0ec8f04ed33f38fd0fbef2f7592cdb9ef7f122e191d00a7c6db7aa33dc9736",
+    "archive_bytes": 25277472
+  },
+  {
+    "source": "hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/伸出限位测试/车体.step",
+    "archive": "hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/伸出限位测试/车体.step.zip",
+    "sha256": "cb8bd2d6602e39d839ff0c9a936feb67f8e87750ad011af912d8b23d2c1dda54",
+    "archive_bytes": 14879112
+  },
+  {
+    "source": "hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/收拢投影测试/车体.step",
+    "archive": "hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/收拢投影测试/车体.step.zip",
+    "sha256": "763556262573eeb05f7c8b9bfb7b8a6bf09a7147832fe5e8daf291ca9ae21a0a",
+    "archive_bytes": 14879082
+  }
+]

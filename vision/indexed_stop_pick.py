@@ -3,14 +3,16 @@
 在整张转盘内找新图中的抓取点。名义停位用于观察姿态和顺时针遍历，
 不能替代颜色识别或停稳验收。所有速度/误差门限是待实车验证的初值。
 """
+from pick_cadence import PickCadence
 from collections import deque
 import math
 import numpy as np
 from dynamic_grasp import pixel_to_base
 
-VISUAL_P_GAIN = .35
-VISUAL_FAR_P_GAIN = .55  # 远离中心加快追近；进入12mm内逐渐恢复低增益。
-TARGET_FILTER_TAU_SECONDS = .1
+VISUAL_P_GAIN = .45
+VISUAL_FAR_P_GAIN = .70  # 远离中心加快追近；进入12mm内逐渐恢复低增益。
+TARGET_FILTER_TAU_SECONDS = .06
+VISUAL_GAIN_REFERENCE_SECONDS = .06  # P增益对应的参考帧间隔；低帧率不再每帧只追相同百分比。
 LOCAL_REACQUIRE_SECONDS = .8
 CENTER_LOCAL_REACQUIRE_WITH_CANDIDATES_SECONDS = 1.3
 LOCAL_REACQUIRE_RADIUS_MM = 15.
@@ -23,6 +25,7 @@ CLOSE_HEIGHT_TOLERANCE_MM = .5
 DIRECT_DESCENT_STEP_MM = 10.
 DIRECT_ASSOCIATION_MM = 12.
 DIRECT_PREDICTION_SECONDS = .30
+DIRECT_MIN_ANGULAR_SPEED = math.radians(10.)  # 按时间判断运动，避免4秒转120°在高帧率下被当成静止。
 DIRECT_TRACK_LOSS_SECONDS = .50
 TRAVEL_LIFT_TOLERANCE_MM = .25
 
@@ -50,8 +53,18 @@ class IndexedStopPick:
         if not config or (nominal and not calibration_trial) or (not nominal and config.get('validated') is not True):
             raise ValueError('INDEXED STOPS NEED CAL')
         self.g, self.l = geometry, limits
+        self.cadence=PickCadence(config.get("cadence",{}))
+        self.cadence_wait_index = None
+        self.cadence_wait_deadline = None
         self.direct_grasp = config.get('direct_grasp') is True
         self.center_only = config.get('center_only') is True
+        self.loss_return_overview = config.get('loss_return_overview') is True
+        self.require_stopped_grasp = config.get('require_stopped_grasp', False) is True
+        self.fixed_near_pick = config.get('fixed_near_pick', False) is True
+        self.fixed_near_radius = float(config.get('fixed_near_radius_mm', 20.))
+        if not math.isfinite(self.fixed_near_radius) or not 5 <= self.fixed_near_radius <= 40:
+            raise ValueError('FIXED NEAR RADIUS')
+        self.orbit_direction_search = config.get('orbit_direction_search') is True
         self.center_hint = None
         self.center_hint_stamp = None
         self.center_probes = []
@@ -113,6 +126,7 @@ class IndexedStopPick:
         self.last_tracking_goal = None
         self.tracking_point = None
         self.tracking_stamp = None
+        self.tracking_interval = VISUAL_GAIN_REFERENCE_SECONDS
         self.tracking_omega = 0.
         self.filtered_point = None
         self.locked = None
@@ -161,8 +175,87 @@ class IndexedStopPick:
             self.overview_reason = 'center_unreachable'
         if self.center_only and not self.overview_pending:
             raise ValueError('CENTER SEARCH NEEDS REACHABLE OVERVIEW')
+        if self.fixed_near_pick:
+            self.index = int(np.argmin(np.linalg.norm(self.centers,axis=1)))
+            self.fixed_near_center = self.centers[self.index].copy()
+            self.fixed_near_pose = self.observers[self.index].copy()
+            self.disk_window = self.fixed_near_center, self.fixed_near_radius
+            self.overview_pending = False
+            self.center_only = self.direct_grasp = self.require_stopped_grasp = True
+            self.circular_search = self.loss_return_overview = False
+            self.cadence.enabled = False
+            self.phase = 'fixed_near_wait'
+
+    def fixed_near_step(self, pose, stamp, points, now, material, closing, complete):
+        """只在近车侧局部窗口等目标；停稳前保持高位，不追远侧或预测转动。"""
+        feedback=np.asarray(pose,float)
+        pose=self.execution_pose(pose)
+        self.requested_push_mm=None
+        if stamp==self.last_stamp:
+            return None
+        if now<stamp or now-stamp>self.l.max_frame_age:
+            return self.retreat(pose)
+        if self.last_stamp is not None and (stamp<self.last_stamp or stamp-self.last_stamp>self.l.max_frame_age):
+            self.reset_observation()
+        self.last_stamp=stamp
+        if not self.at_travel_height(pose) and not self.direct_descent_active and not closing:
+            return self.retreat(pose)
+        candidates=[p for p in self.on_disk(points)
+                    if np.linalg.norm(p-self.fixed_near_center)<=self.fixed_near_radius]
+        if len(candidates)!=1:
+            self.reset_observation()
+            if closing or not self.at_travel_height(pose):
+                return self.retreat(pose)
+            self.recovering=False
+            self.phase='fixed_near_wait'
+            return 1,self.bounded(pose,self.fixed_near_pose)
+        point=candidates[0]
+        target=self.g.inverse(point,material['grasp_z_mm'],pose[2])
+        if not self.g.corridor(pose,target):
+            return self.retreat(pose)
+        if self.tracking_point is not None and np.linalg.norm(point-self.tracking_point)>self.restart:
+            if closing or self.direct_descent_active or not self.at_travel_height(pose):
+                return self.retreat(pose)
+            self.reset_observation()
+        self.tracking_point=point.copy();self.tracking_stamp=stamp
+        self.filtered_point=point.copy();self.tracking_omega=0.
+        self.samples.append((stamp,point.copy()))
+        while len(self.samples)>MIN_STOP_SAMPLES and stamp-self.samples[1][0]>=self.stop_time:
+            self.samples.popleft()
+        if not self.target_is_stopped(now):
+            if closing or self.direct_descent_active or not self.at_travel_height(pose):
+                return self.retreat(pose)
+            self.phase='fixed_near_observe_stop'
+            # 在目标真正停稳前保持固定观察位，避免跟着经过的物块摆动。
+            return 1,self.bounded(pose,self.fixed_near_pose)
+        self.recovering=False
+        return self.direct_step(pose,feedback,point,material['grasp_z_mm'],closing,complete)
+
+    def lock_cadence_wait(self, index, stamp):
+        """等待一个完整节拍，截止时间只建立一次，不被重复识别续期。"""
+        if self.cadence_wait_index is None:
+            self.cadence_wait_index = int(index)
+            self.cadence_wait_deadline = stamp+self.cadence.move+self.cadence.dwell+1.
+
+    def cadence_wait_goal(self, pose):
+        goal=self.limit_push(self.g.inverse(self.centers[self.cadence_wait_index],
+                            self.g.c['home_grip_z_mm']-self.safe,pose[2]))
+        if not self.g.corridor(pose,goal):return 1,pose.copy()
+        return 1,self.bounded(pose,goal)
+
+    def direction_search_point(self, point):
+        """仅首次高位接近投影到100mm轨道；近距跟踪仍用新帧实测位置。"""
+        point = np.asarray(point, float)
+        delta = point-self.disk_center
+        radius = np.linalg.norm(delta)
+        if not self.orbit_direction_search or not np.isfinite(radius) or radius < 1.:
+            return point.copy()
+        return self.disk_center+delta*(100./radius)
 
     def overview_step(self, pose, stamp, points, color_points, overview_hint=None):
+        if overview_hint is not None and (not self.pick_position_allowed(overview_hint)
+                                           or not self.inside_push_reach(overview_hint)
+                                           or not self.inside_push_reach(self.direction_search_point(overview_hint))):overview_hint=None
         """总览只选下一观察位，不把高位一帧识别当作停稳/闭爪证据。"""
         if pose[1] > self.safe+self.l.height_tolerance:
             goal=pose.copy();goal[1]=self.safe
@@ -176,9 +269,19 @@ class IndexedStopPick:
         self.phase='overview_observe'
         self.overview_colors = {str(c): [np.asarray(p).tolist() for p in rows]
                                 for c,rows in (color_points or {}).items()}
-        candidates = self.on_disk(points)
+        candidates = [p for p in self.on_disk(points)
+                      if self.inside_push_reach(self.direction_search_point(p))]
         if len(candidates)==1:
-            self.index = self.nearest_stop(candidates[0])
+            if self.cadence.enabled:
+                self.cadence.observe(stamp,candidates[0])
+                # 先在总览位取得方向证据，不凭第一帧猜下一站。
+                if len(self.cadence.samples)<3 or stamp-self.cadence.samples[0][0]<.16:
+                    self.phase='cadence_overview_observe'
+                    return 1,pose.copy()
+                self.index=self.cadence.next_stop(candidates[0],self.disk_center,self.centers)
+                self.lock_cadence_wait(self.index,stamp)
+            else:
+                self.index = self.nearest_stop(candidates[0])
             self.overview_reason='target_found'
             if self.center_only or self.circular_search:
                 self.overview_pending=False
@@ -186,7 +289,7 @@ class IndexedStopPick:
                 if self.center_only:
                     # 将实测圆心交给跟踪，单帧漏检先在当前位置重找。
                     z = self.g.c['home_grip_z_mm'] - self.safe
-                    goal = self.limit_push(self.g.inverse(candidates[0],z,pose[2]))
+                    goal = self.limit_push(self.g.inverse((self.centers[self.index] if self.cadence.enabled else self.direction_search_point(candidates[0])),z,pose[2]))
                     if not self.g.corridor(pose,goal):
                         self.overview_pending = True
                         self.overview_reason = 'target_unreachable'
@@ -204,12 +307,12 @@ class IndexedStopPick:
         elif self.center_only:
             previous, previous_stamp = self.center_hint, self.center_hint_stamp
             self.center_hint, self.center_hint_stamp = overview_hint, stamp
-            if (overview_hint is not None and previous is not None and
+            if (len(self.center_probes)<3 and overview_hint is not None and previous is not None and
                     0 < stamp-previous_stamp <= self.l.max_frame_age and
                     np.linalg.norm(overview_hint-previous)<=20 and
                     all(np.linalg.norm(overview_hint-p)>30 for p in self.center_probes)):
                 z = self.g.c['home_grip_z_mm'] - self.safe
-                approach = self.limit_push(self.g.inverse(overview_hint,z,pose[2]))
+                approach = self.limit_push(self.g.inverse(self.direction_search_point(overview_hint),z,pose[2]))
                 if self.g.corridor(pose,approach):
                     self.center_probes.append(overview_hint.copy())
                     self.center_probe_goal = approach
@@ -219,6 +322,33 @@ class IndexedStopPick:
                     if self.full_travel and abs(pose[1]-self.safe)<=TRAVEL_LIFT_TOLERANCE_MM:
                         return 7,approach
                     return 1,self.bounded(pose,approach)
+            if stamp-self.overview_started >= max(.8,self.observe_time):
+                # 每轮去重，轮数不限；只探查允许区域，始终保持高位。
+                if len(self.center_probes)<3:
+                    for point in self.centers:
+                        if not self.pick_position_allowed(point) or not self.inside_push_reach(point):continue
+                        if len(self.center_probes)>=3:
+                            break
+                        if any(np.linalg.norm(point-p)<=30 for p in self.center_probes):
+                            continue
+                        self.center_probes.append(point.copy())
+                        z=self.g.c['home_grip_z_mm']-self.safe
+                        approach=self.limit_push(self.g.inverse(point,z,pose[2]))
+                        if not self.g.corridor(pose,approach):
+                            continue
+                        self.center_probe_goal=approach
+                        self.center_probe_deadline=stamp+1.3
+                        self.overview_pending=False
+                        self.phase='center_probe'
+                        self.overview_reason='bounded_stop_search'
+                        if self.full_travel and abs(pose[1]-self.safe)<=TRAVEL_LIFT_TOLERANCE_MM:
+                            return 7,approach
+                        return 1,self.bounded(pose,approach)
+                self.center_probes.clear()
+                self.center_hint=self.center_hint_stamp=None
+                self.overview_started=stamp
+                self.phase='overview_observe'
+                self.overview_reason='search_next_round'
             return 1,pose.copy()
         elif stamp-self.overview_started < self.observe_time:
             return 1,pose.copy()
@@ -258,6 +388,20 @@ class IndexedStopPick:
             return 1,pose.copy()
         return 1,self.bounded(pose,goal)
 
+    def expire_probe_without_frame(self, now, pose, closing=False):
+        """探查期限独立于图像成功返回；过期图不得提供抓取位置。"""
+        if (closing or self.direct_descent_active or self.center_probe_deadline is None
+                or now < self.center_probe_deadline or pose[1] > self.safe+.05):
+            return False
+        self.center_probe_goal = self.center_probe_deadline = None
+        self.reset_observation()
+        self.center_hint = self.center_hint_stamp = None
+        self.overview_pending = True
+        self.overview_started = None
+        self.phase = 'overview_observe'
+        self.overview_reason = 'probe_frame_timeout'
+        return True
+
     def reset_observation(self):
         self.samples.clear()
         self.anchor = None
@@ -271,13 +415,33 @@ class IndexedStopPick:
         self.filtered_point = None
 
     def next_index(self, current):
-        return self.order[(self.order.index(int(current))+1)%3]
+        return self.order[(self.order.index(int(current))+1)%len(self.order)]
+
+    def set_pick_batch(self, batch):
+        self.pick_batch=batch
+        forward=self.disk_center/np.linalg.norm(self.disk_center)
+        left=np.array([-forward[1],forward[0]])
+        self.blocked_stop=int(np.argmax((self.centers-self.disk_center)@left)) if batch==1 else None
+        if self.blocked_stop is not None:
+            self.order=[i for i in self.order if i!=self.blocked_stop]
+            if self.index==self.blocked_stop:self.index=self.order[0]
+            self.cadence.enabled=False
+
+    def pick_position_allowed(self, point):
+        blocked=getattr(self,'blocked_stop',None)
+        return blocked is None or self.nearest_stop(point)!=blocked
+
+    def inside_push_reach(self, point):
+        # 内侧越界不能夹成最小前推量；那会把误检变成收到底的运动。
+        goal=self.g.inverse(point,self.g.c['home_grip_z_mm'],self.g.c['yaw_zero_deg'])
+        return goal[0] >= self.g.c['validated_joint_box'][0][0]
 
     def on_disk(self, points):
         """校验基座坐标和实体盘边，不用物块与名义停位的距离过滤。"""
         return [p for p in (np.asarray(xy, float) for xy in points)
                 if p.shape == (2,) and np.isfinite(p).all()
-                and np.linalg.norm(p-self.disk_center) <= DISK_RADIUS_MM]
+                and np.linalg.norm(p-self.disk_center) <= DISK_RADIUS_MM
+                and self.pick_position_allowed(p) and self.inside_push_reach(p)]
 
     def predicted_tracking_point(self, stamp):
         """用连续观测确认的圆周运动补偿延迟。"""
@@ -372,7 +536,7 @@ class IndexedStopPick:
         """仅精对中使用P增量；搜索行程仍用原速度，无积分累积。
 
         目标滤波只用于控制，停稳/闭爪继续按未滤波观测验收。
-        近中心保留0.35，误差12～30mm之间连续增至0.55；需实车验证。
+        近中心使用0.45，误差12～30mm之间连续增至0.70；需实车验证。
         """
         tool = self.g.tool(pose)[:2,3]
         error = np.asarray(point, float)-tool
@@ -383,8 +547,12 @@ class IndexedStopPick:
         scale = max(0., 1.-deadband/distance) if distance > 0. else 0.
         far = np.clip((distance-12.)/18., 0., 1.)
         gain = VISUAL_P_GAIN + (VISUAL_FAR_P_GAIN-VISUAL_P_GAIN)*far
+        # 用有效曝光间隔归一化收敛速度；最长按150ms计算，长时间丢图不能
+        # 直接生成大幅补偿。仍保留死区、原机械限位和低位4mm/2°限幅。
+        interval = np.clip(self.tracking_interval, .02, .15)
+        gain = min(.90, 1.-(1.-gain)**(interval/VISUAL_GAIN_REFERENCE_SECONDS))
         if moving:
-            gain = max(gain,.75)
+            gain = max(gain,.90)
         xy = tool + gain*scale*error
         return self.g.inverse(xy,z,pose[2])
 
@@ -472,9 +640,37 @@ class IndexedStopPick:
 
     full_descent = False  # 仅主控明确通告V6后允许一次下发全行程。
 
-    def direct_height_goal(self, feedback_pose):
+    def target_is_stopped(self, now):
+        if len(self.samples) < MIN_STOP_SAMPLES:
+            return False
+        stamps = np.array([row[0] for row in self.samples])
+        points = np.array([row[1] for row in self.samples])
+        intervals = np.diff(stamps)
+        if (now < stamps[-1] or now-stamps[-1] > self.l.max_frame_age
+                or stamps[-1]-stamps[0] < self.stop_time
+                or np.any(intervals <= 0) or np.any(intervals > self.l.max_frame_age)):
+            return False
+        speeds = np.linalg.norm(np.diff(points, axis=0), axis=1)/intervals
+        return (np.max(speeds) <= self.stop_speed
+                and np.max(np.linalg.norm(points-points.mean(axis=0), axis=1)) <= self.stop_spread)
+
+    def direct_height_goal(self, feedback_pose, now=None, committed=False):
         if not self.direct_descent_active:
             return None
+        if not committed:
+            # 运动夹取也必须有新鲜的同色目标且实际对中，不能只因下降到高度就闭爪。
+            if (now is None or self.tracking_stamp is None or self.tracking_point is None
+                    or not 0 <= now-self.tracking_stamp <= self.l.max_frame_age):
+                return None
+            aim=self.predicted_tracking_point(now)
+            if (aim is None or not self.pick_position_allowed(aim)
+                    or np.linalg.norm(aim-self.g.tool(feedback_pose)[:2,3]) > self.l.capture_error):
+                return None
+            if self.require_stopped_grasp and (now is None or not self.target_is_stopped(now)):
+                return None
+            if (self.require_stopped_grasp
+                    and np.linalg.norm(self.tracking_point-self.g.tool(feedback_pose)[:2,3]) > self.l.capture_error):
+                return None
         depth = self.g.c['home_grip_z_mm'] - self.direct_grasp_z
         if abs(feedback_pose[1]-depth) > min(self.l.height_tolerance,CLOSE_HEIGHT_TOLERANCE_MM):
             return None
@@ -507,6 +703,13 @@ class IndexedStopPick:
 
     def step(self, pose, stamp, points, now, material, closing=False, complete=False, color_points=None,
              overview_hint=None, coast_on_loss=False):
+        if (not closing and len(points)>0 and not any(self.pick_position_allowed(np.asarray(p)) for p in points)):
+            # 无关禁区候选不能否决同时存在的合法目标；实际目标进入禁区仍撤离。
+            if self.must_raise_before_search(pose):return self.retreat(pose)
+            self.reset_observation();self.overview_pending=True;self.overview_started=None
+            return self.overview_step(pose,stamp,[],None)
+        if self.fixed_near_pick:
+            return self.fixed_near_step(pose,stamp,points,now,material,closing,complete)
         feedback_pose = np.asarray(pose,float)
         pose = self.execution_pose(pose)
         self.requested_push_mm = None
@@ -552,6 +755,12 @@ class IndexedStopPick:
                 return 1,self.bounded(pose,self.center_probe_goal)
             self.center_probe_goal = None
             self.center_probe_deadline = None
+            if len(candidates)!=1:
+                self.reset_observation()
+                self.overview_pending=True
+                self.overview_started=None
+                self.center_hint=self.center_hint_stamp=None
+                return self.overview_step(pose,stamp,[],None)
         if self.next_stop is not None:
             goal=self.observers[self.next_stop]
             if np.max(np.abs(goal-pose)/[2.,1.,.8])>1:
@@ -570,11 +779,28 @@ class IndexedStopPick:
                 if not candidates:
                     self.phase='wait_next_stop'
                     return 1,self.bounded(pose,goal)
+        # 高位等待期间临时漏检不触发0.8秒返回总览；一个节拍后才重新查找。
+        cadence_waiting = (self.cadence.enabled and self.cadence_wait_index is not None
+                           and not closing and not self.direct_descent_active)
+        if cadence_waiting and now >= self.cadence_wait_deadline:
+            self.cadence_wait_index = self.cadence_wait_deadline = None
+            self.reset_observation()
+            self.overview_pending = True
+            self.overview_started = None
+            return self.overview_step(pose,stamp,[],None)
+        if cadence_waiting:
+            candidates = [p for p in candidates if self.nearest_stop(p)==self.cadence_wait_index]
+            if not candidates:
+                self.phase='cadence_wait_arrival'
+                return self.cadence_wait_goal(pose)
         point = candidates[0] if len(candidates)==1 else None
         moving_follow = self.direct_grasp and self.center_only
         reference = self.tracking_point if self.direct_grasp or self.anchor is None else self.anchor
         if moving_follow:
             reference = self.predicted_tracking_point(stamp)
+        if cadence_waiting and len(candidates)==1:
+            # 预计停位的新目标可能距上一帧超过关联门限；重新观测，不盲追旧圆心。
+            reference = None
         if reference is not None:
             # 停稳前也关联上次真实圆心，额外边缘不再触发返回观察位。
             nearest = min(candidates, key=lambda p: np.linalg.norm(p-reference)) if candidates else None
@@ -628,6 +854,8 @@ class IndexedStopPick:
                 local_wait = (CENTER_LOCAL_REACQUIRE_WITH_CANDIDATES_SECONDS
                               if moving_follow and candidates
                               else LOCAL_REACQUIRE_SECONDS)
+                if self.loss_return_overview and self.center_only:
+                    local_wait = CENTER_DROPOUT_COAST_SECONDS
                 if stamp-self.reacquire_started < local_wait:
                     self.phase = 'target_missing_hold'
                     if self.center_only:
@@ -635,12 +863,6 @@ class IndexedStopPick:
                             return None  # 总览转场仍有效，由服务续发同一个高位目标。
                         # 短漏检让上一个有限目标走完。持续漏检时停轴一次，
                         # 不把滞后的编码器位置下发为新的绝对目标。
-                        if (moving_follow and self.tracking_omega < 0 and self.tracking_stamp is not None
-                                and stamp-self.tracking_stamp <= DIRECT_PREDICTION_SECONDS):
-                            aim = self.predicted_tracking_point(now)
-                            goal = self.limit_push(self.g.inverse(aim,self.g.c['home_grip_z_mm']-self.safe,pose[2]))
-                            if self.g.corridor(pose,goal):
-                                return 1,self.tracking_goal(pose,goal,aim)
                         if (stamp-self.reacquire_started < CENTER_DROPOUT_COAST_SECONDS or
                                 self.center_loss_stopped):
                             return None
@@ -689,8 +911,9 @@ class IndexedStopPick:
         # 一旦在下一站接到目标，退出走观察位分支，避免对中稍微伸出就被拉回去。
         self.next_stop = None; self.next_deadline = None
         self.end_reacquire()
-        # 时间常数0.1s，基座坐标滤波，不对随相机移动的像素直接取平均。
+        # 基座坐标滤波，不对随相机移动的像素直接取平均。
         dt = stamp-self.tracking_stamp if self.tracking_stamp is not None else 0.
+        self.tracking_interval = dt if 0 < dt <= self.l.max_frame_age else VISUAL_GAIN_REFERENCE_SECONDS
         if self.filtered_point is None or dt <= 0:
             self.filtered_point = point.copy()
         else:
@@ -704,8 +927,22 @@ class IndexedStopPick:
         # 同时保留最少帧数和最短观察时长。帧率较低时，四帧自然跨过160ms。
         while len(self.samples) > MIN_STOP_SAMPLES and stamp-self.samples[1][0] >= self.stop_time:
             self.samples.popleft()
+        if self.cadence.enabled:
+            self.cadence.observe(stamp,point)
+            if not closing and self.direct_descent_active and (self.cadence.moving or self.cadence.remaining(now)<=0):
+                return self.retreat(pose)
+            if not closing and not self.direct_descent_active and not self.cadence.can_pick(now):
+                # 目标已通过关联校验：节拍只禁止下降，不再覆盖实测对中目标。
+                # 清除预测停位锁，避免下一帧把同一目标过滤掉或拉回名义位置。
+                self.cadence_wait_index = self.cadence_wait_deadline = None
+                target = self.visual_goal(pose,self.filtered_point,
+                                          self.g.c['home_grip_z_mm']-self.safe)
+                self.phase='cadence_align_high'
+                return 1,self.tracking_goal(pose,target,point)
+            if self.cadence.can_pick(now):
+                self.cadence_wait_index = self.cadence_wait_deadline = None
         if self.direct_grasp:
-            aim = self.predicted_tracking_point(now) if moving_follow else point
+            aim = self.predicted_tracking_point(now) if moving_follow and self.tracking_omega < 0. else None
             return self.direct_step(pose,feedback_pose,point,material['grasp_z_mm'],closing,complete,aim)
         stable = False
         if len(self.samples)>=MIN_STOP_SAMPLES and stamp-self.samples[0][0]>=self.stop_time:
@@ -796,12 +1033,15 @@ class IndexedStopPick:
         speeds = []
         for interval, before, after in ((t1-t0,p0,p1),(stamp-t1,p1,point)):
             a,b = before-self.disk_center, after-self.disk_center
-            if not .03 <= interval <= self.l.max_frame_age or min(np.linalg.norm(a),np.linalg.norm(b)) < 60.:
+            if not .005 <= interval <= self.l.max_frame_age or min(np.linalg.norm(a),np.linalg.norm(b)) < 60.:
                 return 0.
             angle = math.atan2(a[0]*b[1]-a[1]*b[0], a@b)
-            if angle >= -math.radians(.4):
+            if -angle/interval <= DIRECT_MIN_ANGULAR_SPEED:
                 return 0.
             speeds.append(-angle/interval)
+        # 两段速度明显不一致时，等待新观测确认，避免候选圆心跳动触发高速预测。
+        if max(speeds) > 2 * min(speeds):
+            return 0.
         return -min(*speeds,math.radians(120.)/self.move_seconds)
 
     def direct_step(self, pose, feedback_pose, point, grasp_z, closing, complete, predicted=None):
@@ -812,6 +1052,18 @@ class IndexedStopPick:
             grasp_z = self.g.c['home_grip_z_mm'] - self.descent_by_stop[str(self.index)]
         tool = self.g.tool(feedback_pose)[:3,3]
         aim = point if predicted is None else predicted
+        if not closing and (not self.pick_position_allowed(point) or not self.pick_position_allowed(aim)):
+            return self.retreat(pose)
+        # 预测越过内侧时退回实测点；实测点也越界则只停止/竖直撤离。
+        if not self.inside_push_reach(aim):
+            aim=point
+            predicted=None
+        if not self.inside_push_reach(point):
+            if self.must_raise_before_search(pose):
+                return self.retreat(pose)
+            self.reset_observation()
+            self.phase='inner_target_rejected'
+            return 0,pose.copy()
         requested = self.g.inverse(aim,grasp_z,pose[2])
         reachable = self.limit_push(requested)
         if predicted is not None and not self.g.corridor(pose,reachable):
@@ -825,21 +1077,27 @@ class IndexedStopPick:
             aim = self.g.tool(reachable)[:2,3]
         error = float(np.linalg.norm(aim-tool[:2]))
         low = self.direct_descent_active or not self.at_travel_height(pose)
-        if not self.direct_descent_active and len(self.samples) >= 2 and error <= (8. if low else 6.):
+        if (not self.direct_descent_active
+                and (self.target_is_stopped(self.last_stamp) if self.require_stopped_grasp else len(self.samples) >= 2)
+                and error <= (8. if low else 6.)):
             self.anchor = point.copy()  # 仅标记下降已开始，关联仍使用最近圆心。
             self.direct_grasp_z = grasp_z  # 跟踪中跨扇区不改变本次夹取高度。
         descend = self.direct_descent_active
-        height_goal = self.direct_height_goal(feedback_pose)
+        height_goal = self.direct_height_goal(feedback_pose, self.last_stamp)
         if height_goal is not None:
             if closing and complete:
                 self.phase = 'closing_stationary'
                 return 4,pose.copy()
-            # 已锁定下降后，到高度立即闭爪，不再等待水平误差二次验收。
+            # 快速模式到高度闭爪，停稳模式已通过新鲜观测和对中检查。
             if not closing:
                 self.phase = 'close_stationary'
                 return 2,height_goal
         moving = predicted is not None and self.tracking_omega < 0.
-        control_point = aim if moving else self.filtered_point
+        # 运动和停止共用滤波基点；只叠加运动补偿，不在原始/滤波圆心间跳换。
+        # 关联、下降与闭爪验收仍使用上面的新鲜实测点，滤波不伪造对中证据。
+        control_point = point if self.filtered_point is None else self.filtered_point.copy()
+        if moving:
+            control_point = control_point+(aim-point)
         target = reachable if limited else self.visual_goal(pose,control_point,grasp_z,moving=moving)
         if limited and self.center_only and not low:
             # 前推饱和只固定前推轴。高位回转仍按滤波后的圆心渐进对中，
@@ -864,7 +1122,12 @@ class IndexedStopPick:
         if low or descend:
             target[0] = np.clip(target[0],pose[0]-4.,pose[0]+4.)
             target[2] = np.clip(target[2],pose[2]-2.,pose[2]+2.)
-        if descend and not closing and self.full_descent:
-            return 6,self.tracking_goal(pose,target,aim,lift_step_mm=max(DIRECT_DESCENT_STEP_MM,target[1]-pose[1]),hold_limits=(4.,2.))
+        if descend and not closing and self.full_descent and not self.fixed_near_pick:
+            goal=self.tracking_goal(pose,target,aim,lift_step_mm=max(DIRECT_DESCENT_STEP_MM,target[1]-pose[1]),hold_limits=(4.,2.))
+            # 水平步长限幅不能按比例缩短V6绝对深度，否则下一帧会改变固件锁定深度。
+            goal[1]=self.g.c['home_grip_z_mm']-self.direct_grasp_z
+            if not self.g.corridor(pose,goal):
+                return self.retreat(pose)
+            return 6,goal
         return 1,self.tracking_goal(pose,target,aim,lift_step_mm=DIRECT_DESCENT_STEP_MM if descend else 4.,
                                    hold_limits=(4.,2.) if low or descend or closing else (20.,8.))

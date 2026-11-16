@@ -1,0 +1,168 @@
+{
+  "parameters": {
+    "clear_length": 300,
+    "wall_height": 120,
+    "wall_thickness": 12,
+    "foot_thickness": 16,
+    "foot_width": 40,
+    "lap_length": 30,
+    "lap_skin": 6,
+    "seam_end_clearance": 0.2,
+    "hole_diameter": 3.2,
+    "nut_af": 6,
+    "nut_depth": 3,
+    "screw_count": 9,
+    "print_count": 4
+  },
+  "parts": {
+    "A_X_corner": {
+      "quantity": 1,
+      "size_mm": [
+        205.0,
+        52.0,
+        120.0
+      ],
+      "solid_valid": true,
+      "triangles": 2252,
+      "watertight": true,
+      "volume_mm3": 324990.186061099,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          205.0,
+          52.0,
+          120.0
+        ]
+      ]
+    },
+    "B_X_end": {
+      "quantity": 1,
+      "size_mm": [
+        164.8,
+        40.0,
+        120.0
+      ],
+      "solid_valid": true,
+      "triangles": 1062,
+      "watertight": true,
+      "volume_mm3": 289397.77609987266,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          164.8,
+          40.0,
+          120.0
+        ]
+      ]
+    },
+    "C_Y_corner": {
+      "quantity": 1,
+      "size_mm": [
+        40.0,
+        164.8,
+        120.0
+      ],
+      "solid_valid": true,
+      "triangles": 2156,
+      "watertight": true,
+      "volume_mm3": 266964.869083003,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          40.0,
+          164.8,
+          120.0
+        ]
+      ]
+    },
+    "D_Y_end": {
+      "quantity": 1,
+      "size_mm": [
+        40.0,
+        164.8,
+        120.0
+      ],
+      "solid_valid": true,
+      "triangles": 1062,
+      "watertight": true,
+      "volume_mm3": 289397.7760998727,
+      "bounds_mm": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          40.0,
+          164.8,
+          120.0
+        ]
+      ]
+    }
+  },
+  "assembled_size_mm": [
+    340.0,
+    340.0,
+    120.0
+  ],
+  "interior_clear": true,
+  "interference": [
+    {
+      "parts": [
+        "A_X_corner",
+        "B_X_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "C_Y_corner"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "A_X_corner",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "C_Y_corner"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "B_X_end",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    },
+    {
+      "parts": [
+        "C_Y_corner",
+        "D_Y_end"
+      ],
+      "overlap_mm3": 0.0
+    }
+  ],
+  "holes_clear": true,
+  "each_hole_connects_two_parts": true,
+  "hardware": "9x M3x12 screws, 9x M3 nuts, 9x approx 0.5 mm washers"
+}

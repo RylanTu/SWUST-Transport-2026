@@ -1,31 +1,41 @@
-# 预合并版
+# SWUST 工创赛智能搬运项目
 
-使用和维护说明请先阅读 [PREMERGE_README.md](PREMERGE_README.md)。
-
-核心代码阅读顺序、中文注释约定与本次检查结果见 [代码维护说明](docs/CODE_READABILITY_REVIEW_20261101.txt)。
-
-# SWUST 智能搬运校赛
-## 目录
+当前仓库保留最新固件、视觉、控制工具、机械结构和项目文档。历史工程及实验输出已移到项目外的本地归档，见 [清理记录](docs/LOCAL_ARCHIVE_20261117.md)。
 
 | 目录 | 内容 |
-| --- | --- |
-| `firmware/app` | 主程序、中断与系统初始化源码 |
-| `firmware/core` | 启动汇编与 Cortex-M4 核心文件 |
-| `firmware/libraries/stm32f4_stdperiph` | STM32 标准外设库 |
-| `firmware/system` | 系统、延时和串口基础支持 |
-| `firmware/drivers` | 电机、板级外设、视觉串口、IMU、HMI 串口、LED、OLED |
-| `firmware/keil` | Keil 工程、下载调试配置与 RTE 文件 |
-| `firmware/build` | 本地编译产物 |
-| `vision` | Python 视觉识别、采集、训练和部署脚本 |
-| `hmi` | 串口屏工程、预览、生成脚本和测试 |
-| `hardware/mechanical` | 机械模型及 STEP 装配文件 |
-| `hardware/pcb` | PCB 工程及配套资料 |
-| `docs/bom` | BOM 与材料清单 |
-| `docs/design` | 方案说明及调试细节 |
-| `docs/rules` | 比赛命题和规则资料 |
-| `tools` | 编译及任务码 PDF 生成工具 |
-| `output/pdf` | 生成的任务码 PDF |
-| `archive` | 导入的重复工程、历史压缩包、旧日志及编辑器配置 |
-| `tmp` | 本地临时工作文件，不纳入 Git |
+|---|---|
+| firmware | STM32 固件、Keil 工程、驱动与主机测试 |
+| vision | Jetson 抓取视觉、电脑扫码/三圆算法及测试样本 |
+| tools | 正式面板、部署、相机接线检查、标定与维护工具 |
+| hardware | 机械 CAD、打印结构及 PCB 资料 |
+| hmi | 串口屏工程与相关生成工具 |
+| docs | 设计、规则、BOM、调试和维护文档 |
+| output/two-camera-calibration-20261029 | 当前标定与运行配置；旧目录名因入口兼容保留 |
+| output/pdf | 任务码等 PDF 文档 |
+| tmp | 本机环境与凭据，不上传 Git |
 
-历史项目说明与功能记录见 [docs/project_history.md](docs/project_history.md)。
+## 运行入口
+
+- 正式面板：`tools/motion_vision_ui.py`。
+- 最新源码部署：`tools/deploy_jetson_quick.ps1`。抓取由 Jetson 计算，扫码和三圆由电脑服务处理。
+- 相机接线界面：`tools/camera_wiring_check.py`。
+- 快速诊断：`tools/quick_jetson_camera_check.py --preview`。
+- 固件：`firmware/keil/SmartTransport.uvprojx`，用户自行在 Keil 编译烧录。
+
+桌面固定版本恢复包独立保留，不属于当前源码仓库。电脑后台为登录自启动；正式 Jetson 部署入口会启用正式视觉自启动，不启动标定自启动、不发送发车指令。
+
+## 本机依赖与连接配置
+
+现有电脑入口使用 `tmp/vision-env/Scripts/python.exe`，请勿删除该环境。Jetson/电脑地址见 `tools/motion_vision_ui.py`。新电脑还需安装项目依赖并恢复实机标定，不能用测试配置直接替代。
+
+`tools/start_dual_camera_calibration.ps1` 是本机私有连接配置，不再提交；提供不含密码的 `.example.ps1`。当前已安装入口继续读取本机配置。不要将密码、令牌、采集日志或运行目录上传。
+
+## 验证说明
+
+本次整理不修改运动路线或重新标定。测试和实车验证不是同一件事，具体修改的验收记录见 docs；在线服务与硬件状态需另行检查。
+
+## 整理与机械检查
+
+机械文件清单和 STL 检查见 [机械检查报告](docs/MECHANICAL_REVIEW.md)，历史内容迁移见 [本地归档记录](docs/LOCAL_ARCHIVE_20261117.md)。大型 STEP 以同目录 ZIP 无损保存，使用前解压；本机保留原始 STEP。摘要见 docs/mechanical-step-archives.json。
+
+桌面工创赛文件已归入工创赛文件夹，下分当前版本、相机检查、历史版本、比赛资料。旧目录隐藏兼容链接用于保留固定版脚本路径。0728、0749、1931 移动后均通过本地发布摘要检查；未因此切换运行服务。

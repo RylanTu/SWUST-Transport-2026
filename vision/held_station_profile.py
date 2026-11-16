@@ -35,6 +35,27 @@ def load_held_station(yaw, path=None, allow_manual=False):
     return data
 
 
+def held_line_deviation_deg(angles, camera):
+    """三圆连线相对车身前后轴的夹角，朝车身横向坐标正向为正。
+
+    连线没有首尾，按180度周期合成各帧角度。标定矩阵同时补偿固定安装偏角。
+    """
+    try:
+        angle = np.asarray(angles, dtype=float)
+        matrix = np.asarray(camera['body_mm_from_working_pixel'], dtype=float)
+        if angle.ndim != 1 or not angle.size or not np.isfinite(angle).all() or matrix.shape != (2, 2):
+            return None
+        radians = np.deg2rad(angle)
+        forward, lateral = matrix @ np.vstack((np.cos(radians), np.sin(radians)))
+        directions = np.arctan2(lateral, forward)
+        mean = np.exp(2j * directions).mean()
+        if np.isfinite(mean) and abs(mean) > 1e-8:
+            return round((np.rad2deg(np.angle(mean)) * .5 + 90.) % 180. - 90., 2)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
 def held_metric_packet(center, target, camera, fine, metric_tenths=False):
     """把实测像素误差变成前后/横向毫米，再编码成原主控可解的虚拟像素。
     矩阵两行分别为前后、横向修正毫米；包含负号、交叉项和相机固定歪角。

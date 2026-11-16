@@ -1,0 +1,6 @@
+{
+  "method": "沿局部 Z 轴正投影，80×80 mm 视窗，1000×1000 像素；不是实测相机遮挡率",
+  "original_projected_area_mm2": 463.93600000000004,
+  "optimized_projected_area_mm2": 378.9056,
+  "reduction_percent": 18.328045247620373
+}

@@ -1,0 +1,61 @@
+当前流程（取代下方旧版“可选”说明）：
+首次镜头标定：两台相机各采15～25张棋盘，拟合畸变；在对应观察平面冻结点阵图，录9T拟合点和6V独立验收点。V点最大误差≤2 mm、平均≤1 mm。
+日常对位标定：保持安装、分辨率、观察高度和物块顶面高度一致，记录目标基准并测局部比例，再做实物验收。三圆只测两平移轴，角度由陀螺仪控制。夹爪不同区域分别验证，不能把单姿态平面映射用于整个行程。
+打印文件：output/pdf/calibration_combined_A4.pdf，共7页；1大棋盘、2大点阵、3/4三圆拼接、5近距棋盘及点阵、6夹爪圆环、7记录。A4单面100%，禁止缩放。
+导出未完成镜头/距离/实物验证时仅为草稿，不自动替换运行参数。
+
+历史说明：
+流程更新：比赛圆环可直接进行局部视觉伺服标定；棋盘和点阵改为高级可选检查。
+三圆：标准停车姿态采样，分别测底盘两平移轴和转向轴，最后在不同停车偏差下验证。三个共线圆心不能独立求完整平面单应性。
+夹爪：固定观察高度；圆环垫至物块实际识别面等高并保持静止，选择黑色、点击圆环中心。先使夹爪与圆环同心，退回观察高度记录目标，再分别点动推杆和旋转轴。近中远等区域分别测量。改变高度必须重标。
+本方法输出局部像素误差到机构小步修正关系，不是全行程绝对坐标映射。静态圆环不能标定运动物块预测时延；动态能力另行验证。
+以下旧版棋盘/点阵操作保留为高级功能参考，已不再是主流程前置条件。
+
+双相机A4标定上位机（2026-10-30）
+
+1. 双击 tools/start_dual_camera_calibration.cmd，打开 http://127.0.0.1:8890。
+   Jetson关机时可离线查看页面。Python使用项目已有 tmp/vision-env 环境。
+2. 烧录 firmware/build/DualCameraCalibration.hex；上电显示 DUAL CAMERA CAL。
+   不需要视觉时可直接烧录 firmware/build/MotionOnlyNoVision.hex。
+  该固件由 DUAL_CAMERA_CALIBRATION_MODE=1 构建；上电不跑图、不自动准备机械臂。
+3. Jetson开机连热点后，首次执行：
+   powershell -File tools/start_dual_camera_calibration.ps1 -DeployAgent
+   按提示输入Jetson登录信息。脚本校验固定主机指纹，部署相机/串口端点。
+   不保存SSH密码，不自动发机械动作。
+4. 在页面查询固件与姿态，须返回 DUAL CAM V1。按1～5节完成两台相机标定。
+   三圆：20mm棋盘，40mm点阵；夹爪近距：10mm棋盘，20mm点阵；均为9x6内角点。
+   镜头与点阵数据按相机分开。冻结原图后在同一张图录齐9T+6V点。
+   基准采30帧；轴向每次采5帧。可用“测当前误差与建议”只计算建议点动量，不自动移动。运动只响应用户按钮；未确认固件时禁用。
+5. 页面“生成导出配置”之后可下载JSON。未做独立验收会标记未通过，不会自动替换运行配置。
+   原始数据保存在 output/two-camera-calibration-20261029/calibration.json。
+   更新参数后旧导出失效；数据包含镜头、点阵、基准、局部比例和实测验收记录。
+
+模式标志位（firmware/app/robot_config.h）：
+  DUAL_CAMERA_CALIBRATION_MODE=1  独立上位机标定，优先级最高。
+  DUAL_CAMERA_CALIBRATION_MODE=0、BASIC_MOTION_ONLY=1：进入纯运动。
+  NAV_MOTION_STATION_VISION=0    纯运动不请求视觉；Jetson可不在线。
+  NAV_MOTION_STATION_VISION=1    粗加工/暂存到站后请求三圆修正。
+  当前源码默认：标定0、纯运动1、到站视觉1。
+
+恢复纯运动：
+  将标定标志位置0，烧录 firmware/build/SmartTransport.hex。
+  执行 powershell -File tools/start_dual_camera_calibration.ps1 -Mode motion
+  恢复Jetson原三圆测试服务。关闭标定网页；不要让两套服务同时占用相机或串口。
+
+重新编译三份HEX：
+  powershell -File tools/build_dual_camera_calibration.ps1
+  脚本临时开启标定位，保存DualCameraCalibration.hex，再生成MotionOnlyNoVision.hex，最后还原配置并重建SmartTransport.hex。
+
+实车动作说明：
+  查询只读。准备位会移动机构；先确认机械基准。推杆/机械臂每次不超过5mm/度，
+  升降每次不超过10mm；底盘每次不超过20mm/5度。
+  软件显示推杆/升降累计量和舵机PWM角度，不等于外部实测位置。
+  动作超时不重发；人工核对停稳后可按“恢复通信”。
+  当前仅完成本地数学/协议/页面测试与HEX编译；Jetson关机，尚未部署此端点或验证实车动作。
+更新（前推安装前移25 mm）：
+RH_REACH_OFFSET_MM增加25 mm，保持推杆机械零点与已有比例。已有固定抓放示教位置不能据此确认正确，部署后须重新核对准备位、舵盘抓放和夹爪视觉基准。
+新版打印物料：output/pdf/calibration_rings_v2.pdf，100%打印，核对100 mm校验线。
+正式三圆视觉一键启动：tools/start_vision.cmd。启动电脑18978识别端，然后按提示连接Jetson启动已部署的三圆服务。依赖已有Jetson配置和匹配的station-motion-token.txt；首次联网需检查防火墙和电脑热点IP。
+稍后部署启用Jetson视觉开机启动：powershell -File tools/start_vision.ps1 -EnableAutostart
+标定入口仍为tools/start_dual_camera_calibration.cmd。两种服务切换使用，标定服务不设为开机自动运动。
+目前启动入口覆盖现有三圆识别链路与双相机标定；扫码/动态抓取正式比赛服务需在部署时另行核对，不能宣称已统一启用。

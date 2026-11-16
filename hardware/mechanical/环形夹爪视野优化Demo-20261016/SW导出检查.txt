@@ -1,0 +1,5 @@
+SolidWorks 34.0.0
+Native=E:\Research\SWUST-Transport-2026\hardware\mechanical\环形夹爪视野优化Demo-20261016\四爪夹爪环形_视野优化.SLDPRT
+Bodies=1
+BodyCheck=0
+SaveErrors=0 Warnings=0

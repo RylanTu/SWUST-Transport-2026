@@ -25,6 +25,7 @@ static volatile uint32_t yaw_last_motion_ms = 0;
 
 static volatile uint8_t dynamic_yaw_active;
 static float yaw_profile_ramp=ARM_RETURN_RAMP_FRACTION;
+static uint8_t yaw_place_smooth=0;
 static volatile float dynamic_yaw_target;
 static float dynamic_yaw_speed;
 Servo_t yuantai = {0, 0, 0, 0, 0, 0, Servo_SetAngle4_yuntai};
@@ -144,7 +145,7 @@ void servo_update(Servo_t *servo) {
 				servo->t = 0;
 				servo->moving_flag = 0;
 			} else {
-                s = servo==&yuantai ? servo_profile_position_ramp((float)tau,yaw_profile_ramp) : servo_profile_position((float)tau);
+                s = servo==&yuantai ? (yaw_place_smooth ? servo_place_position((float)tau,yaw_profile_ramp) : servo_profile_position_ramp((float)tau,yaw_profile_ramp)) : servo_profile_position((float)tau);
                 servo->current_angle = servo->start_angle + (servo->target_angle - servo->start_angle) * s;
 			}	
         servo->SetServoAngle(servo->current_angle);
@@ -157,6 +158,7 @@ void servo_update(Servo_t *servo) {
 //77.4度为初始位置
 static void set_yuantai_profile(float target, float rate){
     float time;
+    yaw_place_smooth=0;
     yaw_profile_ramp=ARM_RETURN_RAMP_FRACTION;
     dynamic_yaw_active=0;
     yuantai.start_angle=yuantai.current_angle;
@@ -233,10 +235,10 @@ void arm_place_yaw(float target)
     uint32_t mask=__get_PRIMASK();
     if(!isfinite(target) || target<0.0f || target>360.0f) return;
     __disable_irq();
-    set_yuantai_profile(target,ARM_SERVO_RATE_DEG_S);
+    set_yuantai_profile(target,ARM_PLACE_RATE_DEG_S);
+    yaw_place_smooth=1;
     yaw_profile_ramp=ARM_PLACE_RAMP_FRACTION;
-    yuantai.time=ceilf(servo_profile_duration_ramp(fabsf(target-yuantai.start_angle),
-                     ARM_SERVO_RATE_DEG_S,100.0f,yaw_profile_ramp));
+    yuantai.time=ceilf(servo_place_duration(fabsf(target-yuantai.start_angle)));
     __set_PRIMASK(mask);
     while(!yuantai_motion_done()) delay_ms1(2);
 }
@@ -248,6 +250,7 @@ void set_yuantai_calibration_angle(float target)
     yuantai.start_angle=yuantai.current_angle;
     yuantai.target_angle=target;
     yuantai.t=0;
+    yaw_place_smooth=0;
     yaw_profile_ramp=SERVO_RAMP_FRACTION;
     yuantai.time=1000.0f;
     yuantai.moving_flag=1;

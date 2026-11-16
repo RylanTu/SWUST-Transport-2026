@@ -1,0 +1,18 @@
+状态：人工接受、未完成独立验收；基于4个训练点，不含(60,-60)斜向点。
+固件：BASIC_MOTION_ONLY=1，NAV_MOTION_STATION_VISION=1；关闭统一标定与动态扫码。用户自行Keil编译烧录。
+相机回转：上电155.2度，保持标定取料角。上电前留出回转空间。
+动作：粗加工、暂存停车后，M握手加载试用矩阵；仅平移修正，保持IMU航向。同步动态扫码、不抓放、不进行在线10mm往返探测。
+保留路线、倍率、补偿与原50mm提前停车。保持原导航的视觉失败处理，不把失败记作成功。
+每步最多40mm、累计最多240mm；连续两次坐标误差各轴不超过2mm才报告到位。原生1080p识别，用现有协议传毫米映射后的坐标。
+离站不撤销视觉修正；下一段仍走原路线距离，需观察每次工位的修正量，未进行实车验证。
+电脑运行 tools/prepare_motion_station_trial.py 只生成本地部署包，不连接Jetson。
+Jetson部署包目录：/home/rylantu/vision/motion-station-trial。
+服务：swust-motion-station-trial.service，与标定/旧视觉服务互斥。未设置开机启动。
+检查命令（无硬件动作）：python3 motion_station_entry.py --config held_station_manual_motion.json --check-only
+运行入口：python3 motion_station_entry.py --config held_station_manual_motion.json
+串口115200；只有显式M握手后接受三圆请求。正式发布入口仍拒绝这份未验收配置。
+
+桌面入口：SWUST 纯运动扫码与三圆联调.lnk。启动电脑二维码worker，部署并启动Jetson联调服务；不自动发车、不设置开机启动。
+NAV_MOTION_QR_ENABLED=1；NAV_DYNAMIC_QR_TEST仍为0，扫码后继续整条路线。
+任务码首个有效结果停止后续识别；到原料区最多等3秒，不重新发起扫码；未识别显示QR NO CODE并继续纯运动。
+界面关闭不会停止Jetson运行，重新打开会提供启动/更新入口。

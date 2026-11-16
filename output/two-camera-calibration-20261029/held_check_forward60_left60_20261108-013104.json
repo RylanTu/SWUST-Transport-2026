@@ -1,0 +1,147 @@
+{
+  "purpose": "outside_training_range_check",
+  "actual_mm": [
+    60,
+    -60
+  ],
+  "center": [
+    363.0972578818797,
+    191.80328393510126
+  ],
+  "estimated_mm": [
+    58.717357297684366,
+    -57.564067571928774
+  ],
+  "error_mm": 2.752987303990436,
+  "before": {
+    "version": "DUAL CAM V1",
+    "ready": false,
+    "uncertain": false,
+    "raw": "NOT READY",
+    "imu": "Y+0006",
+    "imu_yaw_deg": 0.6,
+    "yaw_deg": 155.2
+  },
+  "after": {
+    "version": "DUAL CAM V1",
+    "ready": false,
+    "uncertain": false,
+    "raw": "NOT READY",
+    "imu": "Y+0006",
+    "imu_yaw_deg": 0.6,
+    "yaw_deg": 155.2
+  },
+  "span_px": [
+    0.01727358440172111,
+    0.005550004551906795
+  ],
+  "frame": {
+    "sequence": 117074,
+    "role": "station",
+    "size": [
+      1920,
+      1080
+    ],
+    "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+    "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+    "card": "HJ USB 2.0 Camera"
+  },
+  "fit_snapshot": {
+    "status": "draft_unvalidated",
+    "passed": false,
+    "reference": {
+      "center": [
+        315.40158329716434,
+        248.80391257957177
+      ],
+      "yaw": 155.2,
+      "imu": 0.3,
+      "frame": {
+        "sequence": 7508,
+        "role": "station",
+        "size": [
+          1920,
+          1080
+        ],
+        "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+        "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+        "card": "HJ USB 2.0 Camera"
+      }
+    },
+    "training_count": 4,
+    "validation_count": 0,
+    "jacobian_px_per_mm": [
+      [
+        0.8944582153708306,
+        0.08381179855009896
+      ],
+      [
+        -0.07010136666939334,
+        0.9187061283431085
+      ]
+    ],
+    "correction_mm_per_px": [
+      [
+        -1.1100584936563618,
+        0.10126850793620397
+      ],
+      [
+        -0.08470240383464271,
+        -1.0807601131210522
+      ]
+    ],
+    "samples": [
+      {
+        "actual_mm": [
+          0,
+          -40
+        ],
+        "estimated_mm": [
+          0.4246449861211869,
+          -40.85327055100916
+        ],
+        "residual_mm": 0.9530970556335483
+      },
+      {
+        "actual_mm": [
+          0,
+          30
+        ],
+        "estimated_mm": [
+          0.5661933148282461,
+          28.86230593198781
+        ],
+        "residual_mm": 1.2707960741780429
+      },
+      {
+        "actual_mm": [
+          60,
+          0
+        ],
+        "estimated_mm": [
+          59.65066287907967,
+          -0.36553987352704226
+        ],
+        "residual_mm": 0.5056241916592525
+      },
+      {
+        "actual_mm": [
+          -60,
+          0
+        ],
+        "estimated_mm": [
+          -60.34933712092033,
+          -0.3655398735270341
+        ],
+        "residual_mm": 0.5056241916592467
+      }
+    ],
+    "training_max_mm": 1.2707960741780429,
+    "training_rms_mm": 0.871009228709117,
+    "condition_number": 1.0310918523643253,
+    "imu_overridden_samples": 0,
+    "note": "训练残差不等于独立定位精度；未通过独立验收，不用于正式发布。"
+  },
+  "counted_as_formal_validation": false,
+  "reason": "Diagonal displacement exceeds current 60mm sample radius"
+}

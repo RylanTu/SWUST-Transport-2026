@@ -1,0 +1,29 @@
+{
+  "底座": {
+    "valid": true,
+    "solids": 1,
+    "box_mm": [
+      -6.5,
+      -21.5,
+      -6.5,
+      98.5,
+      64.5,
+      7.000000000000001
+    ],
+    "board_collisions": []
+  },
+  "上盖": {
+    "valid": true,
+    "solids": 1,
+    "box_mm": [
+      -6.5,
+      -21.5,
+      2.5,
+      98.5,
+      64.5,
+      31.5
+    ],
+    "board_collisions": []
+  },
+  "base_lid_overlap_mm3": 0.0
+}

@@ -147,7 +147,7 @@ class TravelRuntimeTests(unittest.TestCase):
             s.handle('#D,1,4,1,1120,50,6,180,0,0,6')
             self.assertEqual(decode(s.port.sent[-1])[:6],(1,4,6,500,380,1800))
 
-    def test_direct_depth_closes_with_no_new_image_then_waits_for_ack(self):
+    def test_direct_depth_requires_recent_aligned_target_then_waits_for_ack(self):
         c=calibration()
         c['indexed_search']=dict(validated=True,overview_enabled=False,direct_grasp=True,
             centers_xy_mm=[[150,0],[220,60],[220,-60]])
@@ -161,8 +161,11 @@ class TravelRuntimeTests(unittest.TestCase):
             s.telemetry_clock.update.side_effect=lambda tick, now: (now,'ok',0.)
             # No target lock: height alone must not close.
             self.assertFalse(s.direct_close_from_feedback(1,2,np.array([50.,40.,180.]),10.01))
-            s.indexed.center_only=True  # 实车中心跟踪也必须无需新图即可到高闭爪。
+            s.indexed.center_only=True
             s.indexed.direct_grasp_z=110.
+            self.assertFalse(s.direct_close_from_feedback(1,2,np.array([50.,40.,180.]),10.01))
+            s.indexed.tracking_stamp=10.02
+            s.indexed.tracking_point=s.geometry.tool(np.array([50.,40.,180.]))[:2,3]
             clock.return_value=10.04
             s.handle('#D,1,2,1,1040,50,39,180,0,0,5')
             self.assertEqual(decode(s.port.sent[-1])[2],1)
@@ -209,6 +212,7 @@ class TravelRuntimeTests(unittest.TestCase):
             self.assertEqual(frame['selected_uv'],frame['candidates_uv'][0])
             self.assertGreater(Path(folder,frame['frame']+'.jpg').stat().st_size,0)
             s.frame_archive.keep=1
+            s.frame_archive.interval=0  # 此用例验证帧与指令一致及轮换，采样节流另测。
             s.indexed_command(7,12,pose,1.04,[s.indexed.centers[0]],1.07,
                               np.zeros((480,640,3),np.uint8),pose.tolist())
             s.frame_archive.pending.join()

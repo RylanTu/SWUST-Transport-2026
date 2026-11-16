@@ -28,7 +28,7 @@ static void verify(const RawReturnPlan *p,const RawReturnGeometry *g,unsigned re
             assert(fabsf(push-previous_p)*10000/p->seconds<=g->push_rate+1);
             assert(fabsf(yaw-previous_y)*10000/p->seconds<=g->yaw_rate+1);
         }
-        if(yaw>175.201f && yaw<223.499f) assert(push>=109.999f);
+        if(yaw>175.201f && yaw<223.499f) assert(push>=g->tray_bypass_push-.001f);
         raw_return_xy(g,push,yaw,&x,&y);
         /* 独立枚举静止障碍相位±3度，验证不只检查最终点。 */
         if(remaining) for(j=0;j<14;j++) {
@@ -45,6 +45,11 @@ static void verify(const RawReturnPlan *p,const RawReturnGeometry *g,unsigned re
         right=raw_return_axis(p,p->knot[i]+1e-6f,j,&dr);
         assert(fabsf(left-right)<.01f && fabsf(dl-dr)<.1f);
     }
+    if(isfinite(p->gap)) {
+        /* 短路线的中间路点不能让两轴同时停住。 */
+        for(i=1;i+1<p->count;i++)
+            assert(fabsf(p->m[i][0])+fabsf(p->m[i][1])>.001f);
+    }
     {float v;
      assert(raw_return_progress(0,&v)==0 && v==0);
      assert(raw_return_progress(1,&v)==1 && v==0);}
@@ -53,11 +58,11 @@ static void verify(const RawReturnPlan *p,const RawReturnGeometry *g,unsigned re
 int main(void)
 {
     RawReturnGeometry g={242.6227512f,0,115.74828255f,1.059669354f,283.5f,1,
-        1,200,0,360,100,60,3,0,600,320,223.5f,110};
+        1,200,0,360,100,60,3,0,600,400,223.5f,55};
     const float poses[][2]={{35.89f,275.9f},{198.83f,294.4f},{131.71f,294.2f},
         {79.22f,287.6f},{77.9f,285.5f},{25.4f,283.5f}};
     RawReturnPlan p={0},other={0};
-    unsigned i,n,slot,reachable=0,accepted=0;
+    unsigned i,n,slot,reachable=0,accepted=0,shortcuts[3]={0};
     assert(fabsf(raw_return_stopped_phase(1.02f)-1.0471975512f)<.0001f);
     assert(fabsf(raw_return_stopped_phase(-1.08f)+1.0471975512f)<.0001f);
     assert(fabsf(raw_return_stopped_phase(-3.12f)+3.14159265359f)<.0001f);
@@ -73,10 +78,22 @@ int main(void)
             float push=(hypotf(x,y)-g.base)/g.scale,yaw=g.zero+atan2f(y,x)*57.2957795131f;
             assert(raw_return_fixed_slot(push,yaw,55,155.2f,&g,&p,&slot));
             assert(slot==i);
+            assert(!isfinite(p.gap));
+            assert(p.count==(slot==1?4U:3U)); ++shortcuts[i];
             verify(&p,&g,2);
         }
     }
+    printf("fixed blue routes by slot: %u/%u/%u of 25 each\n",shortcuts[0],shortcuts[1],shortcuts[2]);
+    assert(shortcuts[0]==25 && shortcuts[1]==25 && shortcuts[2]==25);
     g.cx+=10.f;
+    for(i=0;i<6;i++) {
+        assert(raw_return_fixed_slot(poses[i][0],poses[i][1],55,155.2f,&g,&p,&slot));
+        g.omega_deg_s=.01f; /* 禁用静盘捷径，获得原固定路线的时长。 */
+        assert(raw_return_fixed_slot(poses[i][0],poses[i][1],55,155.2f,&g,&other,&slot));
+        g.omega_deg_s=0.f;
+        assert(p.seconds<=other.seconds);
+        printf("fixed pose %u: %.0f -> %.0f ms\n",i,other.seconds*1000,p.seconds*1000);
+    }
     assert(raw_return_fixed_slot(199.53f,303.30f,55,155.2f,&g,&p,&slot));
     assert(raw_return_fixed_slot(0.97f,289.90f,55,155.2f,&g,&p,&slot));
     assert(p.q[0][0]==g.push_min && slot==0);
@@ -89,6 +106,11 @@ int main(void)
     assert(raw_return_fixed_slot(199.53f,303.30f,55,155.2f,&g,&p,&slot));
     assert(slot==1);
     verify(&p,&g,1);
+    /* 当前运行使用固定三停位：400度/秒已在上方逐段验证。
+     * 旧任意相位搜索器保持其原验证速度，不将其扩展为400度/秒保证。 */
+    puts("PASS: fixed three-stop paths at 400 deg/s");
+    g.yaw_rate=320.f;
+    g.tray_bypass_push=110.f; /* 旧任意相位规划器原配置。 */
     for(i=0;i<6;i++) for(n=0;n<3;n++) {
         assert(raw_return_fast(poses[i][0],poses[i][1],55,155.2f,.6f,n,&g,&p));
         verify(&p,&g,n);

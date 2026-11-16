@@ -1,9 +1,11 @@
-"""持料三圆远程计算入口：校验请求归属，失败回退原本地流程，不发送错误运动坐标。"""
+"""持料三圆远程计算入口：校验请求归属，失败不产生坐标，由调用方重试电脑。"""
 import json
+import math
 import os
 import time
 import uuid
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from keepalive_http import urlopen
 import numpy as np
 from station_refinement import current_refinement
 from station_batch_protocol import pack_frames, profile_digest, average_centers
@@ -67,9 +69,14 @@ def locate(cameras, camera, target):
                               data=pack_frames(blobs), headers={
                                   'Authorization': 'Bearer '+os.environ['SWUST_WORKER_TOKEN'],
                                   'X-Request-ID': request_id, 'X-Calibration': digest,
+                                  'X-Receipt-Required':'1',
                                   'X-Station-Refinement': current_refinement(),
                                   'Content-Type': 'application/octet-stream'})
             with urlopen(request, timeout=1.5) as response:
+                if response.accepted_id!=request_id:
+                    raise ValueError('STATION RECEIPT MISMATCH')
+                print('STATION_PC_ACCEPTED id=%s elapsed_ms=%.0f' %
+                      (request_id,(time.monotonic()-captured)*1000),flush=True)
                 payload = response.read(65537)
             if len(payload) > 65536 or time.monotonic()-captured > 1.5:
                 raise TimeoutError('STATION REMOTE STALE')
@@ -87,10 +94,14 @@ def locate(cameras, camera, target):
             print('STATION_REMOTE id=%s total_ms=%.0f capture_ms=%.0f transfer_compute_ms=%.0f center=%.3f,%.3f' %
                   (request_id, (time.monotonic()-started)*1000, (captured-sampling)*1000,
                    (time.monotonic()-captured)*1000, *center), flush=True)
+            angle = reply.get('angle_deviation_deg')
+            if type(angle) in (int, float) and math.isfinite(angle) and -90 <= angle <= 90:
+                cameras.station_angle_deviation_deg = angle
+                print('STATION_ANGLE source=pc deviation_deg=%+.2f' % angle, flush=True)
             return center
     except StationImageRejected:
         raise
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
-        print('STATION_REMOTE_FALLBACK %s: %s' % (type(exc).__name__, exc), flush=True)
+        print('STATION_REMOTE_FAILED %s: %s' % (type(exc).__name__, exc), flush=True)
         close(cameras)
         return None

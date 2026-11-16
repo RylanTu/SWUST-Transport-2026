@@ -1,0 +1,954 @@
+{
+  "files": 920,
+  "formats": {
+    ".step": 45,
+    ".zip": 2,
+    ".docx": 2,
+    ".png": 26,
+    ".md": 10,
+    ".py": 12,
+    ".json": 24,
+    ".txt": 31,
+    ".sldasm": 36,
+    ".sldprt": 667,
+    ".brep": 19,
+    ".stl": 27,
+    ".27": 1,
+    ".pyc": 1,
+    ".dwg": 3,
+    ".cs": 12,
+    ".pdf": 1,
+    ".svg": 1
+  },
+  "empty": [
+    "工创搬运\\fort.27"
+  ],
+  "duplicates": [
+    {
+      "bytes_each": 1924,
+      "paths": [
+        "传感器安装Demo-20261015\\build-log.txt",
+        "传感器安装Demo-20261015 - 副本\\build-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 2297,
+      "paths": [
+        "传感器安装Demo-20261015\\delivery-log.txt",
+        "传感器安装Demo-20261015 - 副本\\delivery-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 63,
+      "paths": [
+        "传感器安装Demo-20261015\\final-reopen-log.txt",
+        "传感器安装Demo-20261015 - 副本\\final-reopen-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 180,
+      "paths": [
+        "传感器安装Demo-20261015\\pack-log.txt",
+        "传感器安装Demo-20261015 - 副本\\pack-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 357,
+      "paths": [
+        "传感器安装Demo-20261015\\reopen-log.txt",
+        "传感器安装Demo-20261015 - 副本\\reopen-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 59,
+      "paths": [
+        "传感器安装Demo-20261015\\verify-log.txt",
+        "传感器安装Demo-20261015 - 副本\\verify-log.txt"
+      ]
+    },
+    {
+      "bytes_each": 817102,
+      "paths": [
+        "传感器安装Demo-20261015\\光流安装底视图.png",
+        "传感器安装Demo-20261015 - 副本\\光流安装底视图.png"
+      ]
+    },
+    {
+      "bytes_each": 258177,
+      "paths": [
+        "传感器安装Demo-20261015\\前方光流安装_DEMO.png",
+        "传感器安装Demo-20261015 - 副本\\前方光流安装_DEMO.png"
+      ]
+    },
+    {
+      "bytes_each": 830070,
+      "paths": [
+        "传感器安装Demo-20261015\\夹爪相机安装近景.png",
+        "传感器安装Demo-20261015 - 副本\\夹爪相机安装近景.png"
+      ]
+    },
+    {
+      "bytes_each": 269188,
+      "paths": [
+        "传感器安装Demo-20261015\\夹爪随动相机与补光_DEMO.png",
+        "传感器安装Demo-20261015 - 副本\\夹爪随动相机与补光_DEMO.png"
+      ]
+    },
+    {
+      "bytes_each": 503785,
+      "paths": [
+        "传感器安装Demo-20261015\\整车安装预览.png",
+        "传感器安装Demo-20261015 - 副本\\整车安装预览.png"
+      ]
+    },
+    {
+      "bytes_each": 965,
+      "paths": [
+        "原弧保厚夹爪Demo-20261016\\几何检查.json",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\原弧保厚夹爪同步20261016\\几何检查.json"
+      ]
+    },
+    {
+      "bytes_each": 402304,
+      "paths": [
+        "原弧保厚夹爪Demo-20261016\\原弧保厚夹爪.step",
+        "传感器安装Demo-20261015 - 副本\\生成件\\原弧保厚夹爪.step"
+      ]
+    },
+    {
+      "bytes_each": 1360603,
+      "paths": [
+        "原弧保厚夹爪Demo-20261016\\原弧保厚夹爪_打印朝向.stl",
+        "传感器安装Demo-20261015 - 副本\\生成件\\原弧保厚夹爪_打印朝向.stl"
+      ]
+    },
+    {
+      "bytes_each": 2884,
+      "paths": [
+        "原弧保厚夹爪Demo-20261016\\说明.md",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\原弧保厚夹爪同步20261016\\零件说明.md"
+      ]
+    },
+    {
+      "bytes_each": 94139,
+      "paths": [
+        "四川省规则部件\\三分之一圆台 - 副本.SLDPRT",
+        "四川省规则部件\\三分之一圆台.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 227864,
+      "paths": [
+        "四川省规则部件\\四爪夹爪环形.SLDPRT",
+        "工创搬运\\四爪夹爪环形.SLDPRT",
+        "环形夹爪视野优化Demo-20261016\\四爪夹爪环形_原厚度保留.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 316134,
+      "paths": [
+        "工创搬运\\四爪夹爪 4mm.SLDPRT",
+        "传感器安装Demo-20261015\\整车\\DEMO_四爪夹爪 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_四爪夹爪 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 107198,
+      "paths": [
+        "工创搬运\\轮子安装限位器2.SLDPRT",
+        "工创搬运\\打印件清单\\轮子安装限位器2.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 153,
+      "paths": [
+        "JetsonNano紧凑外壳Demo-底座包边版-20261016\\SolidWorks原生\\转换检查.txt",
+        "JetsonNano紧凑外壳Demo-底座包边版-20261016\\SolidWorks原生定稿\\转换检查.txt"
+      ]
+    },
+    {
+      "bytes_each": 121164,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_100mm联轴器.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_100mm联轴器.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 2576322,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮右.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_100mm麦克纳姆轮右.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 2555822,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_100mm麦克纳姆轮左.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_100mm麦克纳姆轮左.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 195346,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_2GT-20齿内孔5同步轮惰轮槽11.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_2GT-20齿内孔5同步轮惰轮槽11.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 176057,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_2GT-20齿内孔5同步轮槽11.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_2GT-20齿内孔5同步轮槽11.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 144061,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_2GT同步带中心距220(实际220.1)带长480宽10.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_2GT同步带中心距220(实际220.1)带长480宽10.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 126780,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_42步进电机支架.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_42步进电机支架.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 89328,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_9000mah锂电池12A.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_9000mah锂电池12A.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 263411,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_C100摄像头.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_C100摄像头.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 77139,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2.5x5铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2.5x5铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 151446,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2.5x8内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2.5x8内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 135248,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x10内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x10内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 75823,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x10扁平头螺丝.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 75836,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x10铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x10铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 85463,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x12内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x12内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 75857,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x12扁平头螺丝.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x12扁平头螺丝.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 137306,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x14内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x14内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 147796,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x6内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x6内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 100528,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x6扁平头螺丝.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 160511,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x8x0.5垫片.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x8x0.5垫片.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 137437,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2x8内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2x8内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 173473,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M2螺母.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M2螺母.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 119778,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x10x6扁平头螺丝.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 202705,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x10螺丝杯头内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 83524,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x10铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x10铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 167971,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x12螺丝杯头内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 86025,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x15铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x15铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 75782,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x16铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x16铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 67123,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x20 D5铝柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x20 D5铝柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 96917,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x25(1)铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x25(1)铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 80394,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x25铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x25铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 73781,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x40铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x40铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 73693,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x60铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x60铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 201947,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x6螺丝杯头内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 101692,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x7铜柱.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x7铜柱.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 196203,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x8-H8x22铝合金方条四牙孔.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 165244,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x8x0.5垫片.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x8x0.5垫片.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 129599,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x8x6扁平头螺丝.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 202720,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3x8螺丝杯头内六角.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 90025,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_M3螺母.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_M3螺母.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 158758,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_MGN7C标准块.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_MGN7C标准块.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 139041,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨225mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_MGN7直线导轨225mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 152207,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_MGN7直线导轨295mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_MGN7直线导轨295mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 277436,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_ov5647摄像头.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_ov5647摄像头.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 326858,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_串口屏4.3寸.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_串口屏4.3寸.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 342860,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_串口屏固定板.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_串口屏固定板.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 615434,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_从动同步轮固定架3A1.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_从动同步轮固定架3A1.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 270380,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_升降台固定板3A.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_升降台固定板3A.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 199240,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_升降台转接板3A.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_升降台转接板3A.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 401881,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_单轴舵机.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_单轴舵机.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 232566,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_四爪夹爪环形.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_四爪夹爪环形.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 691935,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_固定基准板3A 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_固定基准板3A 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 459643,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_圆柱齿轮20×2.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_圆柱齿轮20×2.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 205941,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_对锁螺丝2x8-3.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 182340,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_对锁螺丝4x25-5.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_对锁螺丝4x25-5.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 166039,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_平台垫块支撑 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_平台垫块支撑 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 213355,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_平推电机固定板35电机.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_平推电机固定板35电机.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 106526,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_平推转线板3.1.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_平推转线板3.1.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 149206,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_平面滚针轴承45x65x5.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_平面滚针轴承45x65x5.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 468077,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_底板3A 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_底板3A 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 465131,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_手爪固定板.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_手爪固定板.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 368701,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_手爪舵机固定架.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_手爪舵机固定架.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 111833,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_指示面板3A.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_指示面板3A.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 228966,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_旋转舵机金属主舵盘.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_旋转舵机金属主舵盘.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 227891,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_树莓派5V稳压板.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_树莓派5V稳压板.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 179103,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_法兰联轴器步进电机5mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_法兰联轴器步进电机5mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 325986,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_直线导轨转接板 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\改造备份-20261019-导轨转接板延长25mm\\DEMO_直线导轨转接板 4mm_修改前.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 453951,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_直线导轨转接板侧板 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_直线导轨转接板侧板 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 238311,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_红物块.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_红物块.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 148640,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_置物盘2A垫高.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_置物盘2A垫高.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 417708,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_置物盘3A.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_置物盘3A.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 476477,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_舵机固定小板3A 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_舵机固定小板3A 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 131415,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_英伟达Jetson Nano.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_英伟达Jetson Nano.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 464463,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_配重盒底板.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_配重盒底板.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 567428,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_锁紧固定板3A 4mm.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_锁紧固定板3A 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 325840,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_集成板.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_集成板.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 482706,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_齿条模数2x20 40齿.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_齿条模数2x20 40齿.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 396822,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 右爪.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_齿轮20x1.25 右爪.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 440699,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 左爪.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_齿轮20x1.25 左爪.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 493123,
+      "paths": [
+        "传感器安装Demo-20261015\\整车\\DEMO_齿轮20x1.25 舵机法兰盘.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_齿轮20x1.25 舵机法兰盘.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 61326,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\F7QX01_板径29_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\F7QX01_板径29_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 59540,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\F7QX01_镜头_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\F7QX01_镜头_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 60817,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\USB相机板_35x35x8_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\USB相机板_35x35x8_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 83073,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\光流圆形承座_DEMO.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\光流圆形承座_DEMO.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 92524,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\前方光流安装_DEMO.SLDASM",
+        "传感器安装Demo-20261015 - 副本\\生成件\\前方光流安装_DEMO.SLDASM"
+      ]
+    },
+    {
+      "bytes_each": 78769,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\前方延长平台_76x46_DEMO_孔位待定.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\前方延长平台_76x46_DEMO_孔位待定.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 57539,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\右扩散片_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\右扩散片_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 58020,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\右柔光灯_10x26_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\右柔光灯_10x26_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 77509,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\夹爪随动相机与补光_DEMO.SLDASM",
+        "传感器安装Demo-20261015 - 副本\\生成件\\夹爪随动相机与补光_DEMO.SLDASM"
+      ]
+    },
+    {
+      "bytes_each": 56906,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\左扩散片_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\左扩散片_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 58905,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\左柔光灯_10x26_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\左柔光灯_10x26_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 101435,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\摄像头.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\摄像头.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 176632,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\摄像头支架.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\摄像头支架.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 78007,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\相机外侧托架_V4_DEMO_需加长螺栓.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\相机外侧托架_V4_DEMO_需加长螺栓.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 56950,
+      "paths": [
+        "传感器安装Demo-20261015\\生成件\\相机镜头_直径14_占位.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\生成件\\相机镜头_直径14_占位.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 2886,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\检查Demo.cs",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\检查Demo.cs"
+      ]
+    },
+    {
+      "bytes_each": 7142,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\生成Demo.cs",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\生成Demo.cs"
+      ]
+    },
+    {
+      "bytes_each": 2513,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\相机托架V2.cs",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\相机托架V2.cs"
+      ]
+    },
+    {
+      "bytes_each": 2489,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\相机托架V3.cs",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\相机托架V3.cs"
+      ]
+    },
+    {
+      "bytes_each": 2486,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\相机托架V4.cs",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\相机托架V4.cs"
+      ]
+    },
+    {
+      "bytes_each": 90248,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\早期托架\\相机U形托架_DEMO_孔位待定.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\早期托架\\相机U形托架_DEMO_孔位待定.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 80739,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\早期托架\\相机侧跨托架_V2_DEMO_孔位待定.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\早期托架\\相机侧跨托架_V2_DEMO_孔位待定.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 79028,
+      "paths": [
+        "传感器安装Demo-20261015\\设计记录\\早期托架\\相机外侧托架_V3_DEMO_需加长螺栓.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\设计记录\\早期托架\\相机外侧托架_V3_DEMO_需加长螺栓.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 326921,
+      "paths": [
+        "传感器安装Demo-20261015 - 副本\\改造备份-20261019-导轨转接板延长25mm\\转接板_延长25mm_工作副本.SLDPRT",
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_直线导轨转接板 4mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 255152,
+      "paths": [
+        "传感器安装Demo-20261015 - 副本\\整车\\DEMO_原弧保厚夹爪.SLDPRT",
+        "原弧保厚夹爪Demo-20261016\\SolidWorks\\原弧保厚夹爪.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 12844628,
+      "paths": [
+        "传感器安装Demo-20261015 - 副本\\行程改造测试-20261018\\stow_0.step",
+        "传感器安装Demo-20261015 - 副本\\行程改造测试-20261018\\收拢投影测试\\伸缩总成.step"
+      ]
+    },
+    {
+      "bytes_each": 115584,
+      "paths": [
+        "工创搬运\\省赛决赛准备\\A 三角形\\倒三角\\右爪调整垫片(三角形外接圆50)板材5mm.SLDPRT",
+        "工创搬运\\省赛决赛准备\\A 三角形\\正三角\\右爪调整垫片(三角形外接圆50)板材5mm.SLDPRT"
+      ]
+    },
+    {
+      "bytes_each": 101211,
+      "paths": [
+        "工创搬运\\省赛决赛准备\\A 三角形\\倒三角\\左爪调整垫片(三角形外接圆50)板材5mm.SLDPRT",
+        "工创搬运\\省赛决赛准备\\A 三角形\\正三角\\左爪调整垫片(三角形外接圆50)板材5mm.SLDPRT"
+      ]
+    }
+  ],
+  "zip_checks": [
+    [
+      "start_jig_300_20261109.zip",
+      "OK"
+    ],
+    [
+      "start_jig_300_v2_20261109.zip",
+      "OK"
+    ]
+  ],
+  "folder_bytes": {
+    "1A整车第三版装配A.STEP": 21418615,
+    "start_jig_300_20261109.zip": 377767,
+    "start_jig_300_v2_20261109.zip": 273522,
+    "文件说明.docx": 10714,
+    "JetsonNano紧凑外壳Demo-底座包边版-20261016": 255921248,
+    "start_jig_300_20261109": 1911080,
+    "start_jig_300_v2_20261109": 1378631,
+    "传感器安装Demo-20261015": 51298709,
+    "传感器安装Demo-20261015 - 副本": 377686380,
+    "保厚圆弧夹爪Demo-20261016": 2039493,
+    "原弧保厚夹爪Demo-20261016": 3527622,
+    "四川省规则部件": 13558106,
+    "工创搬运": 186761580,
+    "打印": 507352,
+    "环形夹爪视野优化Demo-20261016": 3580796,
+    "麦轮紧凑联轴器Demo-20261018": 25610539
+  }
+}

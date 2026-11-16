@@ -43,6 +43,8 @@ def start():
 
     from dynamic_pick_service import DynamicPickService
     from dynamic_inference import calibration_digest
+    from release_identity import source_digest
+    expected_source = source_digest(ROOT/'vision')
     config=ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json'
     token_file=ROOT/'tmp/station-motion-token.txt'
     token=token_file.read_text().strip()
@@ -54,7 +56,8 @@ def start():
             return json.load(response)
     try: state=health()
     except OSError: state=None
-    if state is not None and state.get('dynamic_calibration_sha256')!=expected:
+    if state is not None and (state.get('dynamic_calibration_sha256')!=expected
+                              or state.get('source_sha256')!=expected_source):
         if state.get('serial_owner') is not False or 'dynamic-v2' not in state.get('capabilities',[]):
             raise RuntimeError('18983不是无串口抓取服务，未终止')
         stop_owned_worker()
@@ -71,13 +74,14 @@ def start():
                 '--port','18983','--token-file',str(token_file),
                 '--dynamic-calibration',str(config),'--raw-pick-trial'],
                 cwd=ROOT,stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        (folder/'worker.pid').write_text(str(proc.pid))
         for _ in range(40):
             if proc.poll() is not None: raise RuntimeError('抓取电脑服务退出，请检查output/raw-pick-worker/stderr.log')
             try: state=health();break
             except OSError: time.sleep(.25)
         else: raise RuntimeError('抓取电脑服务启动超时')
         (folder/'worker.pid').write_text(str(proc.pid))
-    if (state.get('dynamic_calibration_sha256')!=expected or state.get('serial_owner') is not False
+    if (state.get('dynamic_calibration_sha256')!=expected or state.get('source_sha256')!=expected_source or state.get('serial_owner') is not False
             or 'dynamic-v2' not in state.get('capabilities',[])):
         raise RuntimeError('18983存在配置不一致的服务，未终止未知进程')
     print('PC raw-pick worker ready: 18983; calibration '+expected)

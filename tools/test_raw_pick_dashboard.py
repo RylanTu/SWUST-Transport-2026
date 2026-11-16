@@ -12,28 +12,41 @@ import motion_vision_ui as ui
 from vision_display_state import compute_location,visual_stage,select_task
 
 
+ROUTING=b'SWUST_QR_WORKER_URL=http://192.168.137.1:18978\nSWUST_STATION_BATCH_URL=http://192.168.137.1:18982\nSWUST_STATION_LOCAL_BATCH=0\n'
+
 class DashboardTests(unittest.TestCase):
+    def test_algorithm_module_change_triggers_deployment(self):
+        from release_identity import source_manifest
+        config=(ui.ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_bytes()
+        for name in ('material_circle_fast.py','vision_capture.py','pick_cadence.py','recognition.py'):
+            c=MagicMock();manifest=source_manifest(ui.ROOT/'vision');manifest[name]='old'
+            c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.side_effect=[config,ROUTING,json.dumps(manifest).encode()]
+            with self.subTest(name=name),patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
+                 patch.object(ui,'command',return_value='active'),patch('start_hybrid_workers.start') as start, \
+                 patch('start_station_batch_worker.main'),patch.object(ui.subprocess,'run',return_value=Mock(returncode=0,stdout='ok')) as run:
+                ui.deploy(Mock());start.assert_called_once();run.assert_called_once()
+
     def test_active_trial_connect_does_not_deploy_or_restart(self):
         c=MagicMock()
         config=(ui.ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json').read_bytes()
         manifest={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (ui.ROOT/'vision').glob('*.py')}
-        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.side_effect=[config,json.dumps(manifest).encode()]
+        c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.side_effect=[config,ROUTING,json.dumps(manifest).encode()]
         with patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
-             patch.object(ui,'command',return_value='active'),patch('start_raw_pick_worker.start'), \
+             patch.object(ui,'command',return_value='active'),patch('start_hybrid_workers.start'), \
              patch('start_station_batch_worker.main'), \
              patch.object(ui.subprocess,'run') as run:
             ui.deploy(Mock())
             run.assert_not_called()
-        c.close.assert_called_once()
+        self.assertEqual(c.close.call_count,2)
 
     def test_active_trial_different_config_deploys(self):
         c=MagicMock()
         c.open_sftp.return_value.__enter__.return_value.file.return_value.__enter__.return_value.read.return_value=b'{}'
         with patch.object(ui,'raw_pick_mode',return_value=True),patch.object(ui,'connect',return_value=(c,'secret')), \
-             patch.object(ui,'command',return_value='active'),patch('start_raw_pick_worker.start') as start, \
+             patch.object(ui,'command',return_value='active'),patch('start_hybrid_workers.start') as start, \
              patch('start_station_batch_worker.main'),patch.object(ui.subprocess,'run',return_value=Mock(returncode=0,stdout='ok')) as run:
             ui.deploy(Mock())
-            start.assert_not_called()
+            start.assert_called_once()
             run.assert_called_once()
 
     def test_grasp_stage_and_task(self):

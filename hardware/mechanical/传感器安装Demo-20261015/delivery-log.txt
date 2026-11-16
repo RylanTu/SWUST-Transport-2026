@@ -1,0 +1,28 @@
+EntrySave=True e=0 w=0
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X42_L40Motor.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X42_V1.2_PCB.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Board.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Open CASCADE STEP translator 6.8 2.1.1.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Next.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ts-1145a-b-a_White.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\J6.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\User_Library-XH2_54-4P-AW.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\J3.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\XH2.54-8P_H.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\XH2.54-8P_H-1.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\J1.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\6308926992.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Extruded.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\6308926832.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Extruded-0.step.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\Enter.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\42_STEPPER_MOTOR.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\SHIM_3x7x3.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\M3x6mm_Phillips.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X42_V1.2.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\WIRE_2.54.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X35_L40Motor.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X35_V1.2_PCB.step.STEP.SLDASM
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\35_STEPPER_MOTOR.STEP.SLDPRT
+EXTERNAL|C:\Users\Rylan\AppData\Local\Temp\swx20732\IC~~\ZDT_X35_V1.2.STEP.SLDPRT
+ExternalDependencies=26

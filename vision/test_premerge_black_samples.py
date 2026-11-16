@@ -26,6 +26,11 @@ class BlackShadowSamples(unittest.TestCase):
         self.assertLess(abs(rows[0]['r']-36),2)
         self.assertTrue(candidate_region_is_full(self.frame,rows[0],'5',recognition.color_mask))
 
+    def test_fast_tracking_retains_body_recovery(self):
+        rows=recognition.material_top_circles(self.frame,36,True,15,'5',fast_search=True)
+        self.assertEqual(len(rows),1)
+        self.assertLess(np.hypot(rows[0]['u']-324,rows[0]['v']-268),3)
+
     def test_dim_and_soft_edges_keep_top_center(self):
         from raw_color_first import pending_circles
         samples=[(self.frame,(324,268))]

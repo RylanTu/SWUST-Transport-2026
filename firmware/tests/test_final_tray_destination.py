@@ -18,6 +18,7 @@ HARNESS = r'''
 static float current_push,current_yaw;
 static int current_lift,match_stats;
 static uint8_t tray_clearance_pending,nav_tray_center_stowed;
+static uint8_t ground_depart_after_yaw;
 #define YAW_HOME_ANGLE_DEG 90
 
 static unsigned tray_slot,releases,slide_retracts;

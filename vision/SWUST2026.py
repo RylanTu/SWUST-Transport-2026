@@ -107,7 +107,7 @@ class VisionService:
                 time.sleep(20)
                 os.execl(sys.executable, sys.executable, *sys.argv)
                 return
-            if self.dynamic is not None and self.dynamic.reader is not None and not command.startswith(('#D,', '#X,', '#A,')):
+            if self.dynamic is not None and self.dynamic.reader is not None and not command.startswith(('#D,', '#X,', '#A,', '#T,')):
                 self.dynamic.cancel()
             if command.startswith("#H,"):
                 from held_station_profile import load_held_station

@@ -1,0 +1,4 @@
+SolidWorks 34.0.0
+底座 save=True errors=0 warnings=0 bodies=1
+上盖 save=True errors=0 warnings=0 bodies=1
+assembly save=True errors=0 warnings=0

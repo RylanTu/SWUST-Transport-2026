@@ -125,15 +125,15 @@
     }
   },
   "limits": {
-    "max_frame_age": 0.3,
-    "max_prediction": 0.6,
+    "max_frame_age": 0.5,
+    "max_prediction": 0.8,
     "max_target_speed": 500,
     "max_prediction_error": 20,
     "capture_error": 4.0,
     "capture_relative_speed": 10,
     "stable_seconds": 0.08,
     "close_seconds": 0.3,
-    "timeout_seconds": 40.0,
+    "timeout_seconds": 20.0,
     "lift_clearance": 50,
     "approach_error": 30,
     "descent_rate": 100,
@@ -145,22 +145,22 @@
     "validated": false,
     "rule_layout": {
       "center_xy_mm": [
-        232.62275120270732,
+        232.6227512027,
         0
       ],
       "near_direction_deg": 180
     },
     "centers_xy_mm": [
       [
-        132.62275120270732,
+        132.6227512027,
         1.2246467991473532e-14
       ],
       [
-        282.6227512027073,
+        282.6227512027,
         -86.60254037844386
       ],
       [
-        282.62275120270726,
+        282.6227512027,
         86.60254037844388
       ]
     ],
@@ -171,27 +171,44 @@
     "stop_spread_mm": 2.5,
     "stop_speed_mm_s": 10,
     "restart_mm": 4.5,
-    "move_seconds": 4,
-    "dwell_seconds": 4,
+    "move_seconds": 4.0,
+    "dwell_seconds": 4.0,
     "next_stop_wait_seconds": 8,
     "overview_enabled": true,
     "source": "四川省2026规则第4页图2；盘直径300mm、物块圆周直径200mm、间隔120度",
     "assumptions": [
-      "车身前后300mm，用户确认车边距盘边40mm",
       "回转中心朝盘偏置97.3772487973mm",
       "回转中心与盘心横向对齐",
       "靠车一块、远侧两块；初始名义位置，仅用于视觉搜索",
-      "相对40mm间距基准，导航点朝圆盘北移10mm"
+      "固件几何：盘沿伸入90mm，车边净距30mm，导航y=250mm"
     ],
     "installation_geometry": {
-      "body_half_length_mm": 150,
+      "body_half_length_mm": 150.0,
       "body_disk_edge_gap_mm": 30.0,
-      "disk_radius_mm": 150,
-      "pivot_forward_offset_mm": 97.37724879729268
+      "disk_radius_mm": 150.0,
+      "pivot_forward_offset_mm": 97.3772487973,
+      "disk_field_intrusion_mm": 90.0,
+      "reference_disk_intrusion_mm": 90.0,
+      "reference_navigation_y_mm": 250.0,
+      "reference_body_edge_clearance_mm": 30.0,
+      "navigation_y_mm": 250.0,
+      "disk_center_forward_mm": 232.6227512027
+    },
+    "require_stopped_grasp": false,
+    "timeout_skip_enabled": true,
+    "pick_timeout_seconds": 20,
+    "cadence": {
+      "enabled": false,
+      "move_seconds": 4.0,
+      "dwell_seconds": 4.0,
+      "pick_budget_seconds": 1.5,
+      "margin_seconds": 0.3
     },
     "direct_grasp": true,
     "center_only": true,
     "circular_search": false,
+    "loss_return_overview": false,
+    "orbit_direction_search": true,
     "descent_by_stop_mm": {
       "0": 45.0
     }
@@ -663,7 +680,7 @@
     ]
   },
   "push_scale": 1.059669354,
-  "worker_url": "http://192.168.137.1:18983",
+  "worker_url": null,
   "installation": {
     "tool_origin": "夹爪底端中心",
     "neck_length_mm": 8,
@@ -685,9 +702,9 @@
     "disk": "规则名义点+车边距盘边30mm（按停车点偏移推算），最终抓取用视觉目标"
   },
   "source_sha256": {
-    "firmware/app/robot_config.h": "eaa0ad5fb8ed624dad5dc9bee7d65a3ea0048224236a1d33b904bdcab18534a0",
+    "firmware/app/robot_config.h": "2c33ff19e0086cdcda15c45895bbc52b7c508ca80ee44b5b26c8d9c0c5f869fe",
     "output/two-camera-calibration-20261029/dot_grasp_mapping.trial.json": "60dd4decb2876ae1062914a376d8d46fc63fd9a613d17c158d08eb8bfc3e146d",
-    "output/two-camera-calibration-20261029/indexed_search.rule-trial.json": "a66a1896a0451ed1f4144d2f14a00ab9c8371d4a360ba47a19385b1fae33db38",
+    "output/two-camera-calibration-20261029/indexed_search.rule-trial.json": "208d73bc0245fcee8ce42dd86181c6ecb9b5ae2682a54d605ce842d2c3679960",
     "output/two-camera-calibration-20261029/arm_servo_positions.json": "b41b4af80170d2c2737e9e63e567c3fdad0a6559415402a7fea1f5f57868ff7c"
   },
   "dot_mapping_evidence": {

@@ -12,7 +12,7 @@ class RetryTests(unittest.TestCase):
    data=dict(request_id=headers['x-request-id'],calibration_sha256=headers['x-calibration'])
    if count[0]<=failures:data.update(ok=False,error='STATION UNSTABLE')
    else:data.update(ok=True,centers=[[300,240]]*5,center=[300,240])
-   result=Mock();result.__enter__=Mock(return_value=result);result.__exit__=Mock(return_value=False);result.read.return_value=json.dumps(data).encode();return result
+   result=Mock();result.accepted_id=headers['x-request-id'];result.__enter__=Mock(return_value=result);result.__exit__=Mock(return_value=False);result.read.return_value=json.dumps(data).encode();return result
   with patch('station_remote.prepare',return_value=capture),patch('station_remote.urlopen',side_effect=response),patch.dict(os.environ,SWUST_STATION_BATCH_URL='http://localhost',SWUST_WORKER_TOKEN='test'):
    if failures>=3:
     with self.assertRaises(StationImageRejected):locate(cameras,{},[300,240])

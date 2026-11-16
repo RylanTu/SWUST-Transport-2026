@@ -10,6 +10,7 @@ functions='\n'.join(c_function(s,n) for n in ('tray_platform_for_slot','process_
 raw=read_inline(ROOT/'firmware/app/main.c','raw_color_first.h')
 harness=r'''
 #include <assert.h>
+static unsigned char ground_depart_after_yaw;
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,6 +40,7 @@ static TaskPlan *active;
 static unsigned active_batch,mode,step,departure,raw_grips,raw_releases,closed,tray,waits,solves;
 static void hmi_show_stats(MatchStats *s,const char *text) {(void)s;(void)text;}
 static void hmi_show_vision_state(const char *text) {(void)text;}
+static int arm_lift_release_ready(void) {return 1;}
 static int align_station(int a,int b) {(void)a;(void)b;return 1;}
 static int station_prepare_first_piece(unsigned platform,unsigned slot,unsigned stage,unsigned coarse,unsigned fine) {assert(stage==mode && step==0 && platform==1 && slot>=1 && slot<=3 && coarse && fine);return 1;}
 static int placement_stage_ready(int a) {(void)a;return 1;}
@@ -48,10 +50,12 @@ static uint8_t expected_slot(unsigned i) {
  return active->temp_slot_by_color[active->color_order[1][i]];
 }
 static void nav_depart_after_last_piece(void) {
+ assert(!ground_depart_after_yaw);
  assert(step==(mode==0?6:3));++departure;
 }
 static void place_from_platform(uint8_t platform,uint8_t slot,uint8_t stage,float next,uint8_t next_platform) {
  unsigned i=step;assert(i<3 && stage==mode && platform==i+1 && slot==expected_slot(i));
+ assert(ground_depart_after_yaw==(mode!=0 && i==2));
  assert(next_platform==(i<2?i+2:1));
  if(mode==0 && i==2) assert(next==placement_rough_pickup[expected_slot(0)-1].yaw_command_deg);
  else assert(next==((mode==2 && i==2)?YAW_HOME_ANGLE_DEG:placement_tray.yaw_command_deg));

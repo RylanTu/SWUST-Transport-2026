@@ -1,0 +1,4 @@
+SW=34.0.0
+原弧保厚夹爪 bodies=1 bodycheck=0 save=0,0
+物块包络_配合验证 bodies=1 bodycheck=0 save=0,0
+Assembly components=3 save=0,0

@@ -3,6 +3,11 @@
 #include <stdint.h>
 /* 仅首批试抓入口。关闭时进入下方配置选择的完整流程。 */
 #define NAV_RAW_PICK_TEST 0
+/* 1：两批正常路线与伸出/回转准备照常，仅跳过两次原料抓取。
+ * 第一批粗加工放取→暂存平放，第二批粗加工放取→暂存码垛→回库。
+ * 仍扫码确定任务；测试默认各批车盘有料，不自动补料或等待人工补料。
+ * 0：恢复原来的两批完整比赛流程。与网页放置标定模式独立。 */
+#define NAV_PRELOADED_PLACE_TEST 0
 /* 原料区原地调试：优先进入G协议，底盘不跑路线；由上位机逐次发机械臂动作。
  * 关闭后恢复原二号出发试抓入口；路线、倍率和转弯补偿不变。 */
 #define STATIC_RAW_PICK_DEBUG_MODE 0
@@ -291,11 +296,12 @@
 #define DYNAMIC_GRASP_TIMEOUT_MS 40000U
 #define DYNAMIC_GRASP_FEEDBACK_MS 120U
 /* 图像年龄在Jetson发送结果时计算；回包往返包含计算时间，二者重叠。
- * 各自最多300ms，不能把两者相加再用旧160ms阈值重复扣除计算预算。
- * 命令断供留一个40ms遥测周期；编码器反馈仍独立限制120ms。 */
-#define DYNAMIC_GRASP_IMAGE_AGE_MS 300U
-#define DYNAMIC_GRASP_REPLY_RTT_MS 300U
-#define DYNAMIC_GRASP_COMMAND_MS 340U
+ * 各自最多500ms，不能把两者相加后重复扣除计算预算。
+ * 双向断流统一600ms（对应视觉COMMAND_GAP_SECONDS），按各自收到有效报文计时；
+ * 同步计算结束不续期。编码器反馈仍独立限制120ms，单块总超时不变。 */
+#define DYNAMIC_GRASP_IMAGE_AGE_MS 500U
+#define DYNAMIC_GRASP_REPLY_RTT_MS 500U
+#define DYNAMIC_GRASP_COMMAND_MS 600U
 #define DYNAMIC_GRASP_ENCODER_PULSES_PER_REV 3200.0f
 /* 1使用原始旋转PID；平移控制器独立。 */
 #define NAV_TURN_LEGACY_PROFILE 1
@@ -463,12 +469,42 @@ extern const float NAV_DISTANCE_TEST_DISTANCE_MM;
  * 原先依靠让位得到的旋转边界结论不再适用，实际旋转净空需复核。
  * 暂存侧整列累计左移60mm（较上一版减少20mm），进出路径共用新坐标，不追加到站偏移或离站退回。 */
 #define NAV_TEMP_ROAD_INSET_MM 15
-#define NAV_RAW_NORTH_SHIFT_MM 10
-#define NAV_RAW_ROAD_INSET_MM (-15 - NAV_RAW_NORTH_SHIFT_MM)
+/* 原料转盘最靠场内的盘沿，距场地边界的垂直距离，单位mm。
+ * 实测75～85mm时只改此参数；不是盘高，也不是物块轨道半径。
+ * 以旧实车摆放90mm、Keil道路行y=250为基准，盘沿改变多少，整行同步移动多少。
+ * 默认80对应y=240，保持原相对抓取距离。视觉配置读取同组实测基准。 */
+#define RAW_DISK_FIELD_INTRUSION_MM 90
+#define RAW_REFERENCE_DISK_INTRUSION_MM 90
+#define RAW_REFERENCE_NAV_Y_MM 250
+/* 实测净距40mm，后来道路朝盘北移10mm，旧运行配置据此取30mm。
+ * 用户确认视觉继续使用30mm间距；导航使用Keil旧值作相对平移基准。 */
+#define RAW_REFERENCE_BODY_EDGE_CLEARANCE_MM 30
+#define RAW_BODY_HALF_LENGTH_MM 150
+#define RAW_BODY_EDGE_CLEARANCE_MM 30
+#define RAW_DISK_RADIUS_MM 150
+#define RAW_ARM_PIVOT_FORWARD_MM 97.3772487973f
+#define NAV_RAW_ROAD_INSET_MM (RAW_REFERENCE_NAV_Y_MM + RAW_DISK_FIELD_INTRUSION_MM - RAW_REFERENCE_DISK_INTRUSION_MM + RAW_BODY_EDGE_CLEARANCE_MM - RAW_REFERENCE_BODY_EDGE_CLEARANCE_MM - 275)
 #define NAV_GRID_X0 (275 + NAV_TEMP_ROAD_INSET_MM)
-/* 原料N2、中心N5、粗加工N8整列位于地图中线左侧5mm，保持共线。 */
+/* 保留原道路N2/N5/N8；决赛原料作业点单独连接。 */
 #define NAV_GRID_X1 (1200 - 5)
-#define NAV_RAW_TASK_X NAV_GRID_X1
+/* 决赛原料中心距B侧外边缘1300mm；名义任务点不含实测补偿。 */
+#define NAV_RAW_TASK_X (2400 - 1300)
+/* 首次进站补偿：单位mm，地图X有符号位移；仅首次有效。
+ * 一号未实测先为0；二号沿到达方向多走10mm，即X减10。
+ * 不修改名义任务坐标，第二批不重复追加。 */
+#define NAV_START1_RAW_ARRIVAL_EXTRA_X_MM 0.0f
+#define NAV_START2_RAW_ARRIVAL_EXTRA_X_MM (10.0f)
+/* 第二次回原料区的盘沿远近标定：按发车点独立，单位mm。
+ * 正值向场内移、离转盘更远；负值靠近转盘。0保持现有运动。
+ * 仅增减本次进站纵向运动，不改名义导航坐标、不在离站撤销。
+ * 与首次进站X方向补偿独立；只用于暂存区返回原料区。 */
+#define NAV_START1_RAW_RETURN_EXTRA_Y_MM 0.0f
+#define NAV_START2_RAW_RETURN_EXTRA_Y_MM 0.0f
+/* 离站回道路N2：默认+95mm；不撤销首次独立补偿。 */
+#define NAV_RAW_DEPARTURE_X_MM (NAV_GRID_X1 - NAV_RAW_TASK_X)
+#define NAV_RAW_TASK_LINK_SPEED (NAV_SLOW_TUNING_MODE ? 50 : (FLOW_SPEED_COMPARE_MODE ? 40 : 80))
+/* 二维码板距A侧外边缘1100mm。 */
+#define NAV_QR_TASK_Y (2400 - 1100)
 #define NAV_GRID_X2 2125
 #define NAV_GRID_Y0 (275 + NAV_RAW_ROAD_INSET_MM)
 #define NAV_GRID_Y1 1200
@@ -484,8 +520,8 @@ extern const float NAV_DISTANCE_TEST_DISTANCE_MM;
 #define NAV_PRETURN_SHORT_STOP_MM 0
 #endif
 #define NAV_POINT_INITIALIZER { \
- {NAV_GRID_X0,NAV_GRID_Y0},{NAV_RAW_TASK_X,NAV_GRID_Y0},{NAV_GRID_X2,NAV_GRID_Y0}, \
- {NAV_GRID_X0,NAV_GRID_Y1},{NAV_GRID_X1,NAV_GRID_Y1},{NAV_GRID_X2,NAV_GRID_Y1}, \
+ {NAV_GRID_X0,NAV_GRID_Y0},{NAV_GRID_X1,NAV_GRID_Y0},{NAV_GRID_X2,NAV_GRID_Y0}, \
+ {NAV_GRID_X0,NAV_GRID_Y1},{NAV_GRID_X1,NAV_GRID_Y1},{NAV_GRID_X2,NAV_QR_TASK_Y}, \
  {NAV_GRID_X0,NAV_GRID_Y2},{NAV_GRID_X1,NAV_GRID_Y2},{NAV_GRID_X2,NAV_GRID_Y2} }
 #define NAV_TRIM_INITIALIZER {{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0}}
 /* 所有工位取消转向让位/回退，保留统一入口供配置检查。 */
@@ -714,7 +750,9 @@ extern const float STATION_DETECT_PUSH_MM;
 /* 当前机构的软件指令上限；不是驱动协议上限或实测带载速度。 */
 #define ARM_AXIS_SPEED_LIMIT_RPM 3200U
 /* 升降独立限速，不随升降提速放宽前推上限。 */
-#define ARM_LIFT_SPEED_LIMIT_RPM 3200U
+#define ARM_LIFT_SPEED_LIMIT_RPM 4000U
+/* 松爪后的空载上抬独立提速，放置下降仍使用ARM_LIFT_SPEED_RPM。 */
+#define ARM_EMPTY_LIFT_SPEED_RPM 4000U
 /* 前推传动每毫米脉冲较少：降低径向加速度，减少伸缩冲击。 */
 #define ARM_TRANSFER_AXIS_ACCEL 200U
 /* 普通取放升降加速度：短行程优先提高响应，仍保留硬件加减速。 */
@@ -796,20 +834,25 @@ extern const float raw_sampled_hull_uv[16];
 /* 原始3264×2464画面等比例缩为640×480，两侧留2像素；目标坐标以当前标定为准。 */
 extern const float RAW_IMAGE_CENTER_U;
 extern const float RAW_IMAGE_CENTER_V;
-/* 原料中心高位观察：车边距盘边40mm，匹配视觉相机安装偏置反解。
+/* 原料中心高位观察：车边距盘边由RAW_BODY_EDGE_CLEARANCE_MM统一指定。
  * 独立于手动标定基准40mm；到站和每个物块抓取入口共用，避免缩回。 */
-#define RAW_PICK_OBSERVE_PUSH_MM 109.4f
+/* 40mm间距时已标定的118.8mm观察位；随间距按滑台实测比例换算。
+ * 盘沿伸入量变化由导航抵消，因此不再次叠加到观察位。 */
+#define RAW_PICK_OBSERVE_PUSH_MM (118.8f + (RAW_BODY_EDGE_CLEARANCE_MM - 40.0f) / RH_REACH_PER_PUSH)
 #define RAW_PICK_LIFT_UP_ACCEL 240U /* 闭爪后完整上抬：提高硬件加速度，保留缓起停。 */
 #define RAW_PICK_PUSH_TRAVEL_RPM ARM_AXIS_SPEED_LIMIT_RPM  /* 带料回车与放料前推限速。 */
 #define RAW_PICK_PUSH_SCAN_RPM 800U    /* 空载遍历慢速，便于观察。 */
 #define RAW_SCAN_YAW_RATE_DEG_S 60.0f
-#define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 300.0f /* 放料后空载回观察位。 */
+/* 已知目标方向的高位接近，不再使用慢速遍历参数。 */
+#define RAW_TARGET_APPROACH_PUSH_RPM 2000U
+#define RAW_TARGET_APPROACH_YAW_RATE_DEG_S 240.0f
+#define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 400.0f /* 放料后空载回观察位。 */
 #define RAW_OBSERVE_TRANSFER_PUSH_RPM ARM_AXIS_SPEED_LIMIT_RPM
-#define RAW_RETURN_YAW_RATE_DEG_S 320.0f /* 回车连续曲线峰值，末端仍缓停。 */
-/* 连续回车试验几何。盘心取现有40mm车边距布局；按用户要求视作静盘，
+#define RAW_RETURN_YAW_RATE_DEG_S 400.0f /* 回车连续曲线峰值，末端仍缓停。 */
+/* 连续回车试验几何。盘心与上方导航净距共用同一来源；按用户要求视作静盘，
  * 不影响抓取阶段的运动跟踪。60mm包括两块25mm半径+10mm试验余量。
  * 完整支架/相机与车载物块尚需实物验路径，不能宣称任意相位保证避碰。 */
-#define RAW_RETURN_DISK_CENTER_X_MM (242.6227512f - NAV_RAW_NORTH_SHIFT_MM)
+#define RAW_RETURN_DISK_CENTER_X_MM (RAW_BODY_HALF_LENGTH_MM + RAW_BODY_EDGE_CLEARANCE_MM + RAW_DISK_RADIUS_MM - RAW_ARM_PIVOT_FORWARD_MM)
 #define RAW_RETURN_DISK_CENTER_Y_MM 0.0f
 #define RAW_RETURN_CLEARANCE_MM 60.0f
 #define RAW_RETURN_PHASE_ERROR_DEG 3.0f
@@ -817,17 +860,24 @@ extern const float RAW_IMAGE_CENTER_V;
 #define RAW_RETURN_PUSH_RATE_MM_S 600.0f /* 轨迹速度，驱动RPM上限用ARM_AXIS_SPEED_LIMIT_RPM。 */
 #define RAW_RETURN_PLAN_BUDGET_MS 250U
 #define RAW_PICK_PUSH_TRACK_RPM 1800U   /* 直降时的前推修正，仍沿用小步限幅。 */
+/* 已识别目标的高位对中使用跟踪速度，不再误用800RPM搜索速度。 */
+#define RAW_PICK_PUSH_ALIGN_RPM RAW_PICK_PUSH_TRACK_RPM
+/* 小于0.2mm的同向目标抖动不重复下发；累计超阈值仍立即更新。 */
+#define RAW_PICK_PUSH_COMMAND_EPS_MM 0.2f
+/* 码垛外绕净空：张开半环平面包络约39mm + 物块半径25mm + 10mm余量。
+ * 取75mm；包含空爪回程，不仅考虑被夹物块。相机/支架实物外廓仍须复核。 */
+#define STACK_TRANSFER_CLEARANCE_MM 75.0f
 #define RAW_LOADED_YAW_RATE_DEG_S 120.0f
 #define RAW_SIDE_MIN_PUSH_MM 120.0f
 #define RAW_SIDE_CROSS_PUSH_MM 125.0f
 #define RAW_SIDE_EXIT_OFFSET_DEG 35.0f
 #define RAW_TRAY_BLEND_YAW_DEG 6.0f
-#define RAW_TRAY_BYPASS_EXTRA_MM 55.0f /* 带料从外侧绕过内槽；实际落点仍用placement_tray。 */
+#define RAW_TRAY_BYPASS_EXTRA_MM 0.0f /* 用户确认：车盘回转保持不小于放料前推，无额外外伸。 */
 /* 工位取放外圈回转专用；保留全局400度/秒和原料抓取参数。
  * 减少伸臂带料惯性，同时用连续圆弧消除中途重复起停。需实车验证。 */
 #define STATION_TRANSFER_YAW_RATE_DEG_S 300.0f
 #define STATION_TRANSFER_PUSH_ACCEL 220U /* 工位径向硬件缓起停；不改变底盘。 */
-#define RAW_PICK_OBSERVE_YAW_DEG 284.4f
+#define RAW_PICK_OBSERVE_YAW_DEG 284.4f /* 30mm间距，恢复原相机中心观察角。 */
 extern const int RAW_DEBUG_READY_PUSH_MM;
 extern const int RAW_DEBUG_GRAB_HEIGHT_MM;
 extern const int RAW_DEBUG_LIFT_MAX_MM;
@@ -891,7 +941,11 @@ extern const float TRAY_SERVO_RATE_DEG_S;
 extern const float SERVO_RAMP_FRACTION;
 /* 放置回转两端各占35%；普通机械臂回收回转两端各占30%。 */
 #define ARM_RETURN_RAMP_FRACTION 0.30f
-#define ARM_PLACE_RAMP_FRACTION 0.35f
+#define ARM_PLACE_RAMP_FRACTION 0.30f
+/* 持料放置独立限速；空载回收仍使用原400度/秒。 */
+#define ARM_PLACE_RATE_DEG_S 400.0f
+/* 带料放置S曲线峰值加速度试调上限；短转角自动降峰值，空爪回收不受影响。 */
+#define ARM_PLACE_ACCEL_DEG_S2 2000.0f
 extern const float GRIP_CLOSE_TIME_MS;
 
 /* 参数实值：修改后重新编译；驱动通过上面的声明共享。 */
@@ -1030,32 +1084,32 @@ const int ROUGH_TRANSFER_CLEARANCE_MM = 20;
 const int TRAY_PICKUP_CLEARANCE_MM = 8;
 
 /* BEGIN_PLACEMENT_POSES */
-const int TRAY_PICKUP_LIFT_MM = 27;
-const int TRAY_DROPOFF_LIFT_MM = 30; /* 用户实调：放料下降30mm，取料仍下降35mm。 */
+const int TRAY_PICKUP_LIFT_MM = 32;
+const int TRAY_DROPOFF_LIFT_MM = 32; /* 用户实调：放料下降30mm，取料仍下降35mm。 */
 const int PLACEMENT_BLOCK_STACK_HEIGHT_MM = 60;
 const PlacementPose placement_tray = {55.0f, 35, ARM_TRAY_YAW_DEG, 1}; /* 已确认取料姿态；这个里面的高度参数被弃用了。 */
 /* 地面槽位沿用原标定角 +103.5°（180° → 283.5°）；滑台前移25mm后，
  * 地面槽位指令减25mm。独立实测的车载料盘姿态不套用这项换算。 */
-
+//平推，高度，角度
 const PlacementPose placement_rough_flat[3] = {
-    {86.5f, 128, 331.3f, 1},
-    {21.2f, 128, 283.5f, 1},
-    {89.0f, 128, 237.3f, 1}
+    {83.1f, 125, 332.3f, 1},
+    {15.2f, 125, 281.7f, 1},
+    {86.32f, 125, 231.7f, 1}
 };
 const PlacementPose placement_rough_pickup[3] = {
-    {86.5f, 128, 331.0f, 1},
-    {21.5f, 128, 283.5f, 1},
-    {89.0f, 128, 237.5f, 1}
+    {83.1f, 134, 332.3f, 1},
+    {15.2f, 134, 281.7f, 1},
+    {86.7f, 134, 231.7f, 1}
 };
 const PlacementPose placement_temp_flat[3] = {
-    {86.0f, 128, 331.3f, 1},
-    {21.5f, 128, 283.5f, 1},
-    {89.0f, 128, 237.5f, 1}
+    {82.5f, 125, 332.3f, 1},
+    {15.2f, 125, 281.5f, 1},
+    {84.8f, 125, 231.7f, 1}
 };
 const PlacementPose placement_temp_stack[3] = {
-    {86.0f, 68, 331.3f, 1},
-    {21.5f, 68, 283.5f, 1},
-    {89.0f, 68, 237.5f, 1}
+    {82.5f, 65, 332.3f, 1},
+    {15.2f, 65, 281.5f, 1},
+    {84.8f, 65, 232.7f, 1}
 };
 /* END_PLACEMENT_POSES */
 

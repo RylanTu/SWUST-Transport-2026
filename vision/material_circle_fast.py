@@ -15,7 +15,7 @@ def red_outer_rims(frame, expected_radius, max_radius_ratio=1.38):
     return complete_color_rims(mask, expected_radius, max_radius_ratio)
 
 
-def complete_color_rims(mask, expected_radius, max_radius_ratio):
+def complete_color_rims(mask, expected_radius, max_radius_ratio, with_geometry=False):
     """颜色区域只提供完整外缘。拒绝碰到图像边界、明显椭圆或边缘残缺的候选。"""
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5,5),np.uint8))
     contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[-2]
@@ -41,7 +41,7 @@ def complete_color_rims(mask, expected_radius, max_radius_ratio):
         radial = np.hypot(2*(dx*np.cos(angle)+dy*np.sin(angle))/a,
                           2*(dy*np.cos(angle)-dx*np.sin(angle))/b)
         if np.percentile(np.abs(radial-1),90) <= .09:
-            rows.append(dict(u=u,v=v))
+            rows.append(dict(u=u,v=v,r=radius) if with_geometry else dict(u=u,v=v))
     return rows
 
 
@@ -101,20 +101,38 @@ def contour_edge_candidates(frame, expected_radius):
 def contour_first_top(frame, expected_radius, **kwargs):
     """快速完整顶面成功即返回；否则使用原Hough/遮挡恢复，不放宽验收。"""
     from recognition import material_top_circles
-    rows=material_top_circles(frame,expected_radius,candidate_mode='contour',**kwargs)
+    def accept(rows):
+        if str(kwargs.get('target_color')) == '4':
+            return [row for row in rows if green_face_has_evidence(frame,row)]
+        return rows
+    if str(kwargs.get('target_color')) == '4':
+        rows = green_top_caps(frame, expected_radius)
+        if rows:
+            return rows
+    rows=accept(material_top_circles(frame,expected_radius,candidate_mode='contour',**kwargs))
     if rows:
         return rows
+    # 保留原尺寸已确认顶面的圆心，低曝光补救仅用于原快速路径漏检。
+    if kwargs.get('allow_black') and str(kwargs.get('target_color')) == '5':
+        rows = underexposed_black_caps(frame, expected_radius)
+        if rows:
+            return rows
+        rows = textured_black_caps(frame, expected_radius)
+        if rows:
+            return rows
+        # 黑色快速路径失败即按未找到处理，由探查状态机重搜，不做多通道慢回退。
+        return []
     # 已知顶面尺寸先只搜索灰度强外缘；弱边缘/黑色仍回退原多通道算法。
     # 此路径不放宽最终颜色、半径或圆缘验收，不以颜色质心替代圆心。
     if expected_radius and str(kwargs.get('target_color')) != '5':
         options = dict(kwargs, fast_search=True)
-        rows = material_top_circles(frame, expected_radius, candidate_mode='gray', **options)
+        rows = accept(material_top_circles(frame, expected_radius, candidate_mode='gray', **options))
         strong = [r for r in rows if r['support'] >= .9 and r['rim_contrast'] >= .2]
         if strong:
             # 只有全部候选都是强外缘或其内部反光时才提前结束；独立目标保留歧义。
             if all(r in strong or any(_inside_strong_rim(r, top) for top in strong) for r in rows):
                 return strong
-    return material_top_circles(frame,expected_radius,**kwargs)
+    return accept(material_top_circles(frame,expected_radius,**kwargs))
 
 
 def _inside_strong_rim(inner, outer):
@@ -155,11 +173,13 @@ def material_color_mask(hsv, code, bands):
 
 def material_edge_candidates(frame, hsv, threshold, expected_radius=None, grayscale_only=False):
     """同时从灰度和HSV亮度搜索，蓝色弱灰度边缘用亮度补充；种子仍须通过颜色、半径、周边及顶面验证。"""
-    gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (9, 9), 2)
+    # 多尺度边缘共用一次灰度转换，保留原有模糊核和验收阈值。
+    gray_source = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = cv2.GaussianBlur(gray_source, (9, 9), 2)
     value = None if grayscale_only else cv2.GaussianBlur(hsv[:, :, 2], (9, 9), 2)
     # 粗平滑抑制纹理，但会把窄外缘与侧壁融合。保留一个较细灰度尺度，
     # 防止曝光改变后只剩反光小圆候选；三个通道仍共用完整顶面验收。
-    fine_gray = None if grayscale_only else cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 1)
+    fine_gray = None if grayscale_only else cv2.GaussianBlur(gray_source, (5, 5), 1)
     # 快速候选与最终验证共用半径范围，弱边缘仍保留原全幅搜索兜底。
 
     minimum, maximum = 18, 65
@@ -343,6 +363,8 @@ def occluded_top_circles(
                 or np.median(hsv[iy[visible], ix[visible], 2]) > 65
             ):
                 continue
+            if code == '5' and dark_cap_edge_support(hsv[:,:,2],fu,fv,fr) < .85:
+                continue  # 黑侧壁圆弧不能按“遮挡顶面”外推为抓取中心。
             output.append(
                 dict(
                     u=float(fu),
@@ -464,7 +486,8 @@ def target_circles(
     boxes = []
     if force_full:
         boxes = [(0, 0, width, height)]
-    elif previous is not None:
+    elif (previous is not None and np.isfinite(previous).all()
+          and 0 <= previous[0] < width and 0 <= previous[1] < height):
         u, v = previous
         boxes = [
             (
@@ -539,6 +562,33 @@ def recover_black_top(frame, hsv, expected_radius, circles, edge_channels):
     )
 
 
+def black_recovery_body_is_valid(hsv, u, v, radius, support):
+    """恢复顶面的包围侧壁：暗侧壁可有色偏，不等同于最终中性顶面。
+
+    这里只提供搜索区域；最终仍须两个独立通道同圆、顶面颜色及半径验收。
+    """
+    if support < .9:
+        return False
+    span=int(np.ceil(radius*1.2))+1
+    left,top=max(0,int(u)-span),max(0,int(v)-span)
+    right,bottom=min(hsv.shape[1],int(u)+span+1),min(hsv.shape[0],int(v)+span+1)
+    yy,xx=np.ogrid[top:bottom,left:right]
+    pixels=hsv[top:bottom,left:right][(xx-u)**2+(yy-v)**2 < (.72*radius)**2]
+    if (len(pixels)<40 or not 25<=np.median(pixels[:,2])<=65
+            or np.mean((pixels[:,1]<=110)&(pixels[:,2]<=90))<.95
+            or np.percentile(pixels[:,2],90)-np.percentile(pixels[:,2],10)>25):
+        return False
+    theta=np.arange(72)*2*np.pi/72
+    levels=[]
+    for scale in (.72,1.16):
+        x=u+radius*scale*np.cos(theta);y=v+radius*scale*np.sin(theta)
+        if np.any((x<0)|(x>=hsv.shape[1]-1)|(y<0)|(y>=hsv.shape[0]-1)):
+            return False
+        levels.append(cv2.remap(hsv[:,:,2],x[None,:].astype(np.float32),
+                               y[None,:].astype(np.float32),cv2.INTER_LINEAR).ravel().astype(float))
+    return np.mean(levels[1]-levels[0]>=8)>=.85
+
+
 def _recover_black_channels(
     frame, hsv, expected_radius, circles, edge_channels, enhance
 ):
@@ -556,9 +606,9 @@ def _recover_black_channels(
         if np.any((xs < 0) | (xs >= hsv.shape[1]) | (ys < 0) | (ys >= hsv.shape[0])):
             continue
         support = float(np.mean(edge_channels[int(source)][ys, xs] < 2.5))
-        if support < 0.9 or not black_top_is_valid(
+        if support < 0.9 or not (black_top_is_valid(
             hsv, float(bu), float(bv), float(br), support
-        ):
+        ) or black_recovery_body_is_valid(hsv,float(bu),float(bv),float(br),support)):
             continue
         if any(np.hypot(bu - u, bv - v) < 5 for u, v in bodies):
             continue
@@ -714,7 +764,54 @@ def black_weak_top_is_valid(hsv, u, v, radius, support, circles, edge_channels):
     return False
 
 
-def black_top_is_valid(hsv, u, v, radius, support):
+def dark_cap_edge_support(value, u, v, radius, edges=None):
+    """低曝光黑顶面须有完整弱圆缘；分扇区验收排除只有半圈的侧壁。"""
+    theta = np.arange(72) * (2 * np.pi / 72)
+    x = np.rint(u + radius * np.cos(theta)).astype(int)
+    y = np.rint(v + radius * np.sin(theta)).astype(int)
+    if (u-radius < 2 or v-radius < 2 or u+radius >= value.shape[1]-2
+            or v+radius >= value.shape[0]-2):
+        return 0.
+    if edges is None:
+        edges = cv2.distanceTransform(255-cv2.Canny(value,5,15),cv2.DIST_L2,3)
+    supported = edges[y,x] < 1.5
+    if min(float(np.mean(supported[i:i+12])) for i in range(0,72,12)) < .5:
+        return 0.
+    return float(np.mean(supported))
+
+
+def low_light_black_caps(frame, hsv, expected_radius):
+    """只补近黑、低纹理完整顶面；不放宽彩色阈值或截边条件。"""
+    if not expected_radius:
+        return []
+    value = hsv[:,:,2]
+    # 没有足够的极暗像素时省去额外Hough。
+    if np.count_nonzero(value < 20) < expected_radius**2:
+        return []
+    plane = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+    seeds = cv2.HoughCircles(cv2.GaussianBlur(plane,(3,3),.7),
+        cv2.HOUGH_GRADIENT,1,max(8,expected_radius*.3),param1=20,param2=18,
+        minRadius=max(3,int(np.ceil(expected_radius*.85))),
+        maxRadius=int(np.floor(expected_radius*1.15)))
+    if seeds is None:
+        return []
+    edges=cv2.distanceTransform(255-cv2.Canny(value,5,15),cv2.DIST_L2,3)
+    rows=[]
+    for u,v,r in seeds[0]:
+        support=dark_cap_edge_support(value,u,v,r,edges)
+        if support < .85 or not black_top_is_valid(hsv,u,v,r,support):
+            continue
+        yy,xx=np.ogrid[:value.shape[0],:value.shape[1]]
+        pixels=value[(xx-u)**2+(yy-v)**2<(.72*r)**2]
+        if np.median(pixels)>20 or np.percentile(pixels,95)>45:
+            continue
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color='5',coverage=.9,
+            support=support,quality=support-2*abs(float(r)-expected_radius)/expected_radius,
+            rim_contrast=0.,black_geometry=True,low_light_cap=True))
+    return rows
+
+
+def black_top_is_valid(hsv, u, v, radius, support, cache=None):
     """验证中性均匀圆面和亮度边界；允许反光灰顶面，但文字及地面圆环内部不能通过。"""
     if support < 0.72:
         return False
@@ -730,12 +827,23 @@ def black_top_is_valid(hsv, u, v, radius, support):
     if (
         len(pixels) < 40
         or np.mean(
-            (pixels[:, 1] <= 80) & (pixels[:, 2] <= 130)
+            ((pixels[:, 1] <= 80) | (pixels[:, 2] <= 12)) & (pixels[:, 2] <= 130)
         )
         < 0.85
     ):
         return False
-    spread = float(np.percentile(pixels[:, 2], 80) - np.percentile(pixels[:, 2], 10))
+    low, high = np.percentile(pixels[:, 2], (10, 80))
+    spread = float(high - low)
+    brightness = float(np.median(pixels[:, 2]))
+    # 缓存仅由本帧调用方持有，不跨帧或线程共享。
+    if cache is None:cache = {}
+    if "value" not in cache:cache["value"] = np.ascontiguousarray(hsv[:, :, 2])
+    value_plane = cache["value"]
+    if brightness <= 20:
+        if "dark_edges" not in cache:
+            cache["dark_edges"] = cv2.distanceTransform(255-cv2.Canny(value_plane,5,15),cv2.DIST_L2,3)
+        if dark_cap_edge_support(value_plane,u,v,radius,cache["dark_edges"]) < .85:
+            return False
     theta = np.arange(72) * 2 * np.pi / 72
     levels = []
     for scale in (0.72, 1.16):
@@ -747,7 +855,7 @@ def black_top_is_valid(hsv, u, v, radius, support):
             return False
         levels.append(
             cv2.remap(
-                hsv[:, :, 2],
+                value_plane,
                 x[None, :].astype(np.float32),
                 y[None, :].astype(np.float32),
                 cv2.INTER_LINEAR,
@@ -761,7 +869,6 @@ def black_top_is_valid(hsv, u, v, radius, support):
     # 反光纹理可有两种边缘极性，只对高覆盖、中性且反光受限的候选使用绝对对比度。
 
     if spread > 20:
-        brightness = float(np.median(pixels[:, 2]))
         # 场馆照明可能使黑色亮度超过70；亮顶面仍须有暗物块边沿，不能只是亮涂层中的灰斑。
 
         return (
@@ -776,7 +883,7 @@ def black_top_is_valid(hsv, u, v, radius, support):
 
     if (
         support >= 0.85
-        and 25 <= np.median(pixels[:, 2]) <= 65
+        and 25 <= brightness <= 65
         and np.median(pixels[:, 1]) <= 60
         and spread <= 12
         and np.mean(contrast >= 8) >= 0.45
@@ -784,6 +891,169 @@ def black_top_is_valid(hsv, u, v, radius, support):
         and np.mean(np.abs(contrast) >= 8) >= 0.72
     ):
         return True
-    if np.median(pixels[:, 2]) > 65:
+    if brightness > 65:
         return np.mean(contrast >= 8) >= 0.72
     return np.mean(contrast <= -8) >= 0.72
+
+
+def underexposed_black_caps(frame, expected_radius):
+    """低曝光黑顶面：绝对通道差替代近零亮度时不稳定的饱和度。
+
+    实拍归一化外缘约为模型半径的1.2倍；仅接受整圈强支持和极暗顶面，
+    不使用侧壁/颜色区域质心。普通曝光及原尺寸交回原检测器。
+    """
+    if not expected_radius:
+        return []
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    value = frame.max(axis=2)
+    if np.count_nonzero(value < 18) < expected_radius**2:
+        return []
+    seeds = cv2.HoughCircles(cv2.GaussianBlur(gray, (3,3), .7),
+        cv2.HOUGH_GRADIENT, 1, max(8, expected_radius*.22),
+        param1=40, param2=18, minRadius=int(np.ceil(expected_radius*1.1)),
+        maxRadius=int(np.floor(expected_radius*1.35)))
+    if seeds is None:
+        return []
+    edges = cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    theta = np.arange(72)*2*np.pi/72
+    rows = []
+    for u,v,r in seeds[0]:
+        if u-r < 2 or v-r < 2 or u+r >= gray.shape[1]-2 or v+r >= gray.shape[0]-2:
+            continue
+        x = np.rint(u+r*np.cos(theta)).astype(int)
+        y = np.rint(v+r*np.sin(theta)).astype(int)
+        supported = edges[y,x] < 2.5
+        support = float(np.mean(supported))
+        if support < .97 or np.min(supported.reshape(6,12).mean(axis=1)) < .9:
+            continue
+        left,top = max(0,int(u-r)),max(0,int(v-r))
+        right,bottom = min(gray.shape[1],int(u+r)+1),min(gray.shape[0],int(v+r)+1)
+        yy,xx = np.ogrid[top:bottom,left:right]
+        pixels = frame[top:bottom,left:right][(xx-u)**2+(yy-v)**2 < (.7*r)**2]
+        brightness = pixels.max(axis=1)
+        chroma = brightness.astype(float)-pixels.min(axis=1)
+        # 侧壁实拍中位亮度20以上；近黑顶面虽S很高，实际通道差仍很小。
+        if (len(pixels) < 40 or np.median(brightness) >= 18
+                or np.percentile(brightness,95) > 55
+                or np.percentile(chroma,90) > 18):
+            continue
+        # OpenCV版本间投票峰值会略有差异；同一顶面只保留首个强峰。
+        if any(np.hypot(float(u)-row['u'],float(v)-row['v']) < .4*min(float(r),row['r']) for row in rows):
+            continue
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color='5',
+            coverage=.9,support=support,quality=support,rim_contrast=0.,
+            black_geometry=True,underexposed_cap=True))
+    return rows
+
+
+def green_top_caps(frame, expected_radius):
+    """绿色亮顶面与暗侧壁分离；完整轮廓验收失败仍交回原圆检测。"""
+    if not expected_radius:
+        return []
+    from recognition import color_mask
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    blue,green,red = cv2.split(frame)
+    dominance = cv2.subtract(green, cv2.max(blue,red))
+    eligible = (color_mask(hsv,'4','material') > 0) & (dominance >= 15)
+    values = dominance[eligible]
+    if values.size < np.pi*(.68*expected_radius)**2:
+        return []
+    threshold,_ = cv2.threshold(values,0,255,cv2.THRESH_BINARY|cv2.THRESH_OTSU)
+    mask = np.uint8(eligible & (dominance > max(25,threshold)))*255
+    rows = complete_color_rims(mask,expected_radius,1.4,with_geometry=True)
+    for row in rows:
+        row.update(color='4',coverage=.9,support=1.,quality=1.,rim_contrast=0.,green_top=True)
+    return rows
+
+
+def green_face_has_evidence(frame, row):
+    """拒绝低饱和偏绿背景的圆环/文字，及只有局部顶面的候选。"""
+    u,v,r = row['u'],row['v'],row['r']
+    if u-r < 1 or v-r < 1 or u+r >= frame.shape[1]-1 or v+r >= frame.shape[0]-1:
+        return False
+    left,top = max(0,int(u-r)),max(0,int(v-r))
+    right,bottom = min(frame.shape[1],int(u+r)+1),min(frame.shape[0],int(v+r)+1)
+    yy,xx = np.ogrid[top:bottom,left:right]
+    pixels = frame[top:bottom,left:right][(xx-u)**2+(yy-v)**2 < (.72*r)**2].astype(float)
+    if len(pixels) < 40:
+        return False
+    return np.mean(pixels[:,1]-np.maximum(pixels[:,0],pixels[:,2]) >= 15) >= .75
+
+
+def textured_black_caps(frame, expected_radius):
+    """恢复反光黑顶面：整圈径向梯度、受限色差及居中的纹理证据共同验收。
+
+    颜色阈值不覆盖原分支；只补原快速检测漏检。暗侧壁、文字和底板圆环
+    不能仅凭Hough票数通过；纹理质心只作否决证据，绝不用作抓取中心。
+    """
+    if not expected_radius:
+        return []
+    gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+    hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+    body=np.zeros_like(gray)
+    for level in (25,50,80):
+        dark=np.uint8(hsv[:,:,2]<level)*255
+        dark=cv2.morphologyEx(dark,cv2.MORPH_CLOSE,np.ones((5,5),np.uint8))
+        for contour in cv2.findContours(dark,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[-2]:
+            x,y,w,h=cv2.boundingRect(contour)
+            if (x<1 or y<1 or x+w>=gray.shape[1]-1 or y+h>=gray.shape[0]-1
+                    or max(w,h)>4*expected_radius or cv2.contourArea(contour)<.6*np.pi*expected_radius**2):continue
+            cv2.drawContours(body,[contour],-1,255,-1)
+    if not np.any(body):return []
+    circles=cv2.HoughCircles(cv2.GaussianBlur(gray,(3,3),.7),cv2.HOUGH_GRADIENT,
+        1,max(6,expected_radius*.2),param1=20,param2=16,
+        minRadius=max(4,int(expected_radius*.8)),maxRadius=int(expected_radius*1.12))
+    if circles is None:return []
+    edges=cv2.distanceTransform(255-cv2.Canny(gray,5,15),cv2.DIST_L2,3)
+    texture=np.minimum(np.abs(gray.astype(float)-cv2.GaussianBlur(gray,(5,5),1).astype(float)),8)
+    smooth=cv2.GaussianBlur(gray,(3,3),.7)
+    gx=cv2.Sobel(smooth,cv2.CV_32F,1,0,ksize=3);gy=cv2.Sobel(smooth,cv2.CV_32F,0,1,ksize=3)
+    theta=np.arange(72)*2*np.pi/72
+    rows=[]
+    for u,v,r in circles[0]:
+        if u-r<2 or v-r<2 or u+r>=gray.shape[1]-2 or v+r>=gray.shape[0]-2:continue
+        x=np.rint(u+r*np.cos(theta)).astype(int);y=np.rint(v+r*np.sin(theta)).astype(int)
+        supported=edges[y,x]<2
+        support=float(supported.mean())
+        if support<.85 or min(supported.reshape(6,12).mean(axis=1))<.5:continue
+        radial=np.zeros(72,dtype=bool)
+        for delta in (-2,-1,0,1,2):
+            rx=np.clip(np.rint(u+(r+delta)*np.cos(theta)).astype(int),0,gray.shape[1]-1)
+            ry=np.clip(np.rint(v+(r+delta)*np.sin(theta)).astype(int),0,gray.shape[0]-1)
+            dx,dy=gx[ry,rx],gy[ry,rx];magnitude=np.hypot(dx,dy)
+            radial |= (magnitude>=12) & (np.abs(dx*np.cos(theta)+dy*np.sin(theta))>=.85*magnitude)
+        if radial.mean()<.75 or min(radial.reshape(6,12).mean(axis=1))<.5:continue
+        left,top=max(0,int(u-r)),max(0,int(v-r));right,bottom=min(gray.shape[1],int(u+r)+1),min(gray.shape[0],int(v+r)+1)
+        yy,xx=np.ogrid[top:bottom,left:right];mask=(xx-u)**2+(yy-v)**2<(.72*r)**2
+        whole=(xx-u)**2+(yy-v)**2<(.95*r)**2
+        if np.mean(body[top:bottom,left:right][whole]>0)<.97:continue
+        p=hsv[top:bottom,left:right][mask];value=p[:,2].astype(float)
+        if len(p)<40:continue
+        # 仅半边露出的亮顶面不能使相邻侧壁圆心通过；纹理证据应围绕本候选中心。
+        weight=np.maximum(value-3,0)
+        if np.percentile(value,95)<20 or weight.sum()<1:continue
+        py,px=np.nonzero(mask)
+        texture_center=np.array([np.dot(px+left,weight),np.dot(py+top,weight)])/weight.sum()
+        if np.linalg.norm(texture_center-[u,v])>.25*r:continue
+        if np.median(value)>95 or np.percentile(value,95)>115:continue
+        if np.percentile(p[:,1].astype(float)*value/255,90)>32:continue
+        if np.median(p[:,1])>110 and (np.median(value)>18 or np.percentile(p[:,1].astype(float)*value/255,90)>20):continue
+        levels=[]
+        for factor in (.72,1.16):
+            rx=np.rint(u+factor*r*np.cos(theta)).astype(int);ry=np.rint(v+factor*r*np.sin(theta)).astype(int)
+            if np.any((rx<0)|(rx>=gray.shape[1])|(ry<0)|(ry>=gray.shape[0])):break
+            levels.append(hsv[ry,rx,2].astype(float))
+        if len(levels)!=2:continue
+        contrast=levels[1]-levels[0]
+        if np.median(value)>18 and np.mean(levels[1]<=12)<.3 and np.mean(contrast>=20)<.55:continue
+        if np.mean(contrast>=8)<.35 or np.mean(np.abs(contrast)>=8)<.6:continue
+        rows.append(dict(u=float(u),v=float(v),r=float(r),color='5',support=support,coverage=.9,quality=support,rim_contrast=0.,textured_black=True,texture_score=float(np.mean(texture[top:bottom,left:right][(xx-u)**2+(yy-v)**2<(.90*r)**2]))))
+    selected=[]
+    for peak in sorted(rows,key=lambda row:row['texture_score'],reverse=True):
+        if any(np.hypot(peak['u']-other['u'],peak['v']-other['v']) < 1.3*min(peak['r'],other['r']) for other in selected):
+            continue
+        # 尺寸先验仅用于相邻峰，不得把圆心拉到另一侧的阴影峰。
+        neighbors=[row for row in rows if np.hypot(row['u']-peak['u'],row['v']-peak['v']) <= .25*min(row['r'],peak['r'])]
+        row=max(neighbors,key=lambda row:row['texture_score']/8-2*abs(row['r']-expected_radius)/expected_radius)
+        selected.append(row)
+    return selected

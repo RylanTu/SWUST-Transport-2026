@@ -19,6 +19,7 @@ class StationTraceWriter:
         Thread(target=self._run, daemon=True).start()
 
     def submit(self, images, metadata):
+        if os.getenv("SWUST_AUTO_SAVE_IMAGES", "1") == "0":return False
         try:
             self.queue.put_nowait((images, metadata))
             return True

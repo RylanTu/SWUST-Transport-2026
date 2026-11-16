@@ -43,20 +43,25 @@ class CircularSearchTests(unittest.TestCase):
 
 
 class CenterSearchTests(unittest.TestCase):
-    def test_empty_center_stays_put_and_uses_actual_target_when_visible(self):
+    def test_empty_center_observes_then_searches_high_and_accepts_actual_target(self):
         planner = controller(overview=True)
         planner.center_only = True
         pose = planner.overview_pose.copy()
-        for stamp in (1., 1.5, 3.):
+        for stamp in (1., 1.5):
             action, goal = planner.overview_step(pose, stamp, [], {})
             self.assertEqual(action, 1)
             np.testing.assert_allclose(goal, pose)
             self.assertTrue(planner.overview_pending)
+        action, goal = planner.overview_step(pose, 3., [], {})
+        self.assertEqual(action, 1)
+        self.assertEqual(planner.phase, 'center_probe')
+        self.assertAlmostEqual(goal[1], planner.safe)
+        self.assertIsNone(planner.tracking_point)
         point = planner.disk_center + np.array([0., 45.])
-        _, goal = planner.overview_step(pose, 3.1, [point], {})
-        self.assertEqual(planner.phase, 'overview_target')
+        # 近处真实检测交给正常追踪入口，不能把搜索停位当成真实物块。
+        planner.step(goal, 3.1, [point], 3.1, dict(grasp_z_mm=100))
         self.assertFalse(planner.overview_pending)
-        self.assertIsNone(planner.travel_step(goal))
+        self.assertIsNone(planner.center_probe_goal)
 
     def test_lost_target_returns_to_center_without_selecting_a_slot(self):
         planner = controller(overview=True)

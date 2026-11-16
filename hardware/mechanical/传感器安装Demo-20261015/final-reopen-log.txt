@@ -1,0 +1,2 @@
+Write=True Rebuild=True Save=True Error=0 Warn=0
+Reopen=0,32

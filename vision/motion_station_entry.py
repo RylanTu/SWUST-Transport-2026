@@ -18,6 +18,11 @@ def make_service(port):
             now=time.time()
             if now-getattr(self,'last_publish',0)<1: return
             self.last_publish=now
+            if os.getenv('SWUST_RAW_PICK_TRIAL')=='1':
+                from manual_photo import ManualPhoto
+                if not hasattr(self,'manual_photo'):self.manual_photo=ManualPhoto()
+                try:self.manual_photo.poll(self)
+                except OSError as exc:print('MANUAL_PHOTO_ERROR '+str(exc),flush=True)
             value,error=self.scanner.snapshot()
             qr_source = getattr(self.scanner, 'result_source', None)
             state=dict(updated=now, acceptance='manual_unvalidated',
@@ -30,6 +35,7 @@ def make_service(port):
                        visual_phase=getattr(self,'visual_phase','waiting'),
                        last_reply=getattr(self,'last_ui_reply',''),
                        station_correction_mm=getattr(self,'last_station_mm',None),
+                       station_angle_deviation_deg=getattr(self.cameras,'station_angle_deviation_deg',None),
                        station_profile_loaded=self.held_station is not None)
             if getattr(self,'dynamic',None) is not None:
                 indexed=getattr(self.dynamic,'indexed',None)
@@ -38,9 +44,21 @@ def make_service(port):
                     color=getattr(self.dynamic,'color',None),session=self.dynamic.session,
                     compute_source=getattr(self.dynamic, 'compute_source', None),
                     pose=pose.tolist() if pose is not None else None)
+            archive=getattr(getattr(self,'dynamic',None),'frame_archive',None)
+            state['archive_warning']=getattr(getattr(archive,'space',None),'reason',None)
+            state['archive_root']=os.getenv('SWUST_RAW_PICK_ARCHIVE')
+            state['archive_stats']=dict(saved=getattr(archive,'saved',0),skipped=getattr(archive,'dropped',0),
+                                       last_write_ms=getattr(archive,'write_ms',0))
             temp=status_path.with_suffix('.tmp')
-            temp.write_text(json.dumps(state,ensure_ascii=False),encoding='utf8')
-            temp.replace(status_path)
+            try:
+                temp.write_text(json.dumps(state,ensure_ascii=False),encoding='utf8')
+                temp.replace(status_path)
+            except OSError as exc:
+                # 状态展示失败不能中断串口控制；磁盘满时避免每帧刷日志。
+                tick=time.monotonic()
+                if tick-getattr(self,'last_status_error',float('-inf'))>=30:
+                    self.last_status_error=tick
+                    print('STATUS_WRITE_ERROR '+str(exc),flush=True)
 
         def deliver_task_if_ready(self):
             super().deliver_task_if_ready()
@@ -60,7 +78,7 @@ def make_service(port):
                     else:
                         self.cameras.close_material()
                         from station_remote import enabled, prepare
-                        if enabled():
+                        if enabled() or os.getenv('SWUST_STATION_LOCAL_BATCH')=='1':
                             prepare(self.cameras)
                         else:
                             self.cameras.ring((1920, 1080))
@@ -73,7 +91,7 @@ def make_service(port):
                 if getattr(self, 'dynamic', None) is not None:
                     self.dynamic.cancel()
                 self.cameras.close_material()
-            if os.getenv('SWUST_RAW_PICK_TRIAL')=='1' and command.startswith(('#D,','#A,','#X,')):
+            if os.getenv('SWUST_RAW_PICK_TRIAL')=='1' and command.startswith(('#D,','#A,','#X,','#T,')):
                 # 原纯运动入口仍禁止抓取；显式试抓交给共用V5限位和验收处理。
                 self.last_ui_command=command
                 self.visual_phase='raw_pick'
@@ -95,6 +113,7 @@ def make_service(port):
                 self.visual_phase='qr_processing'
             elif command in ('7','9'):
                 self.cameras.station_compute_source = None
+                self.cameras.station_angle_deviation_deg = None
                 self.visual_phase='station_processing'
             elif command.startswith('#H,'):
                 self.visual_phase='station_ready'
@@ -155,11 +174,13 @@ def main():
     os.environ["SWUST_HELD_STATION_CONFIG"] = str(args.config.resolve())
     os.environ["SWUST_MOTION_STATION_TEST"] = "1"
     os.environ["SWUST_STATION_TRACE_ALL"] = "1"
-    os.environ.setdefault("SWUST_STATION_BATCH_URL", "http://192.168.137.1:18982")
+    os.environ.setdefault("SWUST_STATION_BATCH_URL", "")
     os.environ["SWUST_QR_ONLY"] = "0"
     os.environ["SWUST_QR_NATIVE_MJPEG"] = "1"
     os.environ["SWUST_QR_EXPOSURE_US"] = "2000"
     import serial
+    import cv2
+    cv2.setNumThreads(1)  # 五帧外层并行，避免5×4线程争抢四核。
     port = serial.Serial("/dev/ttyUSB0", 115200, timeout=0.1, exclusive=True)
     try:
         make_service(port).run()

@@ -9,6 +9,14 @@ from station_remote import validate_reply, locate
 
 
 class BatchTests(unittest.TestCase):
+    def test_line_deviation_corrects_mount_angle_and_wraps_reversed_lines(self):
+        from held_station_profile import held_line_deviation_deg
+        a = np.deg2rad(12)
+        camera = {'body_mm_from_working_pixel': [[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]}
+        self.assertAlmostEqual(held_line_deviation_deg([15, -165, 15, -165, 15], camera), 3.)
+        self.assertIsNone(held_line_deviation_deg([15, None], camera))
+        self.assertIsNone(held_line_deviation_deg([15], {}))
+
     def test_gradual_drift_is_not_stationary(self):
         # 相邻仅差1.5像素，五帧已走6像素；旧检查会错误通过。
         with self.assertRaisesRegex(ValueError, 'STATION UNSTABLE'):
@@ -37,6 +45,26 @@ class BatchTests(unittest.TestCase):
 
     def test_digest_changes_with_calibration(self):
         self.assertNotEqual(profile_digest({'k':1},[1,2]),profile_digest({'k':2},[1,2]))
+
+    @patch('station_remote.prepare')
+    @patch('station_remote.urlopen')
+    def test_remote_angle_is_reported_with_accepted_position(self, http, prepare):
+        cameras=Mock()
+        prepare.return_value.batch.return_value=[b'jpeg']*5
+        camera={'k':1}
+        target=[300,240]
+        def reply(request, timeout):
+            wrapper=http.return_value
+            wrapper.__enter__.return_value.accepted_id=request.get_header('X-request-id')
+            wrapper.__enter__.return_value.read.return_value=json.dumps(dict(
+                request_id=request.get_header('X-request-id'),
+                calibration_sha256=profile_digest(camera,target), ok=True,
+                center=target, centers=[target]*5, angle_deviation_deg=-2.75)).encode()
+            return wrapper
+        http.side_effect=reply
+        with patch.dict(os.environ,SWUST_STATION_BATCH_URL='http://localhost',SWUST_WORKER_TOKEN='test'):
+            self.assertEqual(locate(cameras,camera,target),target)
+        self.assertEqual(cameras.station_angle_deviation_deg,-2.75)
 
     @patch('station_remote.prepare')
     @patch('station_remote.urlopen',side_effect=TimeoutError('offline'))
@@ -90,14 +118,16 @@ class RuntimeIntegrationTests(unittest.TestCase):
     @patch('station_remote.enabled',return_value=True)
     @patch('station_remote.locate',return_value=None)
     @patch('held_station_profile.held_metric_packet',return_value='031602382A+0000')
-    def test_remote_miss_runs_five_frame_local_path(self,packet,locate,enabled):
+    def test_remote_failure_never_runs_local_path(self,packet,locate,enabled):
         import vision_targets as v
         frame=np.zeros((1080,1920,3),np.uint8);cameras=Mock();send=Mock()
         cameras.ring.return_value.read.return_value=(True,frame)
         row=dict(u=300.,v=240.,line_angle_deg=0,circles=[])
         with patch.object(v,'station_view',return_value=frame),patch.object(v,'find_station_center',return_value=row):
-            self.assertTrue(v.run_station_center(cameras,send,calibrated_camera={},calibrated_target=(320,240)))
-        self.assertEqual(cameras.ring.return_value.read.call_count,5)
+            self.assertFalse(v.run_station_center(cameras,send,calibrated_camera={},calibrated_target=(320,240)))
+        cameras.ring.assert_not_called()
+        packet.assert_not_called()
+        self.assertEqual(locate.call_count,3)
         self.assertEqual(send.call_count,1)
 
 class FreshFrameTests(unittest.TestCase):

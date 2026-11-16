@@ -1,0 +1,326 @@
+[
+  {
+    "file": "保厚圆弧夹爪Demo-20261016\\保厚圆弧夹爪_打印朝向.stl",
+    "triangles": 2156,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      42.001,
+      41.976,
+      51.0
+    ]
+  },
+  {
+    "file": "原弧保厚夹爪Demo-20261016\\原弧保厚夹爪_打印朝向.stl",
+    "triangles": 4198,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      50.795,
+      52.945,
+      51.0
+    ]
+  },
+  {
+    "file": "打印\\DEMO_手爪舵机固定架.STL",
+    "triangles": 4760,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      63.0,
+      50.0,
+      70.0
+    ]
+  },
+  {
+    "file": "打印\\扫码摄像头支架.STL",
+    "triangles": 3902,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      40.0,
+      48.0,
+      20.0
+    ]
+  },
+  {
+    "file": "打印\\摄像头支架副本.STL",
+    "triangles": 1480,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      55.8,
+      38.0,
+      28.052
+    ]
+  },
+  {
+    "file": "环形夹爪视野优化Demo-20261016\\环形夹爪_视野优化_打印朝向.stl",
+    "triangles": 3800,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      47.957,
+      49.643,
+      51.0
+    ]
+  },
+  {
+    "file": "JetsonNano紧凑外壳Demo-底座包边版-20261016\\生成件\\上盖_打印朝向.stl",
+    "triangles": 3408,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      105.0,
+      86.0,
+      29.0
+    ]
+  },
+  {
+    "file": "JetsonNano紧凑外壳Demo-底座包边版-20261016\\生成件\\底座_打印朝向.stl",
+    "triangles": 2784,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      105.0,
+      86.0,
+      13.5
+    ]
+  },
+  {
+    "file": "start_jig_300_20261109\\STL\\A_X_corner.stl",
+    "triangles": 1544,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      188.0,
+      38.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_20261109\\STL\\B_X_end.stl",
+    "triangles": 796,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      150.0,
+      38.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_20261109\\STL\\C_Y_corner.stl",
+    "triangles": 1540,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      38.0,
+      150.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_20261109\\STL\\D_Y_end.stl",
+    "triangles": 796,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      38.0,
+      150.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_20261109\\STL\\E_bridge_PRINT_3.stl",
+    "triangles": 1404,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      48.0,
+      24.0,
+      5.8
+    ]
+  },
+  {
+    "file": "start_jig_300_v2_20261109\\STL\\A_X_corner.stl",
+    "triangles": 2252,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      205.0,
+      52.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_v2_20261109\\STL\\B_X_end.stl",
+    "triangles": 1062,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      164.8,
+      40.0,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_v2_20261109\\STL\\C_Y_corner.stl",
+    "triangles": 2156,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      40.0,
+      164.8,
+      120.0
+    ]
+  },
+  {
+    "file": "start_jig_300_v2_20261109\\STL\\D_Y_end.stl",
+    "triangles": 1062,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      40.0,
+      164.8,
+      120.0
+    ]
+  },
+  {
+    "file": "传感器安装Demo-20261015 - 副本\\生成件\\原弧保厚夹爪_打印朝向.stl",
+    "triangles": 4198,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      50.795,
+      52.945,
+      51.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\2026工创赛物块.STL",
+    "triangles": 486,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      50.0,
+      49.978,
+      60.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\三分之一圆台 - 副本.STL",
+    "triangles": 2322,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      260.154,
+      131.808,
+      6.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\三分之一圆台.STL",
+    "triangles": 2334,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      255.3,
+      131.713,
+      6.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\圆台中心连接件.STL",
+    "triangles": 7148,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      150.0,
+      149.95,
+      6.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\摄像头连接板.STL",
+    "triangles": 8434,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      50.0,
+      10.0,
+      5.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\旋转台底座.STL",
+    "triangles": 8160,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      239.708,
+      240.0,
+      70.0
+    ]
+  },
+  {
+    "file": "四川省规则部件\\打印文件\\联轴器.STL",
+    "triangles": 5576,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      56.916,
+      34.0,
+      57.0
+    ]
+  },
+  {
+    "file": "麦轮紧凑联轴器Demo-20261018\\生成件\\联轴器_CNC铝合金_试制.stl",
+    "triangles": 48928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      56.987,
+      56.994,
+      21.5
+    ]
+  },
+  {
+    "file": "麦轮紧凑联轴器Demo-20261018\\生成件\\联轴器_打印验证_PLA-PETG.stl",
+    "triangles": 48928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "size_units": [
+      56.987,
+      56.994,
+      21.5
+    ]
+  }
+]

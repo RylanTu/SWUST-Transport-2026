@@ -1,3 +1,5 @@
+#define RAW_TARGET_APPROACH_PUSH_RPM 2000U
+#define RAW_TARGET_APPROACH_YAW_RATE_DEG_S 240.0f
 /* 编译真正的在线运行头文件，模拟CAN、UART和时间；不替代电机实测。 */
 #include <stdint.h>
 #include <stdio.h>
@@ -9,9 +11,9 @@
 #include <stdlib.h>
 #define DYNAMIC_GRASP_TIMEOUT_MS 20000U
 #define DYNAMIC_GRASP_FEEDBACK_MS 120U
-#define DYNAMIC_GRASP_COMMAND_MS 340U
-#define DYNAMIC_GRASP_IMAGE_AGE_MS 300U
-#define DYNAMIC_GRASP_REPLY_RTT_MS 300U
+#define DYNAMIC_GRASP_COMMAND_MS 600U
+#define DYNAMIC_GRASP_IMAGE_AGE_MS 500U
+#define DYNAMIC_GRASP_REPLY_RTT_MS 500U
 #define DYNAMIC_GRASP_ENCODER_PULSES_PER_REV 3200.0f
 #define ARM_PUSH_SPEED_RPM 600
 #define ARM_LIFT_SPEED_RPM 600
@@ -24,6 +26,8 @@
 #define ARM_LIFT_TRANSFER_ACCEL 200U
 #define RAW_PICK_PUSH_TRAVEL_RPM 2000U
 #define RAW_PICK_PUSH_SCAN_RPM 800U
+#define RAW_PICK_PUSH_ALIGN_RPM RAW_PICK_PUSH_TRACK_RPM
+#define RAW_PICK_PUSH_COMMAND_EPS_MM .2f
 #define RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S 200.f
 #define RAW_OBSERVE_TRANSFER_PUSH_RPM 2000U
 #define RAW_SCAN_YAW_RATE_DEG_S 60.f
@@ -45,7 +49,7 @@
 #define RAW_RETURN_PLAN_BUDGET_MS 250U
 #define RAW_PICK_PUSH_TRACK_RPM 1800U
 #define RAW_LOADED_YAW_RATE_DEG_S 120.f
-#define RAW_TRAY_BYPASS_EXTRA_MM 55.f
+#define RAW_TRAY_BYPASS_EXTRA_MM 0.f
 #define RAW_SIDE_MIN_PUSH_MM 120.f
 #define RAW_SIDE_CROSS_PUSH_MM 125.f
 #define RAW_SIDE_EXIT_OFFSET_DEG 35.f
@@ -71,6 +75,7 @@ static unsigned cancelled,follow_updates;
 static unsigned snapshot_interrupt_injected;
 static unsigned batch_tray_requests,batch_retracts,batch_outer_turns;
 static unsigned direct_lift_commands,direct_push_commands;
+static unsigned lift_target_commands;
 static unsigned loaded_blend_pending;
 static uint32_t pwm_sample_millis(void){return clock_ms;}
 static uint32_t failed_batch;
@@ -91,7 +96,7 @@ uint32_t arm_position_timed_snapshot(uint8_t addr,int32_t *p,uint32_t *ms){
 float arm_yaw_estimated_deg(void){return yaw;}
 void arm_yaw_track_target(float a){yaw=a;}
 static void set_yuantai_rate(float a,float rate){
-    assert(rate==RAW_SCAN_YAW_RATE_DEG_S || (batch_tray_requests && rate==RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S));
+    assert(rate==RAW_TARGET_APPROACH_YAW_RATE_DEG_S || rate==RAW_SCAN_YAW_RATE_DEG_S || (batch_tray_requests && rate==RAW_OBSERVE_TRANSFER_YAW_RATE_DEG_S));
     yaw=a;
 }
 static uint8_t tray_clearance_pending;
@@ -114,15 +119,17 @@ static void Emm_V5_Stop_Now(uint8_t a,bool s){(void)a;(void)s;stops++;}
 static void Emm_V5_Read_Sys_Params(uint8_t a,int p){(void)p;if(mode!=2 && !(mode==16 && clock_ms<10180)) {encoder_seq[a]++;encoder_ms[a]=clock_ms;}}
 static void Emm_V5_Pos_Control(uint8_t a,uint8_t d,uint16_t s,uint8_t ac,uint32_t p,bool absolute,bool sync){
     (void)ac;assert(absolute);pending[a]=(d?-1.f:1.f)*p;
+    if(a==5) lift_target_commands++;
+    if(a==6 && mode==31) assert(s==RAW_PICK_PUSH_ALIGN_RPM);
     if(a==6 && mode==21 && sync)
-        assert(s==(sends==1 ? RAW_PICK_PUSH_SCAN_RPM : ARM_PUSH_SPEED_RPM));
+        assert(s==(sends==1 ? RAW_TARGET_APPROACH_PUSH_RPM : ARM_PUSH_SPEED_RPM));
     if(a==6 && !sync)
-        assert(s==RAW_PICK_PUSH_TRACK_RPM || s==RAW_PICK_PUSH_TRAVEL_RPM || s==RAW_PICK_PUSH_SCAN_RPM);
+        assert(s==RAW_PICK_PUSH_TRACK_RPM || s==RAW_PICK_PUSH_TRAVEL_RPM || s==RAW_PICK_PUSH_SCAN_RPM || s==RAW_TARGET_APPROACH_PUSH_RPM);
     if(sync){staged_mask|=1U<<(a-1);return;}
     if(a==5) direct_lift_commands++;
     else if(a==6) direct_push_commands++;
     else assert(0);
-    if(a==6 && s==RAW_PICK_PUSH_SCAN_RPM) travel_commands++;
+    if(a==6 && (s==RAW_PICK_PUSH_SCAN_RPM || s==RAW_TARGET_APPROACH_PUSH_RPM || s==RAW_PICK_PUSH_ALIGN_RPM)) travel_commands++;
     if(!carry_freeze) encoder[a]=(int32_t)roundf(pending[a]*65536/3200);
 }
 static unsigned recovery_batches;
@@ -142,12 +149,28 @@ static void Serial_Printf(char *fmt,...){
     va_start(args,fmt);session=va_arg(args,int);seq=va_arg(args,int);va_end(args);
     sends++;memset(mailbox,0,15);
     if(mode==7 && closed)return;
+    /* 560ms断流不提前停轴；超过600ms仍保留失联保护。 */
+    if(mode==45 || mode==46) {
+        if(sends==15) assert(stops==0);
+        if(mode==46 && sends==18) assert(stops>0);
+        if(sends>1 && sends<(mode==45 ? 15U:18U)) return;
+    }
     put(0,session+(mode==1));put(2,seq);
     mailbox[4]=mode==3?3:(sends<2?1:2);
     put(5,440);put(7,20);put(9,1800);put(11,20);put(13,close_duration);ready=1;
+    if(mode==33) mailbox[4]=9;
+    if(mode==45 || mode==46) {mailbox[4]=sends==1 ? 1:3;put(7,0);}
+    if(mode==31) {
+        mailbox[4]=sends<5?1:3;put(7,0);
+        put(5,sends==1?440:(sends<4?441:443));
+    }
+    if(mode==32) {
+        mailbox[4]=sends<=3?6:(closed?1:2);
+        put(5,sends%2?440:441);put(7,closed?(sends%2?379:381):380);
+    }
     if(batch_tray_requests){put(5,254);put(9,2835);if(sends==1){mailbox[4]=7;put(7,0);}else if(sends==2)mailbox[4]=1;}
     if(mode==22 || mode==23) {mailbox[4]=sends<=3 ? 7:3;put(5,1400);put(7,mode==23?30:0);put(9,1900);}
-    if(mode==17)put(11,300); /* 图像年龄边界接受。 */
+    if(mode==17)put(11,500); /* 图像年龄边界接受。 */
     if(mode==21)put(7,0); /* 高位搜索，随后在同一高度闭爪。 */
     if(mode==24 || mode==25) {
         put(5,mode==24 ? 672:2010);put(7,0);
@@ -162,7 +185,15 @@ static void Serial_Printf(char *fmt,...){
         mailbox[4]=sends<=2 ? 7 : (sends<=4 ? 1 : 3);
         put(5,sends==4 ? 540 : 440);put(7,0);
     }
-    if(mode==18)put(11,301); /* 超出一毫秒仍拒绝。 */
+    if(mode>=28 && mode<=30) {
+        put(7,380);
+        if(sends<=20) {
+            mailbox[4]=8;
+            put(13,mode==29 ? ((15U<<8)|1U) : (mode==30 && sends==1 ? ((3U<<8)|4U):((15U<<8)|30U)));
+        } else {mailbox[4]=2;put(13,100);}
+        if(mode==29 && sends>22)mailbox[4]=3;
+    }
+    if(mode==18)put(11,501); /* 超出一毫秒仍拒绝。 */
     if(mode==19 || mode==20) {
         put(7,mode==20?460:380);
         if(sends<=3) mailbox[4]=6;
@@ -183,6 +214,20 @@ static void Serial_Printf(char *fmt,...){
     if(closed && clock_ms-close_started>=used_duration &&
        mode!=6 && mode!=8 && mode!=11 && mode!=12 && !(mode==13 && closed==1) && !((mode==13 || mode==14) && sends==3)) mailbox[4]=4;
     if(closed && mode==12)mailbox[4]=1;
+    if(mode==35 || mode==38 || (mode>=40 && mode<=42 && batch_tray_requests==mode-39)) {
+        mailbox[4]=(sends==1 || mode==38) ? 10:0;put(13,1);
+    }
+    if(mode==36) {
+        mailbox[4]=sends==1 ? 10:(sends==2 ? 1:(sends==3 ? 2:1));
+        put(13,sends==1 ? 1:60);
+    }
+    if(mode==41 && batch_tray_requests==2 && sends>1) {
+        put(5,1188);put(9,2844);put(7,380);put(13,60);
+        mailbox[4]=sends==2 ? 6:(closed ? 1:2);
+    }
+    if(mode==43 && sends<=2) {mailbox[4]=sends==1 ? 10:1;put(13,301);}
+    if(mode==44) {mailbox[4]=10;put(13,300);}
+    if(mode==39 && sends<=2)mailbox[4]=sends==1 ? 11:1; /* 未启用预算时不能提前跳过。 */
 }
 void grip_close_start(unsigned ms){closed++;used_duration=ms;close_started=clock_ms;}
 int grip_close_done(void){return mode!=8 && (uint32_t)(clock_ms-close_started)>=used_duration;}
@@ -191,7 +236,7 @@ void grip_open_start(void){}
 static void hmi_show_vision_state(const char *s){if(batch_tray_requests || !strncmp(s,"CARRY",5))fprintf(stderr,"%s\n",s);}
 static void move_all(float p,int a,int b,int l,int c,int d,float y,int e){
     (void)b;(void)c;(void)d;(void)e;
-    if(batch_tray_requests) assert(a==(y==RAW_PICK_OBSERVE_YAW_DEG && p==RAW_PICK_OBSERVE_PUSH_MM ? RAW_OBSERVE_TRANSFER_PUSH_RPM : RAW_PICK_PUSH_TRAVEL_RPM));
+    if(batch_tray_requests && mode<40) assert(a==(y==RAW_PICK_OBSERVE_YAW_DEG && p==RAW_PICK_OBSERVE_PUSH_MM ? RAW_OBSERVE_TRANSFER_PUSH_RPM : RAW_PICK_PUSH_TRAVEL_RPM));
     if(loaded_blend_pending) {
         assert(yaw==placement_tray.yaw_command_deg+5.f && y==placement_tray.yaw_command_deg);
         assert(p==placement_tray.push_mm && command_push==p+RAW_TRAY_BYPASS_EXTRA_MM && l==0);
@@ -199,7 +244,7 @@ static void move_all(float p,int a,int b,int l,int c,int d,float y,int e){
         batch_outer_turns++;
     }
     if(batch_tray_requests && l==TRAY_DROPOFF_LIFT_MM)
-        assert(p==placement_tray.push_mm && fabsf(command_push-p)<.05f && y==placement_tray.yaw_command_deg && yaw==y);
+        assert(p==placement_tray.push_mm && fabsf(command_push-p)<=1.0f && y==placement_tray.yaw_command_deg && fabsf(yaw-y)<.01f); /* Match production encoder arrival tolerance. */
     command_push=p;command_lift=l;yaw=y;
 }
 static void move_all1(float p,int a,int b,int l,int c,int d,float y,int e){
@@ -217,8 +262,8 @@ static void set_wukuaipingtai_after_arm_yaw(int slot,float clear_yaw){
 }
 static void arm_retract_pose_to_yaw(float p,int l,float y,float ty,int a,int b){
     (void)b;
-    assert(a==RAW_PICK_PUSH_TRAVEL_RPM);
-    assert(closed && l==0 && command_lift==0 && command_push==p && yaw==y);
+    assert(a==RAW_PICK_PUSH_TRAVEL_RPM || (mode>=40 && a==ARM_PUSH_SPEED_RPM));
+    assert((closed || mode>=40) && l==0 && command_lift==0 && command_push==p && yaw==y);
     batch_retracts++;
     command_push=ARM_RETRACT_PUSH_MM;yaw=ty;
 }
@@ -226,14 +271,46 @@ static void wait_tray_index(void){}
 static void hmi_show_stats(MatchStats *s,int a){(void)s;(void)a;}
 #include "../app/dynamic_pick_runtime.h"
 static void reset(unsigned m){
+    raw_pick_slot_active=raw_pick_slot_budget_set=0;
     mode=m;clock_ms=10000;closed=stops=sends=0;ready=0;command_push=40;command_lift=0;yaw=180;
     memset(encoder,0,sizeof encoder);memset(encoder_seq,0,sizeof encoder_seq);
     memset(encoder_ms,0,sizeof encoder_ms);accepted_ack=used_duration=0;
     cancelled=follow_updates=0;failed_batch=0;
     snapshot_interrupt_injected=0;staged_mask=0;
     direct_lift_commands=direct_push_commands=0;
+    lift_target_commands=0;
 }
 int main(void){
+    float probe_p,probe_l,probe_y;
+    reset(45);assert(!dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));assert(sends==15);
+    reset(46);assert(!dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));assert(sends==18);
+    reset(35);assert(dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));
+    assert(raw_pick_skipped && !closed && clock_ms<11500);
+    reset(36);assert(dynamic_pick_one(4,&probe_p,&probe_l,&probe_y));
+    assert(raw_pick_skipped && closed==1 && cancelled==1 && clock_ms<11500);
+    reset(38);assert(dynamic_pick_one(2,&probe_p,&probe_l,&probe_y));
+    assert(raw_pick_skipped && clock_ms<11500); /* 重复配置不续期。 */
+    reset(0);raw_pick_slot_active=raw_pick_slot_budget_set=1;
+    raw_pick_slot_start=clock_ms-1500;raw_pick_slot_budget=1000;
+    assert(dynamic_pick_one(3,&probe_p,&probe_l,&probe_y));
+    assert(raw_pick_skipped && !closed && clock_ms<10500); /* 同槽新会话沿用截止时间。 */
+    reset(43);assert(dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));assert(!raw_pick_skipped);
+    reset(44);assert(dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));
+    assert(raw_pick_skipped && clock_ms>=310000 && clock_ms<310500);
+    reset(39);assert(dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));
+    assert(!raw_pick_skipped && closed==1);
+
+    reset(33);assert(dynamic_pick_one(5,&probe_p,&probe_l,&probe_y));assert(raw_pick_skipped && closed==0);
+    reset(33);assert(!dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));assert(!raw_pick_skipped && closed==0);
+    reset(31);assert(!dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));
+    assert(direct_push_commands==2 && lift_target_commands==0);
+    reset(32);assert(dynamic_pick_one(1,&probe_p,&probe_l,&probe_y));
+    assert(closed==1 && lift_target_commands==1 && direct_push_commands==1);
+    float cp,cl,cy;
+    reset(28);assert(dynamic_pick_one(1,&cp,&cl,&cy));assert(closed==1 && direct_lift_commands==1);
+    reset(29);assert(!dynamic_pick_one(1,&cp,&cl,&cy));assert(closed==0 && direct_lift_commands==0);
+    reset(30);assert(!dynamic_pick_one(1,&cp,&cl,&cy));assert(closed==0 && direct_lift_commands==1);
+
     float p,l,y;reset(0);assert(dynamic_pick_one(1,&p,&l,&y)==1);
     assert(closed==1);assert(fabsf(p-44)<.05f&&fabsf(l-2)<.05f);assert(stops>=2);
     reset(1);assert(dynamic_pick_one(1,&p,&l,&y)==0);assert(closed==0);
@@ -284,6 +361,12 @@ int main(void){
     reset(0);yaw=283.5f;fallback_warnings=0;carry_samples=0;
     assert(raw_carry_to_tray(25.4f,283.5f,clock_ms-10000U,2));
     assert(carry_samples>0 && fallback_warnings==0); /* 静盘模式不因过去时间扩大障碍。 */
+    for(unsigned skip_mode=40;skip_mode<=42;skip_mode++) {
+        reset(skip_mode);batch_tray_requests=batch_retracts=0;stats.grasp_ok=0;
+        assert(dynamic_collect_batch(0,&plan,&stats));
+        assert(batch_tray_requests==3 && stats.grasp_ok==2 && tray_clearance_pending==1);
+    }
+    batch_tray_requests=0;
     reset(0);carry_freeze=1;
     assert(!raw_carry_to_tray(25.4f,283.5f,clock_ms,2));assert(closed==0);carry_freeze=0;
     reset(2);assert(!raw_carry_to_tray(25.4f,283.5f,clock_ms,2));

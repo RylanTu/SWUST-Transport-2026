@@ -1,0 +1,17 @@
+{
+  "build_model.py": "8764e5c90df4d9bd78c53164db400cdeb547307439eadc0fb7862c6ed432d51e",
+  "cad_support.py": "1c6abe7859754a2e72a5a016bcd7e699cabf2a125e174d8f949cb776463eb836",
+  "README_\u52a0\u539a\u7b80\u6d01\u7248.txt": "92b0834f22fe7f341cf76138240c9163ac780088c13c815b7b3f9534b582a9cc",
+  "render_preview.py": "3b09c2bff1494343095b1d54680dcbd340fef7243d8d9c2fc69e52168ffffeef",
+  "verification.json": "a90954a874765a47502f05c5c1b6f3b07f64cc7c1e1529914b51d1e6fdbe5226",
+  "preview/assembly.png": "fe627c8bda678b8ee5346de180f171593cdd5280a8957a8c63d1c4d040a9dd56",
+  "STEP/ASSEMBLY_DO_NOT_PRINT.step": "95ac8ece4cdb33e17e64d6ddb59e28375d6e0b5ab79da165e953f36495cb8550",
+  "STEP/A_X_corner.step": "2177cf3df16f51b98009226dc54a34daffcf57af6f6ef9c329f9340de7a4d23d",
+  "STEP/B_X_end.step": "dafeab5e768e95cb50a15ad0e18cea1c9be14db498f8b5e8cb6aa018616c8ebf",
+  "STEP/C_Y_corner.step": "d01853c9d240a4981863620aefd6509e495fa6929496e5ac90045f479f1721f6",
+  "STEP/D_Y_end.step": "93c0816a7217844ce11607453c02e63a529a6e3332d651d6296342d65e637707",
+  "STL/A_X_corner.stl": "7544980645f624c0657c0bf9735b8238d977f48812937ac3806865721fe271c5",
+  "STL/B_X_end.stl": "e5a71020a86d9bd5fd1264b5b2da5e6099facef05bd4af64d92d85ad0e8043c0",
+  "STL/C_Y_corner.stl": "96ef86783977ac131185f189ba3d5f4f9d91e359eaf98860634c1b8d32f631b8",
+  "STL/D_Y_end.stl": "f23f56c679927c14ee249d88a5c91928039f1b0c1874ce7c42cc488e86f0b92b"
+}

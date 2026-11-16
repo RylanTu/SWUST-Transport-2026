@@ -8,20 +8,39 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
-from build_raw_pick_runtime import build, enable_trial
+from build_raw_pick_runtime import build, enable_trial, raw_parking_geometry
 from dynamic_pick_service import DynamicPickService, Geometry
 
 
 class RawPickConfigTests(unittest.TestCase):
+    def test_trial_preserves_stop_thresholds(self):
+        config,report=build()
+        expected=dict(stop_seconds=.27,stop_speed_mm_s=7.5,stop_spread_mm=1.8)
+        config['indexed_search'].update(expected)
+        trial,_=enable_trial(config,report)
+        for key,value in expected.items():
+            self.assertEqual(trial['indexed_search'][key],value)
+
     @classmethod
     def setUpClass(cls):
         cls.config, cls.report = build()
 
-    def test_disk_center_follows_north_shift(self):
+    def test_disk_center_matches_parking_geometry(self):
         indexed=self.config['indexed_search']
         self.assertEqual(indexed['installation_geometry']['body_disk_edge_gap_mm'],30)
         self.assertAlmostEqual(indexed['rule_layout']['center_xy_mm'][0],232.62275120270732)
         self.assertTrue(self.report['nominal_targets_within_software_limits'])
+
+    def test_disk_intrusion_moves_navigation_not_relative_camera_geometry(self):
+        import re
+        text=(Path(__file__).resolve().parents[1]/'firmware/app/robot_config.h').read_text(encoding='utf8')
+        for intrusion in (75,80,85):
+            changed=re.sub(r'(?m)^#define RAW_DISK_FIELD_INTRUSION_MM .*$',
+                           f'#define RAW_DISK_FIELD_INTRUSION_MM {intrusion}',text)
+            g=raw_parking_geometry(changed)
+            self.assertEqual(g['navigation_y_mm'],intrusion+160)
+            self.assertEqual(g['navigation_y_mm']-250,intrusion-90)
+            self.assertAlmostEqual(g['disk_center_forward_mm'],232.6227512027)
 
     def test_missing_frame_at_high_pose_only_holds(self):
         service=DynamicPickService(None,MagicMock(),self.config,calibration_trial=True)
@@ -70,7 +89,7 @@ class RawPickConfigTests(unittest.TestCase):
         def number(name):
             return float(re.search(r'#define '+name+r' ([0-9.]+)f',text)[1])
         q=self.report['overview_pose']
-        self.assertAlmostEqual(number('RAW_PICK_OBSERVE_PUSH_MM'),q[0],delta=.05)
+        self.assertAlmostEqual(118.8+(self.config['indexed_search']['installation_geometry']['body_disk_edge_gap_mm']-40)/self.config['push_scale'],q[0],delta=.05)
         self.assertAlmostEqual(number('RAW_PICK_OBSERVE_YAW_DEG'),q[2],delta=.05)
         self.assertRegex(text,r'#define NAV_RAW_TASK_X NAV_GRID_X1')
         self.assertRegex(text,r'(?m)^#define NAV_GRID_X1 \(1200 - 5\)$')
@@ -181,14 +200,14 @@ class RawPickConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'LATENCY'):
             DynamicPickService(None,None,c,calibration_trial=True).load()
         c,_=enable_trial(self.config,self.report)
-        c['limits']['max_frame_age']=.301
-        c['limits']['max_prediction']=.7  # 单独检验图像预算，避免先触发预测范围校验。
+        c['limits']['max_frame_age']=.501
+        c['limits']['max_prediction']=.9  # 单独检验图像预算，避免先触发预测范围校验。
         with self.assertRaisesRegex(ValueError,'TIME BUDGET'):
             DynamicPickService(None,None,c,calibration_trial=True).load()
 
-    def test_trial_300ms_budget_keeps_local_inference(self):
+    def test_trial_500ms_budget_keeps_local_inference(self):
         c,_=enable_trial(self.config,self.report)
-        self.assertEqual(c['limits']['max_frame_age'],.3)
+        self.assertEqual(c['limits']['max_frame_age'],.5)
         self.assertIsNone(c['worker_url'])
         DynamicPickService(None,None,c,calibration_trial=True).load()
 

@@ -1,0 +1,17 @@
+SW=34.0.0
+REFERENCE COPY|42电机本体_原件参考|solids=2
+IMPORT|42电机本体_原件参考.step|kind=1|error=0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\参考件\42电机本体_原件参考.SLDPRT|0,0
+REFERENCE COPY|底板_原装位置参考|solids=1
+IMPORT|底板_原装位置参考.step|kind=1|error=0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\参考件\底板_原装位置参考.SLDPRT|0,0
+REFERENCE COPY|电机支架_原件参考|solids=1
+IMPORT|电机支架_原件参考.step|kind=1|error=0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\参考件\电机支架_原件参考.SLDPRT|0,0
+REFERENCE COPY|麦轮_右|solids=1
+IMPORT|麦轮_右.step|kind=1|error=0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\参考件\麦轮_右.SLDPRT|0,0
+REFERENCE COPY|麦轮_左|solids=1
+IMPORT|麦轮_左.step|kind=1|error=0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\参考件\麦轮_左.SLDPRT|0,0
+ASSEMBLY|E:\Research\SWUST-Transport-2026\hardware\mechanical\麦轮紧凑联轴器Demo-20261018\轮组宽度验证.SLDASM|0,0|components=41

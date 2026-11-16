@@ -1,0 +1,18 @@
+{
+  "build_model.py": "8c2ce602d59ae96d5cd3b810d6a4dc6039917e59a2bc0f2ecebeab9b02ded2b7",
+  "README_\u88c5\u914d\u4e0e\u6253\u5370.txt": "468912a6183d647335d7b72de685573b646015c24870320f5379ac58476569e8",
+  "render_preview.py": "5cabe7dd0273bb24c691dc23bc018eb1b7b8d3ae5b32524514be7e02c7af7538",
+  "verification.json": "620529564c69316dc5c9a5636889d8eecd957045c0be28d5a734a019006bb372",
+  "preview/assembly.png": "14dc3c46aeb18a89c6a82646418c92057f4a0d96ce511da4c7fde4cf3a61ac68",
+  "STEP/ASSEMBLY_DO_NOT_PRINT.step": "9591aa7c60cab78d7f33b2f366c7369e875ed98e0d9c7ee02c0e511c30372f18",
+  "STEP/A_X_corner.step": "c43ea08e697ab67a9a7ba7804e98515c5d4bfdceaa574ce69f7ae3b047fb0166",
+  "STEP/B_X_end.step": "743de696aa8bfa9b9274c5b9d99821bd7fd72270cb3961a82fb7a5dce06a8a95",
+  "STEP/C_Y_corner.step": "5ec99d9af1beb1e1868e23ffec84bc522e9776beadc5606c9d1bb3cafa30fa10",
+  "STEP/D_Y_end.step": "a99b4d0848101e09c2ef0ac6a89d2a46000c29aa2e0618effe16f27d89ec5bb7",
+  "STEP/E_bridge_PRINT_3.step": "0d33a180583d9ce4ce13ccfa99dd38af832251ef695eeae65b100e7b40744059",
+  "STL/A_X_corner.stl": "bf91fe48415ab7849fdf340211a40162838d0cf20fecd42afea0e9eae7aad326",
+  "STL/B_X_end.stl": "6e3c1a56ef008d398840570954fb57848343cac4efed61eaa98e0d0c226a38a6",
+  "STL/C_Y_corner.stl": "80532d37b124b52f4abc7530dc64f8a6672a5a0b447093108f6f35559a4eda7f",
+  "STL/D_Y_end.stl": "2ba6e0dc313c0ff99e181d6f50bd0bb7ac6ff97df0adf031bafef18eba202ff5",
+  "STL/E_bridge_PRINT_3.stl": "1676c36b8f65eed394441d98ad062b410a8223d18beeb958a1928df0498fc718"
+}

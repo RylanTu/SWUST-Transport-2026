@@ -1,0 +1,5 @@
+车体|bodies=354|error=0|warning=0
+旋转支撑|bodies=154|error=0|warning=0
+伸缩总成|bodies=97|error=0|warning=0
+滑块|bodies=2|error=0|warning=0
+ASSEMBLY|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\行程改造测试-20261018\收拢投影测试\滑块前移25mm_收拢投影测试.SLDASM|0,0

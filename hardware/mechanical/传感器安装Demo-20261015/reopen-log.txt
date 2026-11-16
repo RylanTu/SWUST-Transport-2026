@@ -1,0 +1,3 @@
+Reopen=0,32
+GROUP|前方光流安装_DEMO-1|supp=2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\前方光流安装_DEMO.SLDASM
+GROUP|夹爪随动相机与补光_DEMO-1|supp=2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\夹爪随动相机与补光_DEMO.SLDASM

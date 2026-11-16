@@ -1,0 +1,22 @@
+BUILD START
+REVISION=34.0.0
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\相机U形托架_DEMO_孔位待定.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\USB相机板_35x35x8_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\相机镜头_直径14_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\左柔光灯_10x26_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\右柔光灯_10x26_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\左扩散片_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\右扩散片_占位.SLDPRT
+GROUP|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\夹爪随动相机与补光_DEMO.SLDASM
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\前方延长平台_76x46_DEMO_孔位待定.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\光流圆形承座_DEMO.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\F7QX01_板径29_占位.SLDPRT
+PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\F7QX01_镜头_占位.SLDPRT
+GROUP|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015\生成件\前方光流安装_DEMO.SLDASM
+LOCK|相机随夹爪固定基座|err=1
+LOCK|光流固定到底板|err=1
+REBUILD=True SAVE=0,0
+DONE
+V2 bracket saved err=0
+V3 bracket saved err=0
+V4 bracket saved err=0

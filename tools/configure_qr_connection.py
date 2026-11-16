@@ -14,15 +14,30 @@ def main():
         import secrets
         token_path.write_text(secrets.token_hex(32),encoding='utf8')
     token=token_path.read_text().strip()
-    url='http://192.168.137.1:18978'
+    url='http://192.168.31.249:18978'
     def health():
         with urlopen(Request(url+'/health',headers={'Authorization':'Bearer '+token}),timeout=2) as r:return json.load(r)
     try:status=health()
-    except OSError:
+    except OSError:status=None
+    sys.path.insert(0,str(ROOT/'vision'))
+    from release_identity import source_digest
+    if status is not None and status.get('source_sha256')!=source_digest(ROOT/'vision'):
+        from start_raw_pick_worker import POWERSHELL
+        pid=int((ROOT/'output/dynamic-qr-check-20261107/qr-worker.pid').read_text())
+        query=f'Get-CimInstance Win32_Process -Filter "ProcessId={pid}" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress'
+        row=json.loads(subprocess.run([str(POWERSHELL),'-NoProfile','-Command',query],capture_output=True,text=True,encoding='utf8',check=True).stdout or '{}')
+        line=str(row.get('CommandLine','')).replace('\\','/').lower()
+        if not (row.get('ProcessId')==pid and str(ROOT/'vision/station_precision_worker.py').replace('\\','/').lower() in line
+                and '--port 18978' in line and str(token_path).replace('\\','/').lower() in line
+                and Path(row.get('ExecutablePath','')).name.lower() in ('python.exe','pythonw.exe')):
+            raise RuntimeError('扫码服务版本过旧且进程身份不符，未终止未知进程')
+        subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],capture_output=True,check=True)
+        status=None
+    if status is None:
         # 不终止未知的旧服务；若端口被旧服务占用，健康验收会明确报错。
         folder=ROOT/'output/dynamic-qr-check-20261107';folder.mkdir(exist_ok=True)
         with open(folder/'worker.stdout.log','ab') as out,open(folder/'worker.stderr.log','ab') as err:
-            process=subprocess.Popen([sys.executable,'-u',str(ROOT/'vision/station_precision_worker.py'),'--host','192.168.137.1','--port','18978','--token-file',str(token_path)],stdout=out,stderr=err,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+            process=subprocess.Popen([sys.executable,'-u',str(ROOT/'vision/station_precision_worker.py'),'--host','192.168.31.249','--port','18978','--token-file',str(token_path)],stdout=out,stderr=err,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         status=None
         for _ in range(40):
             if process.poll() is not None:raise RuntimeError('电脑worker未启动，请检查worker.stderr.log；未停止任何旧进程')
@@ -38,7 +53,7 @@ def main():
     password=re.search(r"ConvertTo-SecureString\s+['\"]([^'\"]+)['\"]",source,re.I).group(1)
     c=paramiko.SSHClient();c.set_missing_host_key_policy(Pinned())
     try:
-        c.connect('192.168.137.168',username='rylantu',password=password,timeout=8,auth_timeout=8,allow_agent=False,look_for_keys=False)
+        c.connect('192.168.31.13',username='rylantu',password=password,timeout=8,auth_timeout=8,allow_agent=False,look_for_keys=False)
         def command(cmd,admin=False):
             stdin,out,err=c.exec_command(('sudo -S -p "" sh -c '+shlex.quote(cmd)) if admin else cmd,timeout=30)
             if admin:stdin.write(password+'\n');stdin.flush()

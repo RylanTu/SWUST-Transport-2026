@@ -368,6 +368,7 @@ def material_top_circles(
         for code in COLOR_CALIBRATION.ranges("material")
     }
     rows = []
+    black_validation_cache = {}
     for u, v, r, source in circles[0]:
         edge_distance = edge_channels[int(source)]
         # 验证整个周边，不只检查侧壁短弧。
@@ -402,7 +403,7 @@ def material_top_circles(
         from material_circle_fast import black_top_is_valid, black_weak_top_is_valid
 
         black_valid = allow_black and black_top_is_valid(
-            hsv, float(u), float(v), float(r), support
+            hsv, float(u), float(v), float(r), support, cache=black_validation_cache
         )
         if (
             allow_black
@@ -544,6 +545,14 @@ def material_top_circles(
     from material_circle_fast import refine_centers, occluded_top_circles
 
     rows = refine_centers(frame, rows)
+    if (allow_black and (target_color is None or '5' in str(target_color))
+            and not any(row['color']=='5' for row in rows)):
+        from material_circle_fast import low_light_black_caps
+        for candidate in low_light_black_caps(frame,hsv,expected_radius):
+            if any(row['color']!='5' and np.hypot(row['u']-candidate['u'],row['v']-candidate['v']) < row['r']+candidate['r'] for row in rows):
+                continue
+            if not any(row['color']=='5' and np.hypot(row['u']-candidate['u'],row['v']-candidate['v']) < candidate['r']*.5 for row in rows):
+                rows.append(candidate)
     if candidate_mode in ('contour', 'gray'):
         return rows  # 快速路径不再做Hough遮挡恢复，由调用方统一回退。
     rows.extend(
@@ -559,9 +568,14 @@ def material_top_circles(
         )
         if target_color is None or "5" in allowed:
             from material_circle_fast import recover_black_top
-
+            # 快速搜索只覆盖顶面尺寸，不能拿它排除更大的包围侧壁。
+            if fast_search:
+                _, body_circles, body_edges = material_edge_candidates(frame, hsv, hough_param2)
+            else:
+                body_circles, body_edges = circles, edge_channels
             recovered = recover_black_top(
-                frame, hsv, expected_radius, circles[0], edge_channels
+                frame, hsv, expected_radius,
+                body_circles[0] if body_circles is not None else [], body_edges
             )
             # 已验证的有色顶面不能在恢复阶段再次成为黑色目标。
 

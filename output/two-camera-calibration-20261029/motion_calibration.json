@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "settings": {},
+  "hand": [],
+  "held": [
+    {
+      "center": [
+        312.3574244120826,
+        211.24199436762422
+      ],
+      "mm": [
+        0,
+        -40
+      ],
+      "validation": false,
+      "frame": {
+        "sequence": 78564,
+        "role": "station",
+        "size": [
+          1920,
+          1080
+        ],
+        "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+        "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+        "card": "HJ USB 2.0 Camera"
+      },
+      "yaw_deg": 155.2,
+      "imu_yaw_deg": 0.2,
+      "imu_delta_deg": -0.09999999999999432,
+      "imu_check_overridden": false
+    },
+    {
+      "center": [
+        318.3270213295636,
+        275.2801989922341
+      ],
+      "mm": [
+        0,
+        30
+      ],
+      "validation": false,
+      "frame": {
+        "sequence": 85781,
+        "role": "station",
+        "size": [
+          1920,
+          1080
+        ],
+        "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+        "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+        "card": "HJ USB 2.0 Camera"
+      },
+      "yaw_deg": 155.2,
+      "imu_yaw_deg": 0.3,
+      "imu_delta_deg": 0.0,
+      "imu_check_overridden": false
+    },
+    {
+      "center": [
+        368.7259722074309,
+        244.28649586704998
+      ],
+      "mm": [
+        60,
+        0
+      ],
+      "validation": false,
+      "frame": {
+        "sequence": 98150,
+        "role": "station",
+        "size": [
+          1920,
+          1080
+        ],
+        "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+        "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+        "card": "HJ USB 2.0 Camera"
+      },
+      "yaw_deg": 155.2,
+      "imu_yaw_deg": 0.4,
+      "imu_delta_deg": 0.09999999999999432,
+      "imu_check_overridden": false
+    },
+    {
+      "center": [
+        261.39098636293124,
+        252.6986598673772
+      ],
+      "mm": [
+        -60,
+        0
+      ],
+      "validation": false,
+      "frame": {
+        "sequence": 105072,
+        "role": "station",
+        "size": [
+          1920,
+          1080
+        ],
+        "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+        "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+        "card": "HJ USB 2.0 Camera"
+      },
+      "yaw_deg": 155.2,
+      "imu_yaw_deg": 0.1,
+      "imu_delta_deg": -0.19999999999998863,
+      "imu_check_overridden": false
+    }
+  ],
+  "reference": {
+    "center": [
+      315.40158329716434,
+      248.80391257957177
+    ],
+    "yaw": 155.2,
+    "imu": 0.3,
+    "frame": {
+      "sequence": 7508,
+      "role": "station",
+      "size": [
+        1920,
+        1080
+      ],
+      "epoch": "3f1e9762adde489dae676cb87cd0aaec",
+      "device": "/dev/v4l/by-path/platform-70090000.xusb-usb-0:2.1:1.0-video-index0",
+      "card": "HJ USB 2.0 Camera"
+    }
+  },
+  "evidence": {},
+  "reports": {},
+  "workflow": {
+    "mechanical": [],
+    "trials": [],
+    "placements": {
+      "version": 1,
+      "tray": {
+        "push_mm": 1.0,
+        "yaw_actual_deg": 52.9,
+        "pickup_lift_mm": 35,
+        "dropoff_lift_mm": 25,
+        "confirmed": false
+      },
+      "rough_flat": [
+        {
+          "push_mm": 111.5,
+          "lift_mm": 128,
+          "yaw_actual_deg": 227.8,
+          "confirmed": false
+        },
+        {
+          "push_mm": 46.2,
+          "lift_mm": 128,
+          "yaw_actual_deg": 180.0,
+          "confirmed": false
+        },
+        {
+          "push_mm": 114.0,
+          "lift_mm": 128,
+          "yaw_actual_deg": 133.8,
+          "confirmed": false
+        }
+      ],
+      "rough_pickup": [
+        {
+          "push_mm": 111.5,
+          "lift_mm": 128,
+          "yaw_actual_deg": 227.5,
+          "confirmed": false
+        },
+        {
+          "push_mm": 46.5,
+          "lift_mm": 128,
+          "yaw_actual_deg": 180.0,
+          "confirmed": false
+        },
+        {
+          "push_mm": 114.0,
+          "lift_mm": 128,
+          "yaw_actual_deg": 134.0,
+          "confirmed": false
+        }
+      ],
+      "temp_flat": [
+        {
+          "push_mm": 111.0,
+          "lift_mm": 128,
+          "yaw_actual_deg": 227.8,
+          "confirmed": false
+        },
+        {
+          "push_mm": 46.5,
+          "lift_mm": 128,
+          "yaw_actual_deg": 180.0,
+          "confirmed": false
+        },
+        {
+          "push_mm": 114.0,
+          "lift_mm": 128,
+          "yaw_actual_deg": 134.0,
+          "confirmed": false
+        }
+      ],
+      "temp_stack": [
+        {
+          "push_mm": 111.0,
+          "lift_mm": 68,
+          "yaw_actual_deg": 227.8,
+          "confirmed": false
+        },
+        {
+          "push_mm": 46.5,
+          "lift_mm": 68,
+          "yaw_actual_deg": 180.0,
+          "confirmed": false
+        },
+        {
+          "push_mm": 114.0,
+          "lift_mm": 68,
+          "yaw_actual_deg": 134.0,
+          "confirmed": false
+        }
+      ]
+    },
+    "servo_records": [
+      {
+        "name": "上电位置",
+        "yaw_deg": 73.1,
+        "pwm_us": 906,
+        "source": "PWM输出，机械位置须人工核实"
+      },
+      {
+        "name": "物料盘位置",
+        "yaw_deg": 155.2,
+        "pwm_us": 1362,
+        "source": "PWM输出，机械位置须人工核实"
+      },
+      {
+        "name": "放置位置",
+        "yaw_deg": 283.5,
+        "pwm_us": 2075,
+        "source": "PWM输出，机械位置须人工核实"
+      }
+    ]
+  }
+}

@@ -36,3 +36,22 @@ Thumbs.db
 **/material_dataset/
 **/material_model/
 **/color_calibration.json
+
+# Local runtime, credentials and generated reports
+/tools/start_dual_camera_calibration.ps1
+/backups/
+/runs/
+/output/*
+!/output/two-camera-calibration-20261029/
+!/output/pdf/
+/output/two-camera-calibration-20261029/*.png
+/output/two-camera-calibration-20261029/ui_*
+*.log
+*.partial
+*.pt
+
+# Large STEP originals are delivered as adjacent lossless ZIP files.
+/hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/参考模型/JetsonNano参考.STEP
+/hardware/mechanical/JetsonNano紧凑外壳Demo-底座包边版-20261016/生成件/Nano外壳装配Demo.step
+/hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/伸出限位测试/车体.step
+/hardware/mechanical/传感器安装Demo-20261015 - 副本/行程改造测试-20261018/收拢投影测试/车体.step

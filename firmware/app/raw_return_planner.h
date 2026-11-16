@@ -224,44 +224,48 @@ static float raw_return_stopped_phase(float measured)
     return near_phase+roundf((measured-near_phase)/slot_pitch)*slot_pitch;
 }
 
-/* 三个停位各一条离线验算的通道。实车只选槽、绑定起点并按限速定时。 */
+/* 盘心和回车侧两槽之间的空隙均使用盘心坐标，再换算为滑台与舵机指令。 */
+static void raw_return_waypoint(const RawReturnGeometry *g,float x,float y,float q[2])
+{
+    q[0]=(hypotf(x,y)-g->base)/g->scale;
+    q[1]=g->zero+atan2f(y,x)*57.2957795131f/g->sign;
+}
+
+/* 三停位固定回车通道，几何检查在主机测试中完成。 */
 static int raw_return_fixed_slot(float push,float yaw,float drop_push,float drop_yaw,
                                  const RawReturnGeometry *g,RawReturnPlan *out,unsigned *slot)
 {
-    static const float exits[3][2]={{80.f,-40.f},{175.f,17.5f},{145.f,-32.5f}};
     float x,y,phase;
-    unsigned i,tail;
+    unsigned i;
     if(!raw_return_geometry_valid(g) || !isfinite(push) || !isfinite(yaw) ||
-       !isfinite(drop_push) || !isfinite(drop_yaw) || yaw<=g->tray_guard_yaw ||
-       g->tray_guard_yaw<=drop_yaw+20) return 0;
-    /* 实测起点允许一个视觉指令量化单位（0.1mm）的边界误差。
-     * 只归一化规划目标，运行层仍按原始编码器起点换算绝对脉冲。 */
+       !isfinite(drop_push) || !isfinite(drop_yaw)) return 0;
     if(push<g->push_min-0.1f || push>g->push_max+0.1f) return 0;
     push=fminf(g->push_max,fmaxf(g->push_min,push));
     raw_return_xy(g,push,yaw,&x,&y);
     if(hypotf(x-g->cx,y-g->cy)<1) return 0;
     phase=raw_return_stopped_phase(atan2f(y-g->cy,x-g->cx));
     *slot=cosf(phase)<0 ? 0U:(sinf(phase)>0 ? 1U:2U);
+    /* 离线确定的蓝线通道：出口为盘心-130度、轨道半径1.5倍。
+     * 远侧1号先经过盘心；0/2号直接接出口。节点共用连续曲线，途中不停。
+     * 运行时只绑定实际起点和计算限速时长，不作碰撞筛选、不切换旧路线。
+     * 这是理想停位附近的固定路径，不是现场实时避碰。 */
+    out->count=*slot==1 ? 4U:3U;
     out->q[0][0]=push;out->q[0][1]=yaw;
-    out->q[1][0]=exits[*slot][0];out->q[1][1]=g->zero+exits[*slot][1];
-    tail=2;
-    if(*slot==1) {
-        /* 从较远的槽退出来后，沿两块之间的斜向通道收回。 */
-        out->q[2][0]=85.f;out->q[2][1]=g->zero-33.5f;
-        tail=3;
-    }
-    out->q[tail][0]=g->tray_bypass_push;out->q[tail][1]=g->tray_guard_yaw;
-    out->q[tail+1][0]=g->tray_bypass_push;out->q[tail+1][1]=drop_yaw+20;
-    out->q[tail+2][0]=drop_push;out->q[tail+2][1]=drop_yaw;
-    out->count=tail+3;
+    if(*slot==1) raw_return_waypoint(g,g->cx,g->cy,out->q[1]);
+    raw_return_waypoint(g,g->cx-.642787610f*1.5f*g->orbit,
+                         g->cy-.766044443f*g->sign*1.5f*g->orbit,
+                         out->q[out->count-2]);
+    out->q[out->count-1][0]=drop_push;
+    out->q[out->count-1][1]=drop_yaw;
     for(i=0;i<out->count;i++) {
-        if(out->q[i][0]<g->push_min || out->q[i][0]>g->push_max ||
+        if(!isfinite(out->q[i][0]) || !isfinite(out->q[i][1]) ||
+           out->q[i][0]<g->push_min || out->q[i][0]>g->push_max ||
            out->q[i][1]<g->yaw_min || out->q[i][1]>g->yaw_max) return 0;
     }
     raw_return_knots(out,g);raw_return_tangents(out);
     out->seconds=fmaxf(.2f,fmaxf(raw_return_rate_bound(out,0)/g->push_rate,
                                raw_return_rate_bound(out,1)/g->yaw_rate));
-    out->gap=NAN;
+    out->gap=NAN; /* 运行时没有测量现场间隙，不能填成有效净空。 */
     return 1;
 }
 

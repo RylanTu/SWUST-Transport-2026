@@ -1,0 +1,19 @@
+{
+  "valid": true,
+  "solids": 1,
+  "original_volume_mm3": 6773.140463569551,
+  "optimized_volume_mm3": 5356.512051971296,
+  "mount_region_removed_mm3": 0.0,
+  "contact_zone_added_mm3": 0.0,
+  "inner_contact_radius_mm": 14.7,
+  "contact_length_mm": 8,
+  "normal_outer_radius_mm": 19,
+  "camera_mouth_radius_mm": 16.5,
+  "camera_mouth_min_radial_wall_mm": 2.5,
+  "root_keep_radius_mm": 4.5,
+  "transition_fillet_radius_mm": 0.6,
+  "transition_fillet_edges": 18,
+  "camera_position_assumption": "局部-Z方向看向夹爪，不是实测相机外参",
+  "inner_contact_band_removed_mm3": 0.0,
+  "volume_reduction_percent": 20.915385104115636
+}

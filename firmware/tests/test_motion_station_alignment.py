@@ -40,9 +40,17 @@ static void Serial_Printf(const char*f,...){if(strncmp(f,"#H,",3)==0){va_list ap
 static int Serial_GetRxMessage(int kind){if(mode==2)return 0;if(kind==1){sprintf((char*)Serial_RxPacket,"H%08X",token);return 1;}return 0;}
 static void delay_ms1(int x){if(x==120)waits++;now+=x;}
 static void hmi_show_vision_state(const char*s){(void)s;}
-static int wait_serial_message(char c,int k,int ms){assert(c=='7'&&k==3);(void)ms;reads++;memcpy(Serial_RxPacket,"500050002B+0000",15);Serial_RxPacket[8]=mode==3?'4':'2';return mode!=4;}
+static int wait_serial_message(char c,int k,int ms){assert(c=='7'&&k==3);(void)ms;reads++;memcpy(Serial_RxPacket,"500050002B+0000",15);Serial_RxPacket[8]=mode==3?'4':'2';return mode!=4 && !(mode==11 && reads==2);}
 static void station_decode_offset(int fine,float*x,float*y){assert(!fine);*x=fx;*y=fy;}
 static void PID_car_move_distance_profile(float x,float y,float heading,int speed,void (*work)(void),uint32_t ramp,uint32_t brake){assert(!work && ramp==400 && brake==400);assert(heading==90&&speed==50);assert(fabsf(x-fx)<.001f&&fabsf(y-fy)<.001f);moves++;if(mode!=6){fx-=x;fy-=y;}}
+static int refinements;
+static int nav_station_fine_heading(void){
+ ++refinements;
+ if(mode>=8 && refinements==1) assert(reads==1); /* 必须夹在首次和第二次确认之间 */
+ if(mode==10 && refinements==1){fx=10;nav_station_motion_ms=now;return 1;}
+ if(mode==8){nav_station_motion_ms=now;return 1;}
+ return mode==9?-1:0;
+}
 static int PID_motion_error(void){return mode==7?1:0;}
 '''+fn+r'''
 int main(void){
@@ -58,6 +66,12 @@ int main(void){
  for(mode=2;mode<=5;mode++){moves=reads=0;assert(!nav_station_visual_align());assert(!moves);}
  mode=6;fx=100;fy=0;assert(!nav_station_visual_align());
  mode=7;fx=20;assert(!nav_station_visual_align());
+ mode=8;fx=fy=0;reads=refinements=0;assert(nav_station_visual_align());assert(reads==2 && refinements==1);
+ mode=9;reads=refinements=0;assert(!nav_station_visual_align());assert(reads==1);
+ mode=10;fx=fy=0;reads=moves=refinements=0;assert(nav_station_visual_align());
+ assert(reads==4 && moves==1 && refinements==2); /* 细转使XY超差，不能直接通过 */
+ mode=11;fx=fy=0;reads=refinements=0;assert(!nav_station_visual_align());
+ assert(reads==2 && refinements==1); /* 第二次新图超时不得视为确认完成 */
  now=1000;nav_station_motion_ms=900;yaw_stamp=950;nav_wait_station_stable();assert(now==1070);
  nav_wait_station_stable();assert(now==1070); /* 静止复核不重复等待 */
  now=20;nav_station_motion_ms=0xfffffff0U;yaw_stamp=0xfffffff0U;

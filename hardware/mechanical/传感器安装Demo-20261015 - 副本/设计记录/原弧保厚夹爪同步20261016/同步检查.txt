@@ -1,0 +1,46 @@
+NEW_PART|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+ENTRY|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\传感器安装Demo.SLDASM|open=0,0
+BEFORE_MATE_ERRORS|0
+OLD_REF|DEMO_四爪夹爪环形-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_四爪夹爪环形.SLDPRT
+OLD_REF|DEMO_四爪夹爪环形-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_四爪夹爪环形.SLDPRT
+REBUILD|0|True
+REBUILD_0|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_0|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_0|max_position_mm=2.7538296141248285E-10|max_rotation_matrix=0
+REBUILD|1|True
+REBUILD_1|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_1|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_1|max_position_mm=4.1243592946999771E-10|max_rotation_matrix=0
+REBUILD|2|True
+REBUILD_2|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_2|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_2|max_position_mm=5.502587907419289E-10|max_rotation_matrix=0
+AFTER_MATE_ERRORS|0
+SAVE|0,0
+REOPEN|0,0
+REOPEN_REBUILD|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REOPEN_REBUILD|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REOPEN_REBUILD|max_position_mm=9.611862118851917E-10|max_rotation_matrix=0
+ENTRY|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_1A整车第三版装配A.SLDASM|open=0,32
+BEFORE_MATE_ERRORS|0
+OLD_REF|DEMO_四爪夹爪环形-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_四爪夹爪环形.SLDPRT
+OLD_REF|DEMO_四爪夹爪环形-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_四爪夹爪环形.SLDPRT
+REBUILD|0|True
+REBUILD_0|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_0|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_0|max_position_mm=5.77608645715758E-10|max_rotation_matrix=4.9408131359139256E-12
+REBUILD|1|True
+REBUILD_1|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_1|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_1|max_position_mm=5.6831193539357007E-10|max_rotation_matrix=4.9408131359139256E-12
+REBUILD|2|True
+REBUILD_2|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_2|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REBUILD_2|max_position_mm=9.0276284943921794E-10|max_rotation_matrix=7.75507070862945E-12
+AFTER_MATE_ERRORS|0
+SAVE|0,0
+REOPEN|0,32
+REOPEN_REBUILD|DEMO_原弧保厚夹爪-1|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REOPEN_REBUILD|DEMO_原弧保厚夹爪-2|E:\Research\SWUST-Transport-2026\hardware\mechanical\传感器安装Demo-20261015 - 副本\整车\DEMO_原弧保厚夹爪.SLDPRT
+REOPEN_REBUILD|max_position_mm=9.05021583292479E-10|max_rotation_matrix=7.75507070862945E-12
+COMPLETE|两个入口各两片新夹爪，三次重建及重开检查通过

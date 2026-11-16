@@ -1,12 +1,15 @@
 """三圆后台留档：队列满时丢留档，不阻塞识别；result.json最后发布。"""
 import json
+import os
 import queue
 import threading
 from pathlib import Path
+from archive_storage import ArchiveSpaceGuard
 
 class StationArchive:
     def __init__(self, root, capacity=4, keep=400):
         self.root=Path(root)
+        self.space=ArchiveSpaceGuard(self.root)
         self.keep=keep
         self.queue=queue.Queue(maxsize=capacity)
         self.dropped=0
@@ -15,6 +18,7 @@ class StationArchive:
         self.thread.start()
 
     def submit(self, name, blobs, result):
+        if os.getenv("SWUST_AUTO_SAVE_IMAGES", "1") == "0":return False
         try:
             self.queue.put_nowait((name, tuple(blobs), dict(result)))
             return True
@@ -24,6 +28,7 @@ class StationArchive:
             return False
 
     def _write(self, name, blobs, result):
+        if not self.space.check(sum(len(blob) for blob in blobs)+65536):return
         folder=self.root/name
         folder.mkdir(parents=True)
         for i, blob in enumerate(blobs):
@@ -45,6 +50,7 @@ class StationArchive:
                 if item is None:return
                 self._write(*item)
             except (OSError,ValueError,TypeError) as exc:
+                self.space.on_error(exc)
                 self.errors+=1
                 print('STATION_ARCHIVE_ERROR %s'%exc,flush=True)
             finally:self.queue.task_done()

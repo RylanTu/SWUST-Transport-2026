@@ -1,0 +1,34 @@
+{
+  "valid": true,
+  "solids": 1,
+  "original_contact_radius_mm": 14.7,
+  "contact_radius_changed": false,
+  "contact_arc_and_end_profile_changed": false,
+  "preserved_region_change_mm3": 0.0,
+  "contact_height_approx_mm": 7.000505,
+  "contact_end_z_mm": -21.1,
+  "original_wall_mm": 6.3,
+  "lower_wall_min_mm": 6.3,
+  "lower_wall_max_mm": 7.285714285714286,
+  "lower_max_outer_radius_mm": 24.28571428571429,
+  "lower_profile_z_scale": [
+    [
+      -21.1,
+      1.0
+    ],
+    [
+      -20.6,
+      1.054421768707483
+    ],
+    [
+      -14,
+      1.1564625850340136
+    ]
+  ],
+  "taper_interference_mm3": 0.0,
+  "neck_nominal_concentric_interference_mm3": 94.54281407773503,
+  "neck_interference_note": "原Ø29.4与物块Ø30同心时有原有过盈，保留用户要求的原夹持弧；未作为实际夹紧姿态",
+  "original_volume_mm3": 6773.140463569551,
+  "new_volume_mm3": 7287.51519107846,
+  "strength_validated": false
+}

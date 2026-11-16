@@ -20,6 +20,8 @@ static const NavPoint nav_turn_clearance[9]=NAV_TURN_CLEARANCE_INITIALIZER;
 static unsigned nav_current_node,nav_road_reversed,match_stats,moves,turns,zero_only;
 static float nav_heading_target,x,y;
 #define ST_START 0
+static unsigned park_preparations;
+static void nav_arm_station_prepare(unsigned target){assert(target==ST_START);park_preparations++;}
 static void nav_require_motion(void){}
 static void safe_stop(void *s,const char *t){(void)s;(void)t;assert(0);}
 static void PID_set_finish_zero_only(unsigned v){zero_only=v;}
@@ -58,15 +60,17 @@ int main(void){
   assert(fabsf(x-nav_points[n].x)<.01f&&fabsf(y-nav_points[n].y)<.01f);
  }
  for(unsigned z=1;z<=2;z++){
-  RouteConfig c={z};moves=0;nav_road_reversed=1;
+  RouteConfig c={z};moves=0;nav_road_reversed=1;park_preparations=0;
   navigate_temp_to_start(&c);
   assert(fabsf(x-2250)<.01f&&fabsf(y-(z==1?150:2250))<.01f);
   assert(moves==1);assert(!zero_only&&!nav_road_reversed);
+  assert(park_preparations==1);
  }
 #if MOTION_CALIBRATION_MODE
  assert(motion_calibration_count()==13);
  static const float f[5]={-205,175,-125,125,0};
- static const float l[5]={-125,-125,110,0,200};
+ /* 当前原料道路y=240、起点1中心y=150，回库侧向差为90mm。 */
+ static const float l[5]={-125,-125,90,0,200};
  for(unsigned i=0;i<13;i++){
   MotionCalibrationStep s;assert(motion_calibration_step(i,&s));assert(!s.curve);
   if(i>=8){assert(fabsf(s.forward_mm-f[i-8])<.01f);assert(fabsf(s.lateral_mm-l[i-8])<.01f);}
@@ -74,7 +78,7 @@ int main(void){
 #else
  assert(BASIC_MOTION_ONLY); /* 同时覆盖无视觉与当前视觉修正模式。 */
  assert(nav_points[7].y==2050);
- assert(nav_points[7].y-nav_points[1].y-NAV_RAW_TO_ROUGH_SHORTEN_MM==1740);
+ assert(nav_points[7].y-nav_points[1].y-NAV_RAW_TO_ROUGH_SHORTEN_MM==1760);
  assert(nav_points[6].y==2050 && nav_points[8].y==2050);
  assert(nav_points[6].y-nav_points[3].y==850); /* 恢复暂存节点原位置及相邻路段长度。 */
 #endif

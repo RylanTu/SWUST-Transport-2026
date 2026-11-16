@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "move_seconds": 4.0,
+  "dwell_seconds": 4.0,
+  "pick_budget_seconds": 1.5,
+  "margin_seconds": 0.3
+}

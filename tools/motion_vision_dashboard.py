@@ -133,16 +133,195 @@ def run_dashboard(preview=False, snapshot=None):
         if lines>500:text.delete('1.0',str(lines-500)+'.0')
         text.config(state='disabled')
         if at_bottom:text.see('end')
-    def start():
+    def start(restart=False):
         nonlocal busy
         if busy or preview:return
         busy=True;start_button.config(state='disabled');status.set('正在连接电脑视觉与Jetson…');stage_title.config(text='正在启动视觉');stage_detail.config(text='连接电脑与 Jetson')
         def work():
-            try:backend.deploy(lambda v:events.put(('log',v)));events.put(('log','服务已连接，等待主控请求'))
+            try:
+                operation=backend.restart_vision if restart else backend.deploy
+                operation(lambda v:events.put(('log',v)))
+                events.put(('log','服务已连接，等待主控请求'))
             except Exception as exc:events.put(('error',str(exc)))
             finally:events.put(('idle',None))
         threading.Thread(target=work,daemon=True).start()
+    def edit_cadence():
+        import json
+        from tkinter import messagebox
+        path=ROOT/'output/two-camera-calibration-20261029/pick_cadence.json'
+        try:data=json.loads(path.read_text(encoding='utf8'))
+        except Exception as exc:messagebox.showerror('节拍参数',str(exc));return
+        dialog=tk.Toplevel(root);dialog.title('转盘节拍');dialog.configure(bg=BG)
+        fields={}
+        for key,title in [('move_seconds','顺时针转120° / 秒'),('dwell_seconds','停留 / 秒'),
+                          ('pick_budget_seconds','对中至抬离预算 / 秒'),('margin_seconds','预留余量 / 秒')]:
+            row=tk.Frame(dialog,bg=BG);row.pack(fill='x',padx=16,pady=6)
+            label(row,title).pack(side='left');entry=tk.Entry(row,width=9)
+            entry.insert(0,str(data[key]));entry.pack(side='right');fields[key]=entry
+        label(dialog,'保存后重新启动视觉生效；运行中不改本次抓取窗口。',size=10).pack(padx=16,pady=6)
+        def save_cadence():
+            try:
+                sys.path.insert(0,str(ROOT/'vision'))
+                from pick_cadence import PickCadence
+                updated=dict(enabled=True,**{k:float(e.get()) for k,e in fields.items()})
+                PickCadence(updated)
+                path.write_text(json.dumps(updated,ensure_ascii=False,indent=2),encoding='utf8')
+                # 入口的配置一致性检查可发现差异并重建/部署，不复用旧服务。
+                trial=path.with_name('dynamic_pick_calibration.trial.json')
+                if trial.exists():
+                    runtime=json.loads(trial.read_text(encoding='utf8'))
+                    runtime['indexed_search'].update(cadence=updated,move_seconds=updated['move_seconds'],dwell_seconds=updated['dwell_seconds'])
+                    trial.write_text(json.dumps(runtime,ensure_ascii=False,indent=2),encoding='utf8')
+                append_log('节拍已保存，请在本轮结束后重新启动视觉。抓取预算为人工设置，需日志复核。')
+                dialog.destroy()
+            except Exception as exc:messagebox.showerror('节拍参数',str(exc),parent=dialog)
+        button(dialog,'保存',save_cadence).pack(fill='x',padx=16,pady=12)
+    import json
+    trial_path=ROOT/'output/two-camera-calibration-20261029/dynamic_pick_calibration.trial.json'
+    def edit_stop_thresholds():
+        import math
+        from tkinter import messagebox
+        if busy or preview:return
+        try:
+            current=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search']
+        except Exception as exc:
+            messagebox.showerror('停稳阈值',str(exc),parent=root);return
+        dialog=tk.Toplevel(root);dialog.title('停稳判定阈值');dialog.configure(bg=BG)
+        fields={}
+        for key,title,default in [('stop_seconds','最短观察时间（秒）',.16),
+                                  ('stop_speed_mm_s','最大移动速度（毫米/秒）',10),
+                                  ('stop_spread_mm','最大位置波动（毫米）',2.5)]:
+            row=tk.Frame(dialog,bg=BG);row.pack(fill='x',padx=16,pady=6)
+            label(row,title).pack(side='left')
+            entry=tk.Entry(row,width=10);entry.insert(0,str(current.get(key,default)))
+            entry.pack(side='right');fields[key]=entry
+        label(dialog,'至少连续4帧，同时满足以上条件才判定停稳。\n时间越大、速度和波动越小，判定越严格。\n位置波动指各采样点到平均位置的最大距离。',10,MUTED).pack(padx=16,pady=8)
+        label(dialog,'保存后，本轮结束再点击“启动视觉”生效。',10,MUTED).pack(padx=16,pady=8)
+        def save():
+            if busy:return
+            try:
+                values={key:float(entry.get()) for key,entry in fields.items()}
+                if any(not math.isfinite(value) or value<=0 for value in values.values()):
+                    raise ValueError('三个阈值都必须是大于0的有限数字。')
+                rule_path=trial_path.with_name('indexed_search.rule-trial.json')
+                rule=json.loads(rule_path.read_text(encoding='utf8'))
+                runtime=json.loads(trial_path.read_text(encoding='utf8'))
+                rule.update(values);runtime['indexed_search'].update(values)
+                for path,data in ((rule_path,rule),(trial_path,runtime)):
+                    temporary=path.with_suffix(path.suffix+'.tmp')
+                    temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
+                    temporary.replace(path)
+                append_log('停稳阈值已保存：观察 %.3f 秒，速度 ≤ %.3f mm/s，波动 ≤ %.3f mm；本轮结束后点击“启动视觉”生效。' % (values['stop_seconds'],values['stop_speed_mm_s'],values['stop_spread_mm']))
+                dialog.destroy()
+            except Exception as exc:messagebox.showerror('停稳阈值',str(exc),parent=dialog)
+        button(dialog,'保存阈值',save).pack(fill='x',padx=16,pady=12)
+    def edit_pick_timeout():
+        from tkinter import simpledialog, messagebox
+        if busy or preview:return
+        current=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('pick_timeout_seconds',40)
+        seconds=simpledialog.askinteger('单个物块抓取超时',
+            '超时秒数（1～300）：\n未完成则跳过，后续仍执行空槽动作。',
+            initialvalue=int(current),minvalue=1,maxvalue=300,parent=root)
+        if seconds is None:return
+        try:
+            from fixed_near_pick_settings import save_pick_timeout
+            save_pick_timeout(trial_path.parent,seconds)
+            append_log('单块超时已保存为 %d 秒，仅“超时后跳过”开启时使用；本轮结束后点击“启动视觉”生效。' % seconds)
+        except Exception as exc:messagebox.showerror('抓取超时',str(exc),parent=root)
+    button(action_area,'单块抓取超时设置',edit_pick_timeout).pack(fill='x',pady=(0,4))
+    timeout_skip_setting=tk.BooleanVar(value=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('timeout_skip_enabled',False))
+    def toggle_timeout_skip():
+        from tkinter import messagebox
+        if busy or preview:
+            timeout_skip_setting.set(not timeout_skip_setting.get());return
+        try:
+            from fixed_near_pick_settings import save_timeout_skip_enabled
+            save_timeout_skip_enabled(trial_path.parent,timeout_skip_setting.get())
+            append_log(('超时后跳过已开启，按设定时间跳过未完成物块。' if timeout_skip_setting.get() else '超时后跳过已关闭，恢复原40秒超时恢复、同色重试。')+'需配套固件，本轮结束后点击“启动视觉”生效。')
+        except Exception as exc:
+            timeout_skip_setting.set(not timeout_skip_setting.get())
+            messagebox.showerror('超时后跳过',str(exc),parent=root)
+    tk.Checkbutton(action_area,text='超时后跳过（关闭恢复原逻辑）',variable=timeout_skip_setting,command=toggle_timeout_skip,
+                   bg=BG,fg=TEXT,selectcolor=PANEL,activebackground=BG,activeforeground=TEXT).pack(fill='x',pady=(0,4))
+    skip_black_setting=tk.BooleanVar(value=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('skip_black_pick',False))
+    def save_skip_black_setting():
+        from tkinter import messagebox
+        if busy or preview:
+            skip_black_setting.set(not skip_black_setting.get());return
+        try:
+            from fixed_near_pick_settings import save_skip_black_pick
+            save_skip_black_pick(trial_path.parent,skip_black_setting.get())
+            append_log('跳过黑色夹取已'+('开启' if skip_black_setting.get() else '关闭')+'；后续仍执行空槽动作。需烧录支持跳过的新固件，本轮结束后点击“启动视觉”应用。')
+        except Exception as exc:
+            skip_black_setting.set(not skip_black_setting.get())
+            messagebox.showerror('跳过黑色夹取',str(exc),parent=root)
+    tk.Checkbutton(action_area,text='跳过黑色夹取（后续空槽动作保留）',variable=skip_black_setting,command=save_skip_black_setting,
+                   bg=BG,fg=TEXT,selectcolor=PANEL,activebackground=BG,activeforeground=TEXT).pack(fill='x',pady=(0,4))
+    stop_setting=tk.BooleanVar(value=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('require_stopped_grasp',False))
+    fixed_setting=tk.BooleanVar(value=json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('fixed_near_pick',False))
+    def save_fixed_setting():
+        from tkinter import messagebox
+        if busy or preview:
+            fixed_setting.set(not fixed_setting.get());return
+        try:
+            from fixed_near_pick_settings import save_fixed_near_pick
+            save_fixed_near_pick(trial_path.parent,fixed_setting.get())
+            stop_check.config(state='disabled' if fixed_setting.get() else 'normal')
+            stop_setting.set(True if fixed_setting.get() else json.loads(trial_path.read_text(encoding='utf8'))['indexed_search'].get('require_stopped_grasp',False))
+            append_log(('已选择近车侧保底：按扫码顺序等待，强制停稳后小幅对中下抓。' if fixed_setting.get() else '已恢复普通总览跟踪策略。')+'本轮结束后点击“启动视觉”应用。')
+        except Exception as exc:
+            fixed_setting.set(not fixed_setting.get())
+            messagebox.showerror('抓取策略',str(exc),parent=root)
+    def save_stop_setting():
+        from tkinter import messagebox
+        if busy or preview or fixed_setting.get():
+            stop_setting.set(not stop_setting.get())
+            return
+        try:
+            enabled=bool(stop_setting.get())
+            rule_path=trial_path.with_name('indexed_search.rule-trial.json')
+            rule=json.loads(rule_path.read_text(encoding='utf8'))
+            runtime=json.loads(trial_path.read_text(encoding='utf8'))
+            rule['require_stopped_grasp']=enabled
+            runtime['indexed_search']['require_stopped_grasp']=enabled
+            for path,data in ((rule_path,rule),(trial_path,runtime)):
+                temporary=path.with_suffix(path.suffix+'.tmp')
+                temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
+                temporary.replace(path)
+            append_log('停稳后夹取已'+('开启' if enabled else '关闭')+'并保存；本轮结束后点击“启动视觉”生效。')
+        except Exception as exc:
+            stop_setting.set(not stop_setting.get())
+            messagebox.showerror('夹取模式',str(exc),parent=root)
+    tk.Checkbutton(action_area,text='近车侧固定等待（保底）',variable=fixed_setting,command=save_fixed_setting,
+                   bg=BG,fg=TEXT,selectcolor=PANEL,activebackground=BG,activeforeground=TEXT).pack(fill='x',pady=(0,4))
+    stop_check=tk.Checkbutton(action_area,text='停稳后夹取（保底模式强制开启）',variable=stop_setting,command=save_stop_setting,
+                   bg=BG,fg=TEXT,selectcolor=PANEL,activebackground=BG,activeforeground=TEXT)
+    stop_check.pack(fill='x',pady=(0,4))
+    if fixed_setting.get():
+        stop_setting.set(True);stop_check.config(state='disabled')
+    label(action_area,'修改后点击“启动视觉”生效',10,MUTED).pack(fill='x',pady=(0,8))
+    button(action_area,'停稳阈值设置',edit_stop_thresholds).pack(fill='x',pady=(0,8))
+    def open_material_capture():
+        import subprocess
+        subprocess.Popen([sys.executable, str(ROOT/'tools/material_dataset_panel.py')],
+                         cwd=ROOT, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    button(action_area,'物块集中采集',open_material_capture).pack(fill='x',pady=(0,8))
+    def take_photo():
+        nonlocal busy
+        if busy or preview:return
+        busy=True;start_button.config(state='disabled')
+        def work():
+            try:
+                from manual_photo_capture import capture_photo
+                capture_photo(lambda text:events.put(('log',text)))
+            except Exception as exc:events.put(('error',str(exc)))
+            finally:events.put(('idle',None))
+        threading.Thread(target=work,daemon=True).start()
+    button(action_area,'拍照（夹爪相机）',take_photo).pack(fill='x',pady=(0,8))
+    button(action_area,'转盘节拍参数',edit_cadence).pack(fill='x',pady=(0,8))
     start_button=button(action_area,'启动视觉',start);start_button.pack(fill='x',pady=(0,8));start_button.configure(bg=ACCENT,fg='#0c1724',activebackground='#92cdff')
+    button(action_area,'重启视觉服务',lambda:start(restart=True)).pack(fill='x',pady=(0,4))
+    label(action_area,'重启请在停车、抓放结束后使用',10,MUTED).pack(fill='x',pady=(0,8))
     secondary=tk.Frame(action_area,bg=BG);secondary.pack(fill='x')
     button(secondary,'全屏 F11',fullscreen).pack(side='left',fill='x',expand=True,padx=(0,4))
     button(secondary,'退出',lambda:close()).pack(side='left',fill='x',expand=True,padx=(4,0))
@@ -174,7 +353,10 @@ def run_dashboard(preview=False, snapshot=None):
                     compute_label.config(text='识别计算位置  暂无记录')
                     status.set(value[:140]);stage_title.config(text='连接异常');stage_detail.config(text='请查看运行日志');strip.config(bg='#722f39',highlightbackground='#a34b58');stage_title.config(bg='#722f39');stage_detail.config(bg='#722f39')
             elif kind=='status':
+                previous_warning=(last_status or {}).get('archive_warning')
                 last_status=value
+                if value.get('archive_warning') and value['archive_warning']!=previous_warning:
+                    append_log(value['archive_warning'])
                 phase,title,detail=visual_stage(value)
                 stage_title.config(text=title)
                 stage_detail.config(text=detail if len(detail)<45 else detail[:42]+'…')
@@ -197,7 +379,9 @@ def run_dashboard(preview=False, snapshot=None):
                     accept.config(text='等待当前任务结果');correction.config(text='—');metrics.config(text='—');timing.config(text='上传 — ms\n识别 — ms')
                     if task_view=='station':load(force=True)
                 location = compute_location(task_view, value) if phase in ('qr','station','grasp','error') else '暂无记录'
-                compute_label.config(text='识别计算位置  '+location)
+                angle = value.get('station_angle_deviation_deg')
+                angle_text = f'  ·  连线偏角 {angle:+.2f}°' if task_view == 'station' and angle is not None else ''
+                compute_label.config(text='识别计算位置  '+location+angle_text)
                 missing_ports = value.get('pc_missing_ports', [])
                 if missing_ports:
                     ports = '、'.join(map(str, missing_ports))
@@ -289,7 +473,6 @@ def run_dashboard(preview=False, snapshot=None):
         for panel in (qr_card,result_card,timing_card):panel.pack_forget()
     root.after(200,pump)
     if not preview:
-        start()
         threading.Thread(target=poll,daemon=True).start()
     if snapshot:
         def save():

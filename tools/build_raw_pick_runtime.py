@@ -33,6 +33,33 @@ def firmware_number(text, name):
     return sum(float(t.strip().rstrip('f')) for t in terms)
 
 
+def raw_parking_geometry(text):
+    """只读数值define；导航与视觉从同一车边净距推算盘心，不执行C表达式。"""
+    def number(name):
+        match = re.search(r'^#define '+name+r'\s+(-?\d+(?:\.\d+)?)f?\s*$', text, re.MULTILINE)
+        if match is None:
+            raise ValueError('缺少数值几何参数：'+name)
+        return float(match[1])
+    intrusion = number('RAW_DISK_FIELD_INTRUSION_MM')
+    half = number('RAW_BODY_HALF_LENGTH_MM')
+    gap = number('RAW_BODY_EDGE_CLEARANCE_MM')
+    radius = number('RAW_DISK_RADIUS_MM')
+    pivot = number('RAW_ARM_PIVOT_FORWARD_MM')
+    reference_intrusion = number('RAW_REFERENCE_DISK_INTRUSION_MM')
+    reference_y = number('RAW_REFERENCE_NAV_Y_MM')
+    reference_gap = number('RAW_REFERENCE_BODY_EDGE_CLEARANCE_MM')
+    if not (0 <= intrusion <= 2*radius and half > 0 and gap > 0 and 0 <= pivot < half):
+        raise ValueError('原料区停车几何无效')
+    return dict(disk_field_intrusion_mm=intrusion, body_half_length_mm=half,
+                body_disk_edge_gap_mm=gap, disk_radius_mm=radius,
+                reference_disk_intrusion_mm=reference_intrusion,
+                reference_navigation_y_mm=reference_y,
+                reference_body_edge_clearance_mm=reference_gap,
+                pivot_forward_offset_mm=pivot,
+                navigation_y_mm=reference_y+intrusion-reference_intrusion+gap-reference_gap,
+                disk_center_forward_mm=half+gap+radius-pivot)
+
+
 def build(root=ROOT):
     folder = root/'output/two-camera-calibration-20261029'
     firmware = root/'firmware/app/robot_config.h'
@@ -40,15 +67,20 @@ def build(root=ROOT):
     c = read(root/'vision/dynamic_pick_calibration.example.json')
     mapping = read(folder/'dot_grasp_mapping.trial.json')
     indexed = read(folder/'indexed_search.rule-trial.json')
-    # 原料侧北移即车向固定圆盘靠近，盘心在机械臂基座的前向坐标同量减小。
-    shift = re.search(r'^#define NAV_RAW_NORTH_SHIFT_MM (\d+)\s*$', text, re.MULTILINE)
-    if shift is None:
-        raise ValueError('缺少原料侧北移量 NAV_RAW_NORTH_SHIFT_MM')
-    disk_shift = float(shift[1])
-    indexed['rule_layout']['center_xy_mm'][0] -= disk_shift
-    indexed['installation_geometry']['body_disk_edge_gap_mm'] -= disk_shift
+    cadence_path=folder/'pick_cadence.json'
+    if cadence_path.exists():
+        from pick_cadence import PickCadence
+        cadence=read(cadence_path)
+        PickCadence(cadence)  # 拒绝无效节拍，不静默回默认值。
+        indexed['cadence']=cadence
+        indexed['move_seconds']=cadence['move_seconds']
+        indexed['dwell_seconds']=cadence['dwell_seconds']
+    parking = raw_parking_geometry(text)
+    indexed['rule_layout']['center_xy_mm'][0] = parking['disk_center_forward_mm']
+    indexed['installation_geometry'].update(parking)
     indexed['centers_xy_mm'] = rule_stop_centers(indexed['rule_layout']).tolist()
-    indexed['assumptions'].append(f'相对40mm间距基准，导航点朝圆盘北移{disk_shift:g}mm')
+    indexed['assumptions'] = [a for a in indexed['assumptions'] if '40mm' not in a]
+    indexed['assumptions'].append(f"固件几何：盘沿伸入{parking['disk_field_intrusion_mm']:g}mm，车边净距{parking['body_disk_edge_gap_mm']:g}mm，导航y={parking['navigation_y_mm']:g}mm")
     angles = {r['name']: r['yaw_deg'] for r in read(folder/'arm_servo_positions.json')['records']}
     yaw = angles['放置位置']
     c.update(calibration_trial=True, pick_strategy='indexed_stop_v5',
@@ -114,18 +146,25 @@ def enable_trial(config, report):
                      command_latency_seconds=.020, encoder_latency_seconds=.010)
     c.update(estimates)
     c['limits']['close_seconds'] = .300
-    # 图像采集至识别完成允许300ms；与MCU回包时限同步，不放宽编码器时效。
-    c['limits']['max_frame_age'] = .300
+    # 图像采集至识别完成允许500ms；与MCU回包时限同步，不放宽编码器时效。
+    c['limits']['max_frame_age'] = .500
     # 兼容通用Limits的预测预算校验；V5不以此预测移动目标并下抓。
-    c['limits']['max_prediction'] = .600
+    c['limits']['max_prediction'] = .800
     # 实拍同一物块的顶面反光可令圆心跳数毫米，试抓放宽停稳和重识别门限。
     # 闭爪仍使用原 capture_error，不把这里的门限当作夹取精度。
-    c['indexed_search'].update(stop_spread_mm=2.5,stop_speed_mm_s=10,restart_mm=4.5,
-                               direct_grasp=True,center_only=True,circular_search=False)
+    c['indexed_search'].update(restart_mm=4.5,
+                               direct_grasp=True,center_only=True,circular_search=False,
+                               loss_return_overview=False,
+                               orbit_direction_search=True)
     # 靠车侧停位0使用45mm，两个侧停位使用物料配置中的38mm。
     c['indexed_search']['descent_by_stop_mm'] = {'0': 45.}
     c['limits']['capture_error'] = 4.
-    c['limits']['timeout_seconds'] = 40.
+    timeout = float(c['indexed_search'].get('pick_timeout_seconds', 40))
+    if not 1 <= timeout <= 300 or not timeout.is_integer():
+        raise ValueError('单块超时必须是 1～300 的整数秒')
+    enabled = bool(c['indexed_search'].get('timeout_skip_enabled', False))
+    c['indexed_search'].update(pick_timeout_seconds=int(timeout), timeout_skip_enabled=enabled)
+    c['limits']['timeout_seconds'] = timeout if enabled else 40.
     c['trial_estimates'] = dict(latencies=estimates, close_seconds=.300,
         measured=False, note='调试初值；闭爪0.3秒也不是实测，需观察是否充分到位')
     c['parameter_status']['timing'] = '未测；专用V5试抓使用显式估计，日志保留未验收提示'

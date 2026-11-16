@@ -410,6 +410,7 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
     不做数字OCR：目标位1/2/3由STM32的机械位姿表决定。
     """
     cameras.station_compute_source = None
+    cameras.station_angle_deviation_deg = None
     fine = precision == "fine"
     try:
         target = load_station_target() if calibrated_target is None else calibrated_target
@@ -420,17 +421,27 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
         return False
     # 仅持料标定粗定位启用批处理；其他视觉模式继续走原实现。
     from station_remote import enabled as batch_enabled, locate as batch_locate, StationImageRejected
-    if calibrated_camera is not None and not fine and batch_enabled():
+    remote_only=batch_enabled() or os.getenv('SWUST_STATION_REMOTE_ONLY')=='1'
+    local_batch=os.getenv('SWUST_STATION_LOCAL_BATCH')=='1' and not remote_only
+    if local_batch:
+        from station_local_batch import locate as batch_locate
+    if calibrated_camera is not None and not fine and (local_batch or remote_only):
         try:
-            center = batch_locate(cameras, calibrated_camera, target)
+            cameras.station_angle_deviation_deg=None
+            center = None
+            for attempt in range(3 if remote_only else 1):
+                center = batch_locate(cameras, calibrated_camera, target)
+                if center is not None:break
+                if remote_only:
+                    print('STATION_PC_RETRY attempt=%d; local computation disabled' % (attempt+1),flush=True)
         except StationImageRejected as exc:
             # 图像连续拒绝不能伪装成网络故障并重开相机、再等待本地8秒。
-            cameras.station_compute_source = 'pc'
+            cameras.station_compute_source = 'jetson' if local_batch else 'pc'
             print('STATION_IMAGE_REJECTED %s' % exc, flush=True)
             send('STATION UNSTABLE', MSG_ERROR)
             return False
         if center is not None:
-            cameras.station_compute_source = 'pc'
+            cameras.station_compute_source = 'jetson' if local_batch else 'pc'
             from held_station_profile import held_metric_packet
             try:
                 packet = held_metric_packet(center, target, calibrated_camera, False, metric_tenths=metric_tenths)
@@ -439,6 +450,10 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
                 return False
             send(packet, MSG_POSITION)
             return True
+        if remote_only:
+            cameras.station_compute_source='pc_unavailable'
+            send('STATION PC OFF',MSG_ERROR)
+            return False
     width, height = (1920, 1080) if fine else (640, 480)
     try:
         capture = cameras.ring((width, height))
@@ -644,6 +659,12 @@ def run_station_center(cameras, send, precision="coarse", archive=False,
                 ),
                 flush=True,
             )
+            if calibrated_camera is not None:
+                from held_station_profile import held_line_deviation_deg
+                angle = held_line_deviation_deg(line_samples, calibrated_camera)
+                cameras.station_angle_deviation_deg = angle
+                if angle is not None:
+                    print('STATION_ANGLE source=jetson deviation_deg=%+.2f' % angle, flush=True)
             send(packet, MSG_POSITION)
             if trace is not None:
                 trace.finish("accepted", packet)
