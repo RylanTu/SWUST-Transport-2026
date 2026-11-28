@@ -4271,12 +4271,15 @@ const char *grip_pwm_readback(int selector)
 	return result;
 }
 
+/* Each stage owns a calibrated three-slot table; unknown stages have no pose. */
 static const PlacementPose *placement_slots(uint8_t stage)
 {
-	if (stage == PLACE_STAGE_ROUGH) return placement_rough_flat;
-	if (stage == PLACE_STAGE_TEMP_FLAT) return placement_temp_flat;
-	if (stage == PLACE_STAGE_TEMP_STACK) return placement_temp_stack;
-	return 0;
+    switch (stage) {
+    case PLACE_STAGE_ROUGH:      return placement_rough_flat;
+    case PLACE_STAGE_TEMP_FLAT:  return placement_temp_flat;
+    case PLACE_STAGE_TEMP_STACK: return placement_temp_stack;
+    default:                     return 0;
+    }
 }
 
 static uint8_t placement_pose_ready(const PlacementPose *pose)
